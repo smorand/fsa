@@ -86,6 +86,10 @@ pub enum Command {
         /// the settings read from this store (with FSA_TOKEN_KEY for the secrets).
         #[arg(long, value_name = "URL")]
         database_url: Option<String>,
+        /// The port to listen on, 1 to 65535; replaces the stored or configured port
+        /// (default 5002 when no configuration file exists).
+        #[arg(long, value_name = "PORT")]
+        port: Option<String>,
     },
     /// Generate an RS256 keypair (jwt.key private, jwt.pub public).
     Keys {
@@ -168,6 +172,7 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         db: false,
         doc: false,
         database_url: None,
+        port: None,
     }) {
         Command::Version => {
             println!("{}", crate::app::VERSION);
@@ -177,12 +182,18 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Command::Token { email, key, issuer, claim, ttl } => {
             cmd_token(&email, key.as_deref(), &issuer, &claim, ttl)
         }
-        Command::Serve { config, git, web, context7, sqlite, db, doc, database_url } => {
+        Command::Serve { config, git, web, context7, sqlite, db, doc, database_url, port } => {
+            // The port is judged first: a refused port creates nothing (SPEC-0119).
+            let port = port
+                .as_deref()
+                .map(crate::install::parse_port)
+                .transpose()
+                .map_err(|e| anyhow::anyhow!(e.message))?;
             // The flag wins over the variable.
             let url = database_url
                 .or_else(|| std::env::var(ENV_DATABASE_URL).ok())
                 .filter(|v| !v.trim().is_empty());
-            cmd_serve(config.as_deref(), git, web, context7, sqlite, db, doc, url).await
+            cmd_serve(config.as_deref(), git, web, context7, sqlite, db, doc, url, port).await
         }
         Command::Migrate { from, to } => cmd_migrate(&from, &to).await,
         Command::Purge { config, project, on_demand } => {
@@ -341,9 +352,23 @@ async fn cmd_serve(
     db: bool,
     doc: bool,
     database_url: Option<String>,
+    port: Option<u16>,
 ) -> anyhow::Result<()> {
     crate::logging::init();
-    let (mut config, resolved) = load_serve_config(explicit, database_url.as_deref())?;
+    // No configuration file found and none named: the first start of SPEC-0119.
+    let (mut config, resolved, install) = match resolve_config_path(explicit) {
+        Ok(_) => {
+            let (config, resolved) = load_serve_config(explicit, database_url.as_deref())?;
+            (config, resolved, None)
+        }
+        Err(_) => {
+            let home = std::env::var(ENV_HOME).ok();
+            let (config, install) =
+                crate::install::first_start(database_url.as_deref(), home.as_deref())
+                    .map_err(|e| anyhow::anyhow!(e.message))?;
+            (config, None, Some(install))
+        }
+    };
     for (on, name) in [
         (git, "git"),
         (web, "web"),
@@ -359,7 +384,8 @@ async fn cmd_serve(
     // The banner goes to stderr so it never pollutes a piped stdout; `serve` prints it
     // once the stored settings are applied, so it names the address really listened on.
     let origin = resolved.as_ref().map(|p| p.display().to_string());
-    crate::app::serve_with_env(config, std::sync::Arc::new(|n| std::env::var(n).ok()), origin).await
+    let env: crate::app::EnvFn = std::sync::Arc::new(|n| std::env::var(n).ok());
+    crate::app::serve_with_install(config, env, origin, install, port).await
 }
 
 /// Config path resolution: `--config`, else `FSA_CONFIG`, else

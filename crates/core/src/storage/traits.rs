@@ -324,6 +324,12 @@ pub trait AdminBackend: Send + Sync {
     fn settings(&self) -> Option<crate::settings::SettingsStore> {
         None
     }
+    /// Whether the database already holds an encrypted value (SPEC-0119 FR-NEW-007): a
+    /// key file that is missing must not be replaced by a new key then. A store with no
+    /// settings rows holds none.
+    async fn holds_encrypted_values(&self) -> Result<bool> {
+        Ok(false)
+    }
     /// Hands the master key checked at boot to the store (SPEC-0102 DEC-003).
     fn set_master_key(&self, _key: Option<[u8; 32]>) {}
     /// Registers what runs after a project is soft deleted, restored or removed,

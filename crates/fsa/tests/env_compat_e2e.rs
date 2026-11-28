@@ -10,19 +10,20 @@ use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_fsa");
 
-/// Run `fsa serve` with only `env` set. `serve` resolves the configuration first and,
-/// finding no file, stops with an error that names the path it tried.
+/// Run `fsa purge` with only `env` set. `purge` resolves the configuration first and,
+/// finding no file, stops with an error that names the path it tried. (It was `fsa serve`
+/// until SPEC-0119: a `serve` with no file now starts with defaults, declared exception.)
 fn serve(tmp: &Path, env: &[(&str, &str)]) -> String {
     let out = Command::new(BIN)
-        .arg("serve")
+        .arg("purge")
         .env_clear()
         .env("HOME", tmp)
         .env("XDG_CONFIG_HOME", tmp.join("xdg"))
         .current_dir(tmp)
         .envs(env.iter().copied())
         .output()
-        .expect("run fsa serve");
-    assert!(!out.status.success(), "serve must stop: no configuration file exists");
+        .expect("run fsa purge");
+    assert!(!out.status.success(), "purge must stop: no configuration file exists");
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 

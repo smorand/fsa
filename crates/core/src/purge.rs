@@ -229,6 +229,10 @@ async fn run_cycle_at(
 ) -> Result<CycleSummary> {
     let mut summary = CycleSummary::default();
     for project in admin.list_all_projects().await? {
+        // An old volume was reported once at start (SPEC-0119 FR-NEW-014); no line per cycle.
+        if stores.is_old_volume(&project.id) {
+            continue;
+        }
         let client = match stores.client(&project.id).await {
             Ok(c) => c,
             Err(e) => {

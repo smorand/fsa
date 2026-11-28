@@ -1,4 +1,4 @@
-.PHONY: clean-stale sync build release test test-e2e-full lint lint-fix format format-check typecheck security check run run-dev clean help
+.PHONY: clean-stale sync build release install uninstall test test-e2e-full lint lint-fix format format-check typecheck security check run run-dev clean help
 
 ## sync: Fetch dependencies and build the workspace
 sync:
@@ -11,6 +11,25 @@ build:
 
 ## release: Alias for build
 release: build
+
+## install: Build the release binary and copy it to BINDIR (default ~/.local/bin); idempotent
+# SKIP_BUILD=1 and FSA_BIN=<path> let a test install an existing binary (SPEC-0119 DEC-008).
+BINDIR ?= $(HOME)/.local/bin
+FSA_BIN ?= target/release/fsa
+install:
+	@if [ -z "$(SKIP_BUILD)" ]; then cargo build --release -p fsa || exit 1; fi; \
+	mkdir -p "$(BINDIR)" || exit 1; \
+	new="$(BINDIR)/fsa.new"; \
+	if install -m 0755 "$(FSA_BIN)" "$$new" && mv -f "$$new" "$(BINDIR)/fsa"; then :; \
+	else rm -f "$$new"; echo "error: cannot install $(FSA_BIN) to $(BINDIR)/fsa" >&2; exit 1; fi; \
+	if [ "$$(uname -s)" = Darwin ]; then codesign --force -s - "$(BINDIR)/fsa" || echo "warning: codesign failed for $(BINDIR)/fsa" >&2; fi; \
+	echo "installed $(BINDIR)/fsa"
+
+## uninstall: Remove BINDIR/fsa only, never the data folder or the key file
+uninstall:
+	@if [ -d "$(BINDIR)/fsa" ]; then echo "error: $(BINDIR)/fsa is a folder, not the installed program" >&2; exit 1; \
+	elif [ -e "$(BINDIR)/fsa" ] || [ -L "$(BINDIR)/fsa" ]; then rm -f "$(BINDIR)/fsa" && echo "removed $(BINDIR)/fsa"; \
+	else echo "nothing to remove: $(BINDIR)/fsa"; fi
 
 ## test: Full test suite (delegates to test.sh, unmodified)
 test:
@@ -50,9 +69,10 @@ security:
 ## check: Full quality gate (format-check, lint, typecheck, security, test)
 check: clean-stale format-check lint typecheck security test
 
-## run: Boot the server for local development (delegates to run.sh, unmodified)
+## run: Build and start fsa from source (ARGS='serve --port 5003'); sources .env when present
 run:
-	./run.sh
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	cargo run -p fsa -- $(ARGS)
 
 ## run-dev: Alias for run
 run-dev: run

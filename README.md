@@ -37,11 +37,47 @@ cargo build --release --features all-backends
 The PostgreSQL driver is optional, so a default build carries neither the dependency nor
 its TLS stack.
 
-## Quickstart
+## Install and first start
 
 ```bash
 git clone git@github.com:smorand/fsa.git && cd fsa
-./run.sh            # generates keys, bootstraps config/local.yaml, builds, serves :5002
+make install                 # release build, copied to ~/.local/bin/fsa (BINDIR=... changes the folder; put it on your PATH)
+fsa                          # first start: no file, no variable
+```
+
+A start with no configuration file and no variable works with built in defaults. It creates the
+data folder `~/.local/share/fsa` (mode 700) holding the administration database (`admin.db`),
+the volumes, the blobs and the key file `key` (mode 600, a new random key, never overwritten),
+then prints where they are and `setup pending: no administrator exists yet` (the setup page
+arrives with BL-0184; until then `/mcp` and `/api` answer 401). It listens on port 5002, or on
+`--port N`.
+
+Two variables change it, nothing else is needed:
+
+| Variable | Meaning |
+|---|---|
+| `FSA_DATABASE_URL` | the administration database: `postgres://...` or `sqlite:PATH` |
+| `FSA_KEY_FILE` | the file holding the key that encrypts the secrets stored in the database; created with mode 600 when absent |
+
+`FSA_TOKEN_KEY` (the key itself, base64 of 32 bytes) still works as an alternative; when both are
+set the key file wins and a warning says so. Refusals, each one line `error: ...`: a key file that
+group or others can read (`chmod 600` is named), a key file that is a folder, empty or not a valid
+key, a missing key file while the database already holds encrypted settings (a new key would make
+them unreadable), a database that cannot be reached (the password is never shown), a second server
+on the same data folder. A project volume written by an older version (a file table without the
+volume column) is reported by one warning at each start and left untouched; the purge cycle skips it.
+The git OAuth tokens still use `FSA_TOKEN_KEY` only: a key file does not reach them, so with `FSA_KEY_FILE` alone they stay in memory and are lost at each restart.
+
+`make uninstall` removes `~/.local/bin/fsa` and nothing else; the data folder and the key file stay.
+The toolchain is pinned to Rust 1.99.1 (`rust-toolchain.toml`); `make run ARGS='serve --port 5003'`
+builds and starts from source.
+
+## Quickstart with a configuration file
+
+```bash
+cp config/local.yaml.template config/local.yaml
+cargo run --release -p fsa -- keys --dir .keys     # a development keypair
+make run                                           # builds, sources .env, serves :5002
 ```
 
 In another terminal:
@@ -143,7 +179,7 @@ feature was not compiled in are each rejected with the offending key named.
 
 `${VAR}` and `${VAR:-default}` are expanded from the environment before the YAML is
 parsed, so **secrets never live in a committed file**. Put them in a gitignored `.env`
-(template: `.env.example`), which `run.sh` sources:
+(template: `.env.example`), which `make run` sources:
 
 | Variable | Purpose |
 |---|---|

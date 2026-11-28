@@ -14,7 +14,7 @@
 #   ./tests/functional/run_all.sh --user admin git
 #
 # Prerequisites:
-#   1. Server running:  ./run.sh
+#   1. Server running:  make run
 #   2. Agent built:     cargo build --release -p agent
 #   3. Token file:      .agent_keys/<user>  (see agent.sh header)
 #   4. LLM key set:     export IBM_ICA_MODEL_KEY=...  (or whichever api_key_env names)

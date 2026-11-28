@@ -106,7 +106,7 @@ fi
 if probe "$HOST" "$PORT"; then
   printf '  fsa already running at %s:%s, leaving it alone\n' "$HOST" "$PORT"
 else
-  # Same bootstrap as run.sh: a personal config and a dev keypair on first use.
+  # Same bootstrap as the removed run.sh: a personal config and a dev keypair on first use.
   if [ ! -f "$SERVER_CONFIG" ]; then
     printf '  %s not found, copying from %s.template\n' "$SERVER_CONFIG" "$SERVER_CONFIG"
     cp "${SERVER_CONFIG}.template" "$SERVER_CONFIG"

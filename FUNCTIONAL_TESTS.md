@@ -11,7 +11,7 @@ parallèle, éditeur HTML dans le navigateur.
 
 ```bash
 # 1. Démarrer le serveur (génère les clés et bootstrappe config/local.yaml si absent)
-./run.sh
+make run
 
 # 2. Dans un second terminal — toutes les commandes ci-dessous l'utilisent
 export TOKEN=$(./target/release/fsa token you@example.com --key .keys/jwt.key)
@@ -294,8 +294,7 @@ d'erreur sur .txt.
 **But :** ouvrir un fichier HTML dans le navigateur via `doc.open_editor`, éditer dans le
 navigateur, vérifier que les changements apparaissent dans le volume, et inversement.
 
-> Prérequis : `--doc` flag au démarrage du serveur. Modifier `run.sh` temporairement :
-> `exec ./target/release/fsa serve --config config/local.yaml --doc`
+> Prérequis : `--doc` flag au démarrage du serveur. Lancer `make run ARGS='serve --doc'` :
 > ou ajouter `doc: { enabled: true }` dans `config/local.yaml`.
 
 ```bash

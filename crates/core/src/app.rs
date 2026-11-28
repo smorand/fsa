@@ -84,11 +84,52 @@ pub(crate) fn boot_master_key(
     crate::settings::secrets::master_key_with(env).map_err(|e| anyhow::anyhow!(e.message))
 }
 
+/// Opens the administration database. A failure says which database could not be reached and
+/// where, never the password (SPEC-0119 FR-NEW-012); the driver's own text stays out of it.
+async fn open_admin(
+    config: &ServerConfig,
+    relational: &crate::storage::RelationalRegistry,
+) -> anyhow::Result<Arc<dyn crate::storage::traits::AdminBackend>> {
+    let opened = async {
+        let admin = crate::storage::build_admin_store(config, relational).await?;
+        admin.connect().await?;
+        Ok::<_, crate::errors::ToolError>(admin)
+    }
+    .await;
+    opened.map_err(|e| {
+        let a = &config.infra.admin;
+        if a.backend == crate::config::backend::POSTGRES {
+            let place = url::Url::parse(a.dsn.expose()).ok().and_then(|u| {
+                let host = u.host_str()?.to_string();
+                Some(format!("{host}:{}", u.port().unwrap_or(5432)))
+            });
+            match place {
+                Some(p) => anyhow::anyhow!("cannot reach the postgres database at {p}"),
+                None => anyhow::anyhow!("cannot reach the postgres database"),
+            }
+        } else {
+            tracing::warn!(error = %e.message, "the admin database could not be opened");
+            anyhow::anyhow!("cannot open the sqlite database {}", config.admin_db_path().display())
+        }
+    })
+}
+
 /// [`build_with_state`] reading the environment through `env`, so a test can
 /// give the master key without touching the process environment.
 pub(crate) async fn build_with_env(
     config: ServerConfig,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> anyhow::Result<(Router, Arc<AppState>)> {
+    build_with_install(config, env, None, None).await
+}
+
+/// [`build_with_env`] for an install start (SPEC-0119): `install` carries the default key file,
+/// `port` replaces the port once the stored settings are applied.
+pub(crate) async fn build_with_install(
+    config: ServerConfig,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    install: Option<&crate::install::Install>,
+    port: Option<u16>,
 ) -> anyhow::Result<(Router, Arc<AppState>)> {
     let config = Arc::new(config);
 
@@ -97,18 +138,38 @@ pub(crate) async fn build_with_env(
     // every consumer: a second registry would open `max_connections` again, so the
     // process would exceed the single number the operator configured.
     let relational = Arc::new(crate::storage::RelationalRegistry::new());
-    let admin = crate::storage::build_admin_store(&config, &relational).await?;
-    admin.connect().await?;
-    let master_key = boot_master_key(env)?;
+    // The key file is looked at before the database opens (a refused file stops here and
+    // nothing is created), and a missing one is created after it (SPEC-0119 DEC-003).
+    let default_key = install.map(crate::install::Install::key_path);
+    let key_file = crate::install::key::pending(env, default_key.as_deref())?;
+    let admin = open_admin(&config, &relational).await?;
+    let master_key = match key_file {
+        None => boot_master_key(env)?,
+        Some(pending) => {
+            let opened = pending.finish(admin.as_ref(), env).await?;
+            for note in &opened.notes {
+                eprintln!("{note}");
+            }
+            Some(opened.key)
+        }
+    };
     admin.set_master_key(master_key);
     // The stored settings replace their sections, and a YAML start seeds what
     // is not stored yet (SPEC-0114); everything below reads the result.
-    let config = Arc::new(
+    let mut applied =
         crate::settings::server_settings_boot::apply((*config).clone(), admin.as_ref(), master_key)
-            .await?,
-    );
+            .await?;
+    // The option wins over a stored or configured port (SPEC-0119 DEC-006).
+    if let Some(port) = port {
+        applied.server.port = port;
+    }
+    let config = Arc::new(applied);
 
     let stores = Arc::new(StoreManager::new(config.clone(), relational.clone()));
+    // Reported once per start, before the first purge cycle (SPEC-0119 FR-NEW-014).
+    for line in crate::install::volumes::warn_old(&config, admin.as_ref(), &stores).await {
+        eprintln!("{line}");
+    }
     let safety = Arc::new(SafetyManager::new(config.safety.clone()));
     // Every write admission reads the project's storage limit here (SPEC-0020).
     safety.attach_limits(admin.clone());
@@ -267,10 +328,35 @@ pub async fn serve_with_env(
     env: EnvFn,
     origin: Option<String>,
 ) -> anyhow::Result<()> {
-    let (app, state) = build_with_env(config, &*env).await?;
+    serve_with_install(config, env, origin, None, None).await
+}
+
+/// [`serve_with_env`] for a start that may be an install start (SPEC-0119): `install` is set
+/// when no configuration file was found (the data folder is held, created private, and the
+/// start may serve with no administrator yet), `port` is the `--port` option.
+pub async fn serve_with_install(
+    config: ServerConfig,
+    env: EnvFn,
+    origin: Option<String>,
+    install: Option<crate::install::Install>,
+    port: Option<u16>,
+) -> anyhow::Result<()> {
+    // Held for the whole life of the server; dropped (and released) when this function ends.
+    let _hold = install.as_ref().map(crate::install::Install::take_hold).transpose()?;
+    let (app, state) = build_with_install(config, &*env, install.as_ref(), port).await?;
     eprintln!("{}", banner_line(VERSION, &state.config, origin.as_deref()));
+    if let Some(install) = &install {
+        eprintln!("data folder: {}", install.data_dir.display());
+        match crate::install::key::plan(&*env, Some(&install.key_path())) {
+            Some(plan) => eprintln!("key file: {}", plan.path.display()),
+            None => eprintln!("key file: none (FSA_TOKEN_KEY is used)"),
+        }
+    }
     if !state.config.auth.holds_key() {
-        anyhow::bail!(NO_AUTH_KEY);
+        if install.is_none() {
+            anyhow::bail!(NO_AUTH_KEY);
+        }
+        eprintln!("setup pending: no administrator exists yet");
     }
     let addr = format!("{}:{}", state.config.server.host, state.config.server.port);
     let listener = tokio::net::TcpListener::bind(&addr)

@@ -7,7 +7,7 @@ Aucune interaction manuelle requise.
 
 ```bash
 # 1. Démarrer le serveur
-./run.sh
+make run
 
 # 2. Exporter la clé LLM
 export IBM_ICA_MODEL_KEY=...       # ou la variable nommée dans config/agent_test.yaml

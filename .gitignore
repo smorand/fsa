@@ -8,7 +8,7 @@ state/
 # Dev signing keys (generate with `fsa keys`)
 .keys/
 
-# Local secrets sourced by run.sh -- never commit real secrets
+# Local secrets sourced by make run -- never commit real secrets
 .env
 
 # Local-only config (personal working copy; copy from a *.yaml.template)

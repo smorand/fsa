@@ -361,3 +361,7 @@
 | US-0359 | SPEC-0118 | the shell and the tokens, trash, deleted projects screens | US-0358 | 1 | landed |  |  |
 | US-0360 | SPEC-0118 | models, converters, settings screens | US-0359 | 1 | landed |  |  |
 | US-0361 | SPEC-0118 | file metadata screen and docs | US-0360 | 1 | landed |  |  |
+| US-0362 | SPEC-0119 | toolchain pin, install, uninstall, run from source | main | 1 | landed |  |  |
+| US-0363 | SPEC-0119 | key file custody | US-0362 | 1 | landed |  |  |
+| US-0364 | SPEC-0119 | first start with defaults, refusals, hold | US-0363 | 1 | landed |  |  |
+| US-0365 | SPEC-0119 | old volume warning and docs | US-0364 | 1 | landed |  |  |

@@ -1,7 +1,7 @@
 # agent configuration
 # Connects to a running fsa server and drives a LLM with its tools.
 #
-# Start fsa first:  ./run.sh
+# Start fsa first:  make run
 # Mint a token:        ./target/release/fsa token you@example.com --key .keys/jwt.key
 # Then run:            ./agent.sh --user you
 mcp:

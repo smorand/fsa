@@ -517,13 +517,12 @@ credential that is not a connection string: `Debug` prints `Secret(redacted)` or
 single audited read point, used once where the request header is built. A test
 asserts the token does not appear in a `{:?}` of the whole config.
 
-* `.env` is **gitignored**; `.env.example` is tracked as the template. `run.sh`
+* `.env` is **gitignored**; `.env.example` is tracked as the template. `make run`
   sources `.env` when present.
 * `config/local.yaml` is **gitignored** (personal working copy). Two templates are
   tracked: `config/local.yaml.template` (SQLite plus local blobs, zero external
   service) and `config/minio.yaml.template` (SQLite plus MinIO/S3 blobs, secret
-  through `${FSA_MINIO_SECRET_KEY}`). `run.sh` bootstraps the first one on a
-  fresh checkout.
+  through `${FSA_MINIO_SECRET_KEY}`). Copy the first one by hand on a fresh checkout.
 * `state/` and `.keys/` are gitignored too.
 * No secret is ever logged: tokens redact themselves in `Debug` output.
 
@@ -634,3 +633,20 @@ Part 4 of BL-0173. `SECTIONS` has fourteen names, `infra` last. The section is t
 - Test hooks: `infra_check::PROBE_TIMEOUT_MS` and the probe counter are thread locals (the tests run one runtime per thread), `infra_testkit::S3Stand` answers every HEAD with a status and counts paths. The platform fixture `Fx` holds `/a.txt` in `proj` (one blob), so tests that need no data boot a platform (`server_settings_e2e::boot`).
 - A moved `meta.dir` leaves `state/git-repos/` (a cache under the state root) behind; it is not compared.
 
+
+
+## Install and first start (SPEC-0119, 2026-11-28)
+
+No configuration file found and none named (`--config`, `FSA_CONFIG`): `install::first_start` builds the
+configuration from defaults, everything under `$HOME/.local/share/fsa` (`admin.db`, `volumes/`, `blobs/`,
+`search/`, `key`, `fsa.lock`), the database replaced by `FSA_DATABASE_URL` / `--database-url` when given.
+Order of refusals: `--port` (1 to 65535), home folder, hold on the data folder, key file as a file (folder,
+mode open to group or others, empty, invalid), the database (`cannot reach the postgres database at host:port`,
+`cannot open the sqlite database PATH`, never the password), then a missing key file with encrypted values
+(`AdminBackend::holds_encrypted_values`: provider, converter, server_setting `secret_enc`). The key file is
+created last, written to a temporary name and hard linked into place. `FSA_KEY_FILE` is read on every start
+(YAML too); the default `<data>/key` only on a first start without a key text. The git OAuth store still reads
+`FSA_TOKEN_KEY` from the process environment only (AUTO-086). A first start with no stored authentication key
+serves (health answers, `/mcp` 401) and prints `setup pending: no administrator exists yet`; a YAML start keeps
+the `no auth key is configured` refusal. The old volume check (`install/volumes.rs`) reads the volume file
+immutably, once per start, and the purge cycle skips the marked projects silently.

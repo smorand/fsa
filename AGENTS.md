@@ -90,14 +90,16 @@ Artifacts follow their document (SPEC-0105, `tools/artifacts_follow_e2e.rs`): a 
 
 ## Key commands
 ```
-make build | make test | make run       same as ./build.sh / ./test.sh / ./run.sh
+make build | make test               same as ./build.sh / ./test.sh
+make install | make uninstall         fsa into BINDIR (default ~/.local/bin) and back; SKIP_BUILD=1 FSA_BIN=path for tests
+make run ARGS='serve --port 5003'     cargo run from source, sources .env (run.sh is gone)
 make check                            clean-stale + format-check + lint + typecheck + security + test
 make clean-stale                      cargo sweep: drop target/ artifacts unused for STALE_DAYS (2) days
 make test-e2e-full                    real PostgreSQL + MinIO + git CLI, full lifecycle (mandatory infra, see .agent_docs/testing.md)
 make help                             list every target
 ./build.sh                            cargo build --release
 ./test.sh                             cargo test --workspace
-./run.sh                              .env + config bootstrap + keys + build + serve :5002
+fsa                                   first start with no file and no variable: data under ~/.local/share/fsa, key file there, setup pending (SPEC-0119)
 cargo clippy --all-targets --all-features -- -D warnings   quality gate, must be clean
 fsa serve [--database-url URL] | keys | token | migrate | purge | version
 fsa migrate --from a.yaml --to b.yaml  offline copy of relational state between backends
@@ -358,6 +360,9 @@ than an error (with every combine response serialized through the types in
 
 ## Backlog
 The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
+
+## Install and first start (SPEC-0119)
+`install/` (`mod.rs` start mode and hold, `key.rs` key file, `volumes.rs` old volume check): `cli::cmd_serve` finds no configuration file and no explicit path, so `install::first_start` gives defaults under `~/.local/share/fsa` and `app::serve_with_install` takes the hold (`fsa.lock`, OS file lock), checks the key file before the database opens and creates it after (never when the database holds encrypted values), serves with no administrator yet. `--port` applies to every start. Start mode is NOT a `ServerConfig` field (the Debug snapshot test pins that struct). Tests: `cargo test -p fsa-core --lib -- e2e_0119_`, `cargo test -p fsa --test first_start_e2e --test makefile_targets`. Details in `.agent_docs/config.md`, "Install and first start". Toolchain pinned to 1.99.1.
 
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document

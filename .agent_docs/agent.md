@@ -28,7 +28,7 @@ rather than merely that the port is held.
 | Situation | Behaviour |
 |---|---|
 | Something answers already | left alone, it belongs to whoever started it |
-| Nothing answers | bootstrap `config/local.yaml` and `.keys` like `run.sh`, start `fsa serve` in the background logging to `mcp_<datetime>.log`, wait for `/health` |
+| Nothing answers | bootstrap `config/local.yaml` and `.keys` (what `run.sh` used to do), start `fsa serve` in the background logging to `mcp_<datetime>.log`, wait for `/health` |
 | Started but never answers | print the reason and the tail of the log, then exit non zero, having stopped it |
 | Agent exits, crashes, Ctrl+C, terminal closed | the EXIT trap stops the server (SIGTERM, then SIGKILL after five seconds) |
 | The wrapper itself is SIGKILLed | a watchdog on the AGENT's pid stops the server once the agent ends |
@@ -36,7 +36,7 @@ rather than merely that the port is held.
 Three details are load bearing:
 
 **Only the server we started is stopped.** `SERVER_PID` stays empty when the probe succeeded,
-so a session against a server from `./run.sh` cannot take it down.
+so a session against a server from `make run` cannot take it down.
 
 **The watchdog watches the agent, not the wrapper.** A `SIGKILL` on the wrapper leaves no
 chance to run a trap, so a detached watcher keyed on the agent's pid closes that hole. Keying

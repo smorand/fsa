@@ -42,6 +42,19 @@ impl SettingsStore {
         tx.query_opt(&q).await?.as_ref().map(Self::read_server_setting).transpose()
     }
 
+    /// Whether any stored value is encrypted: a provider, a converter or a server
+    /// setting with a secret (SPEC-0119 FR-NEW-007). One probe per table, nothing is read back.
+    pub(crate) async fn holds_encrypted(&self) -> Result<bool> {
+        for table in ["provider", "converter", "server_setting"] {
+            let q =
+                Query::new(format!("SELECT 1 FROM {table} WHERE secret_enc IS NOT NULL LIMIT 1"));
+            if self.db.query_opt(&q).await?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) async fn all_server_settings(&self) -> Result<Vec<ServerSettingRow>> {
         let q = Query::new(format!("SELECT {COLS} FROM server_setting ORDER BY section"));
         self.db.query(&q).await?.iter().map(Self::read_server_setting).collect()

@@ -458,6 +458,13 @@ impl AdminBackend for RelationalAdminStore {
         Some(crate::search::derived::JobStore::new(self.db.clone()))
     }
 
+    async fn holds_encrypted_values(&self) -> Result<bool> {
+        match self.settings() {
+            Some(store) => store.holds_encrypted().await,
+            None => Ok(false),
+        }
+    }
+
     fn settings(&self) -> Option<crate::settings::SettingsStore> {
         let key = *self.master_key.lock().expect("master key mutex");
         Some(crate::settings::SettingsStore::new(self.db.clone(), key))

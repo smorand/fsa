@@ -24,6 +24,7 @@ pub mod exports;
 pub mod file_metadata_screen;
 pub mod git;
 pub mod identity;
+pub mod install;
 pub mod keys;
 pub mod logging;
 pub mod mcp;

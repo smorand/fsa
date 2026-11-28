@@ -403,6 +403,9 @@ pub struct StoreManager {
     /// one's sweeps, DEC-005): a std `Mutex` is enough since every access is a
     /// plain map read or write, never held across an `.await`.
     orphan_sweeps: std::sync::Mutex<HashMap<String, f64>>,
+    /// Projects whose volume was written by an older version (SPEC-0119 FR-NEW-014), found
+    /// at start; the purge cycle skips them without a line of its own. Never persisted.
+    old_volumes: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl StoreManager {
@@ -412,7 +415,18 @@ impl StoreManager {
             clients: Mutex::new(HashMap::new()),
             relational,
             orphan_sweeps: std::sync::Mutex::new(HashMap::new()),
+            old_volumes: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
+    }
+
+    /// Marks `project_id`'s volume as written by an older version (found at start).
+    pub(crate) fn mark_old_volume(&self, project_id: &str) {
+        self.old_volumes.lock().unwrap().insert(project_id.to_string());
+    }
+
+    /// Whether `project_id`'s volume was marked old at this start.
+    pub fn is_old_volume(&self, project_id: &str) -> bool {
+        self.old_volumes.lock().unwrap().contains(project_id)
     }
 
     /// When `project_id`'s orphan sweep last ran (succeeded or failed) in this
