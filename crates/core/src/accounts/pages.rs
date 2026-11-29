@@ -45,7 +45,6 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/setup", get(setup_page).post(setup_submit))
         .route("/login", get(login_page).post(login_submit))
         .route("/logout", post(logout))
-        .route("/app/home", get(home))
         .route("/app/account", get(account_page).post(account_submit))
         .merge(super::pages_users::router(s.clone()))
         .merge(super::pages_mfa::router(s.clone()))
@@ -415,44 +414,6 @@ async fn logout(
 
 fn needs_login(e: &ToolError) -> Response {
     unauthenticated(e)
-}
-
-async fn home(State(s): State<PageState>, headers: HeaderMap) -> Response {
-    let (person, _) = match resolve_person(&s.app.identity, &headers) {
-        Ok(p) => p,
-        Err(e) => return needs_login(&e),
-    };
-    let viewer = Viewer::load(&s.app, &person).await;
-    let mut cards: String = viewer
-        .screens()
-        .into_iter()
-        .map(|sc| {
-            format!(
-                "<a class=\"card\" href=\"{}\"><div class=\"card-b row\">{}<b>{}</b></div></a>",
-                sc.href(),
-                app_shell::icon(sc.icon_name()),
-                sc.title()
-            )
-        })
-        .collect();
-    cards.push_str(&format!(
-        "<a class=\"card\" href=\"/app/account\"><div class=\"card-b row\">{}<b>Account</b></div></a>",
-        app_shell::icon("key")
-    ));
-    if viewer.is_admin() {
-        cards.push_str(&format!(
-            "<a class=\"card\" href=\"/app/users\"><div class=\"card-b row\">{}<b>Users</b></div></a>",
-            app_shell::icon("users")
-        ));
-    }
-    let body = format!(
-        "<p class=\"muted\">Signed in as {}</p><div class=\"grid cols-3\">{cards}</div>",
-        escape_html(&person)
-    );
-    page_response(
-        StatusCode::OK,
-        app_shell::page(&viewer, Page { screen: Screen::Home, title: "Home", body, alert: None }),
-    )
 }
 
 /// The person of a request that comes from a local session, with the session itself.

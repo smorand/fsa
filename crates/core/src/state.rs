@@ -33,6 +33,26 @@ impl AppState {
         self.config.is_admin(person) || self.identity.local().is_admin(person)
     }
 
+    /// Whether any signed in person may create a project (SPEC-0123). Reads the stored
+    /// `auth.allow_project_creation` override when present so toggling it applies at once.
+    pub async fn allow_project_creation(&self) -> bool {
+        if let Some(acc) = self.admin.accounts() {
+            let q = crate::storage::rel::Query::new(
+                "SELECT value FROM server_setting WHERE section=?1",
+            )
+            .bind("auth");
+            if let Ok(Some(row)) = acc.db.query_opt(&q).await
+                && let Ok(raw) = row.text(0)
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw)
+                && let Some(b) =
+                    v.get("allow_project_creation").and_then(serde_json::Value::as_bool)
+            {
+                return b;
+            }
+        }
+        self.config.auth.allow_project_creation
+    }
+
     /// `ERR_FORBIDDEN` unless `person` is a platform admin.
     pub fn require_admin(&self, person: &str) -> Result<()> {
         if self.is_admin(person) {

@@ -393,6 +393,109 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
 
 // ── implementations ─────────────────────────────────────────────────────────
 
+pub(crate) async fn provision_project(
+    state: &crate::state::AppState,
+    project_id: &str,
+    owner: &str,
+) -> Result<crate::storage::traits::Project> {
+    crate::storage::admin::validate_project_id(project_id)?;
+    if owner.trim().is_empty() {
+        return Err(ToolError::invalid_argument("owner is required"));
+    }
+    let project = state.admin.create_project(project_id, owner).await?;
+    if let Err(e) = state.stores.provision_volume(project_id).await {
+        let _ = state.admin.delete_project(project_id).await;
+        return Err(e);
+    }
+    Ok(project)
+}
+
+/// Self service project creation for any signed in user when `auth.allow_project_creation` is on,
+/// or for a platform admin always (SPEC-0123 FR-NEW-002).
+pub(crate) async fn create_own_project(
+    state: &crate::state::AppState,
+    person: &str,
+    project_id: &str,
+) -> Result<crate::storage::traits::Project> {
+    if !state.is_admin(person) && !state.allow_project_creation().await {
+        return Err(ToolError::forbidden("project creation is disabled by the administrator"));
+    }
+    provision_project(state, project_id, person).await
+}
+
+pub(crate) async fn add_member_for(
+    state: &crate::state::AppState,
+    actor: &str,
+    project_id: &str,
+    member: &str,
+) -> Result<crate::storage::traits::Member> {
+    state.require_owner_or_admin(project_id, actor).await?;
+    let trimmed = member.trim();
+    if trimmed.is_empty() {
+        return Err(ToolError::invalid_argument("member email is required"));
+    }
+    state.admin.add_member(project_id, trimmed, actor).await
+}
+
+pub(crate) async fn remove_member_for(
+    state: &crate::state::AppState,
+    actor: &str,
+    project_id: &str,
+    member: &str,
+) -> Result<()> {
+    state.require_owner_or_admin(project_id, actor).await?;
+    let proj = state
+        .admin
+        .get_project(project_id)
+        .await?
+        .ok_or_else(|| ToolError::project_not_found(project_id))?;
+    if proj.owner == normalize_identity(member) {
+        return Err(ToolError::invalid_argument(
+            "cannot remove the project owner: transfer ownership first",
+        ));
+    }
+    state.admin.remove_member(project_id, member).await
+}
+
+pub(crate) async fn transfer_owner_for(
+    state: &crate::state::AppState,
+    actor: &str,
+    project_id: &str,
+    new_owner: &str,
+) -> Result<crate::storage::traits::Project> {
+    state.require_owner_or_admin(project_id, actor).await?;
+    state.admin.transfer_project_ownership(project_id, new_owner, actor).await
+}
+
+pub(crate) async fn set_quota_for(
+    state: &crate::state::AppState,
+    actor: &str,
+    project_id: &str,
+    max_mb: Option<u32>,
+) -> Result<Option<i64>> {
+    state.require_owner_or_admin(project_id, actor).await?;
+    let bytes = max_mb.map(|mb| i64::from(mb) * 1024 * 1024);
+    state.admin.set_quota(project_id, bytes).await?;
+    Ok(bytes)
+}
+
+pub(crate) async fn delete_project_for(
+    state: &crate::state::AppState,
+    actor: &str,
+    project_id: &str,
+) -> Result<()> {
+    state.require_owner_or_admin(project_id, actor).await?;
+    crate::purge::remove_project_with_git(
+        project_id,
+        &state.stores,
+        state.admin.as_ref(),
+        &state.config,
+        state.search.as_ref(),
+        None,
+    )
+    .await
+}
+
 #[cfg(test)]
 async fn create_project(ctx: &ToolCtx, project_id: &str, owner: &str) -> Result<Value> {
     ctx.state.require_admin(&ctx.person)?;

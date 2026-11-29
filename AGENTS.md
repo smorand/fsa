@@ -369,6 +369,9 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 ## Personal access tokens (SPEC-0122)
 `accounts/pat.rs`, `accounts/pages_pat.rs`, `accounts/layer.rs`, `git/http/mod.rs`, `tools/users.rs`: tokens formatted `fsa_pat_<prefix8>_<secret43>` (256 bits random, stored only as keyed HMAC SHA256 in `personal_access_token`, verified in constant time with per address rate limit and anti spray). Accepted as `Authorization: Bearer` on `/mcp`, `/api/fs`, `/api/admin` and `/git/{mount_id}/`, and as Git HTTP Basic password. Screen at `/app/access-tokens` (own tokens + admin view/revoke) and admin tools `admin.list_access_tokens` and `admin.revoke_access_token`. Copied by `fsa migrate`. Tests: `cargo test -p fsa-core --lib -- e2e_0122_`.
 
+## Home page, navigation and projects (SPEC-0123)
+`projects_screen.rs`, `tools/admin.rs`, `storage/admin.rs`, `config.rs`: `/app/home` (reached from `/`) lists the caller's projects (role, storage vs quota, creation time), provides self service project creation governed by `auth.allow_project_creation` (default `true`, live DB override read by `AppState::allow_project_creation`), and offers an admin "All projects" scope. `/app/projects/{mount_id}` manages members (add, remove, `transfer_project_ownership`), quota and deletion while preserving platform admin separation from project files. Tests: `cargo test -p fsa-core --lib -- e2e_0123_`.
+
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.

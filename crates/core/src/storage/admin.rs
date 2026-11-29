@@ -717,6 +717,69 @@ impl AdminBackend for RelationalAdminStore {
         Ok(())
     }
 
+    async fn transfer_project_ownership(
+        &self,
+        project_id: &str,
+        new_owner: &str,
+        actor: &str,
+    ) -> Result<Project> {
+        let new_owner = normalize_identity(new_owner);
+        if new_owner.is_empty() {
+            return Err(ToolError::invalid_argument("new owner is required"));
+        }
+        let actor = normalize_identity(actor);
+        let now = now_iso();
+        let mut tx = self.db.begin().await?;
+        let row = tx
+            .query_opt(
+                &Query::new(
+                    "SELECT id, owner, created_at, index_mode, quota_bytes FROM project WHERE id=?1",
+                )
+                .bind(project_id),
+            )
+            .await?;
+        let Some(r) = row else {
+            return Err(ToolError::project_not_found(project_id));
+        };
+        let mut proj = Self::read_project(&r)?;
+        if proj.owner == new_owner {
+            tx.commit().await?;
+            return Ok(proj);
+        }
+        let old_owner = proj.owner.clone();
+        tx.execute(
+            &Query::new("UPDATE project SET owner=?2 WHERE id=?1")
+                .bind(project_id)
+                .bind(&new_owner),
+        )
+        .await?;
+        tx.execute(
+            &Query::new("UPDATE project_member SET role=?3 WHERE project_id=?1 AND person=?2")
+                .bind(project_id)
+                .bind(&old_owner)
+                .bind(ROLE_MEMBER),
+        )
+        .await?;
+        let sql = self.db.dialect().render_upsert(&Upsert::update(
+            "project_member",
+            vec!["project_id", "person", "role", "added_by", "added_at"],
+            vec!["project_id", "person"],
+            vec![Assign::inserted("role"), Assign::inserted("added_by")],
+        ));
+        tx.execute(
+            &Query::new(sql)
+                .bind(project_id)
+                .bind(&new_owner)
+                .bind(ROLE_OWNER)
+                .bind(&actor)
+                .bind(&now),
+        )
+        .await?;
+        tx.commit().await?;
+        proj.owner = new_owner;
+        Ok(proj)
+    }
+
     async fn get_project(&self, project_id: &str) -> Result<Option<Project>> {
         let row = self
             .db

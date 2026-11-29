@@ -378,3 +378,6 @@
 | US-0376 | SPEC-0122 | pat auth layer and doors | US-0375 | 1 | landed |  |  |
 | US-0377 | SPEC-0122 | pat screen and admin tools | US-0376 | 1 | landed |  |  |
 | US-0378 | SPEC-0122 | pat migration and docs | US-0377 | 1 | landed |  |  |
+| US-0379 | SPEC-0123 | project creation setting and ownership transfer | US-0378 | 1 | landed |  |  |
+| US-0380 | SPEC-0123 | home dashboard and project screen | US-0379 | 1 | landed |  |  |
+| US-0381 | SPEC-0123 | home and projects docs | US-0380 | 1 | landed |  |  |

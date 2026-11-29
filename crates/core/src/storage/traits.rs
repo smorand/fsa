@@ -372,6 +372,17 @@ pub trait AdminBackend: Send + Sync {
     async fn delete_project(&self, project_id: &str) -> Result<()>;
     async fn add_member(&self, project_id: &str, person: &str, added_by: &str) -> Result<Member>;
     async fn remove_member(&self, project_id: &str, person: &str) -> Result<()>;
+
+    /// Transfer project ownership to `new_owner` in one transaction (SPEC-0123).
+    /// Previous owner becomes a plain member; `new_owner` becomes owner (inserted if absent).
+    async fn transfer_project_ownership(
+        &self,
+        _project_id: &str,
+        _new_owner: &str,
+        _actor: &str,
+    ) -> Result<Project> {
+        Err(crate::errors::ToolError::not_supported("transfer_project_ownership not supported"))
+    }
     async fn get_project(&self, project_id: &str) -> Result<Option<Project>>;
     async fn list_projects_for(&self, person: &str) -> Result<Vec<Project>>;
     async fn list_all_projects(&self) -> Result<Vec<Project>>;

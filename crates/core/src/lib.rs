@@ -32,6 +32,9 @@ pub mod mcp;
 pub mod mcp_mount;
 pub mod migrate;
 pub mod models_screen;
+#[cfg(test)]
+mod projects_e2e;
+pub mod projects_screen;
 pub mod purge;
 pub mod quota;
 pub mod safety;
