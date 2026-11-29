@@ -300,6 +300,7 @@ pub(crate) async fn build_with_install(
     // then the layer that turns a session cookie into a person on every door (SPEC-0120).
     if let Some(accounts) = crate::accounts::engine::Accounts::for_state(&state) {
         accounts.refresh_admins().await.map_err(|e| anyhow::anyhow!(e.message))?;
+        state.identity.local().set_require_mfa(state.config.auth.require_mfa);
     }
     let router = router.layer(middleware::from_fn_with_state(
         state.clone(),

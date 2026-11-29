@@ -8,7 +8,9 @@
 pub mod engine;
 pub mod layer;
 pub mod lock;
+pub mod mfa;
 pub mod pages;
+mod pages_mfa;
 mod pages_users;
 pub mod password;
 pub mod session;
@@ -27,6 +29,8 @@ pub struct LocalAuth {
     /// SHA-256 of the setup code while setup is open; the code itself is never kept.
     setup: Mutex<Option<[u8; 32]>>,
     checks: AtomicU64,
+    /// `auth.require_mfa` as running (set once at boot).
+    require_mfa: std::sync::atomic::AtomicBool,
     /// Serializes the reload of the administrator set (see `Accounts::refresh_admins`).
     pub(crate) refresh_gate: tokio::sync::Mutex<()>,
     /// Random per process: keys the sign out token.
@@ -42,6 +46,14 @@ impl LocalAuth {
     /// Moves the clock forward (tests only).
     pub fn advance(&self, seconds: i64) {
         self.offset.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    pub fn require_mfa(&self) -> bool {
+        self.require_mfa.load(Ordering::SeqCst)
+    }
+
+    pub fn set_require_mfa(&self, on: bool) {
+        self.require_mfa.store(on, Ordering::SeqCst);
     }
 
     /// Whether `person` is an active local administrator.
@@ -153,6 +165,16 @@ mod engine_e2e;
 mod engine_pg_e2e;
 #[cfg(test)]
 mod git_key_e2e;
+#[cfg(test)]
+mod mfa_e2e;
+#[cfg(test)]
+mod mfa_login_e2e;
+#[cfg(test)]
+mod mfa_pages_e2e;
+#[cfg(test)]
+mod mfa_require_e2e;
+#[cfg(test)]
+mod mfa_unit_e2e;
 #[cfg(test)]
 mod pages_e2e;
 #[cfg(test)]

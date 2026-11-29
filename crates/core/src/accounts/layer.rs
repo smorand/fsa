@@ -133,6 +133,20 @@ pub async fn session_layer(
                             .into_response()
                     };
                 }
+                if state.identity.local().require_mfa()
+                    && !exempt(&path)
+                    && !accounts.mfa_on(&user.email).await
+                {
+                    return if path.starts_with("/app/") {
+                        redirect("/app/account")
+                    } else {
+                        (
+                            StatusCode::FORBIDDEN,
+                            axum::Json(json!({"error": crate::errors::code::FORBIDDEN, "detail": "enable two factor first"})),
+                        )
+                            .into_response()
+                    };
+                }
                 if let Ok(v) = HeaderValue::from_str(&user.email) {
                     req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
                     resolved = true;

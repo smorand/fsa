@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fsa", "crates/core", "crates/agent"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
@@ -58,6 +58,7 @@ jsonwebtoken = "9"
 rsa = { version = "0.9", features = ["pem"] }
 rand = "0.8"
 argon2 = { version = "0.6", features = ["getrandom"] }
+totp-rs = { version = "6.0", features = ["otpauth", "qr", "gen_secret"] }
 
 # ── mcp ────────────────────────────────────────────────────────────────────────
 rmcp = { version = "3.5.0", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }

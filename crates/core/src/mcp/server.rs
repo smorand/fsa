@@ -1810,6 +1810,12 @@ pub struct SetUserAdminArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetRequireMfaArgs {
+    /// True to require the second factor.
+    pub require_mfa: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct UserEmailArgs {
     /// Email of the user.
     pub email: String,
@@ -3510,6 +3516,40 @@ impl McpServer {
         let out =
             crate::tools::users::reset_user_password(&self.state, &self.person, &a.email).await;
         to_call_result("admin.reset_user_password", out)
+    }
+
+    #[tool(
+        name = "admin.reset_user_mfa",
+        description = "Turn the second factor of a local user off: secret, recovery codes and every session of the user go (platform admin only)."
+    )]
+    pub(crate) async fn admin_reset_user_mfa(
+        &self,
+        Parameters(a): Parameters<UserEmailArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::users::reset_user_mfa(&self.state, &self.person, &a.email).await;
+        to_call_result("admin.reset_user_mfa", out)
+    }
+
+    #[tool(
+        name = "admin.get_require_mfa",
+        description = "Read auth.require_mfa: the running value and whether the stored value differs and waits for a restart (platform admin only)."
+    )]
+    pub(crate) async fn admin_get_require_mfa(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::users::get_require_mfa(&self.state, &self.person).await;
+        to_call_result("admin.get_require_mfa", out)
+    }
+
+    #[tool(
+        name = "admin.set_require_mfa",
+        description = "Set auth.require_mfa, applied at the next start (platform admin only)."
+    )]
+    pub(crate) async fn admin_set_require_mfa(
+        &self,
+        Parameters(a): Parameters<SetRequireMfaArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::set_require_mfa(&self.state, &self.person, a.require_mfa).await;
+        to_call_result("admin.set_require_mfa", out)
     }
 
     #[tool(
@@ -5290,10 +5330,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 54, "got: {names:?}");
-        assert_eq!(admin_count, 51, "got: {names:?}");
+        assert_eq!(admin_count, 54, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 166, "got: {names:?}");
+        assert_eq!(names.len(), 169, "got: {names:?}");
     }
 
     #[test]
@@ -5630,7 +5670,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 159, "the frozen contract covers 159 non-search tools");
+        assert_eq!(checked, 162, "the frozen contract covers 162 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5651,8 +5691,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 159, "got: {names:?}");
-        assert_eq!(expected.len(), 159, "the golden contract itself must hold 159 names");
+        assert_eq!(names.len(), 162, "got: {names:?}");
+        assert_eq!(expected.len(), 162, "the golden contract itself must hold 162 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(

@@ -1,4 +1,4 @@
-# Tool reference (159 tools)
+# Tool reference (162 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -620,6 +620,9 @@ BL-0153 (no total across cross reference streams).
 | `admin.set_user_disabled` | disable or enable a local user, ending its sessions | `email`, `disabled` | `{email, is_admin, disabled}` | !D,!RO,I,!OW | platform admin; `No such user.`, last active administrator refused |
 | `admin.set_user_admin` | give or take the administrator flag | `email`, `is_admin` | `{email, is_admin, disabled}` | !D,!RO,I,!OW | platform admin; last active administrator refused |
 | `admin.reset_user_password` | new one time password, sessions ended | `email` | `{email, one_time_password}` | !D,!RO,!I,!OW | platform admin; `No such user.` |
+| `admin.reset_user_mfa` | second factor off, sessions ended | `email` | `{email}` | D,!RO,I,!OW | platform admin; `No such user.` |
+| `admin.get_require_mfa` | read `auth.require_mfa` | none | `{require_mfa, restart_required}` | RO,I,!OW | platform admin |
+| `admin.set_require_mfa` | set `auth.require_mfa`, applied at next start | `require_mfa` | `{require_mfa, restart_required}` | !D,!RO,I,!OW | platform admin |
 | `admin.add_member` | add a member | `project_id`, `person` | `project_id`, `person`, `role` | !D,!RO,I,!OW | owner/admin |
 | `admin.remove_member` | remove a member | `project_id`, `person` | `project_id`, `person`, `removed` | D,!RO,I,!OW | owner/admin |
 | `admin.list_members` | members of a project | `project_id` | `project_id`, `members[{person, role, added_by}]` | RO,I,!OW | member or admin |
@@ -813,8 +816,8 @@ before any handler runs.
 
 | Configuration | Served |
 |---|---|
-| default | 105 (54 `fs.*`, 51 `admin.*`) |
-| git flag on | 159 |
+| default | 108 (54 `fs.*`, 54 `admin.*`) |
+| git flag on | 162 |
 | git and search flags on | 166 |
 | every flag, pandoc on `PATH` | 181 (179 without pandoc: `doc.*` registers nothing) |
 | one optional family alone | 96 + `web` 5, `context7` 2, `sqlite` 8, `db` 5, `doc` 2 |

@@ -25,9 +25,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 /// The cookie of the double submit token of the pages with no person yet.
-const CSRF_COOKIE: &str = "fsa_csrf";
-const LOCKED_TEXT: &str = "Too many attempts. Try again later.";
-const WRONG_TEXT: &str = "Wrong email or password.";
+pub(super) const CSRF_COOKIE: &str = "fsa_csrf";
+pub(super) const LOCKED_TEXT: &str = "Too many attempts. Try again later.";
+pub(super) const WRONG_TEXT: &str = "Wrong email or password.";
 const SETUP_CODE_TEXT: &str = "The setup code is not correct.";
 const CURRENT_TEXT: &str = "The current password is not correct.";
 pub(crate) const CHANGED_TEXT: &str = "Your password was changed. Other sessions were closed.";
@@ -48,12 +48,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/home", get(home))
         .route("/app/account", get(account_page).post(account_submit))
         .merge(super::pages_users::router(s.clone()))
+        .merge(super::pages_mfa::router(s.clone()))
         .with_state(s)
 }
 
 // ── shared helpers ───────────────────────────────────────────────────────────
 
-fn secure(state: &AppState) -> bool {
+pub(super) fn secure(state: &AppState) -> bool {
     state.config.server.public_base_url.trim().to_ascii_lowercase().starts_with("https://")
 }
 
@@ -108,7 +109,7 @@ pub(super) fn redirect(to: &str, cookies: &[String]) -> Response {
     with_cookies(r, cookies)
 }
 
-fn session_cookie(state: &AppState, id: &str) -> String {
+pub(super) fn session_cookie(state: &AppState, id: &str) -> String {
     let s = if secure(state) { "; Secure" } else { "" };
     format!(
         "{COOKIE}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{s}",
@@ -116,7 +117,7 @@ fn session_cookie(state: &AppState, id: &str) -> String {
     )
 }
 
-fn clear_session_cookie(state: &AppState) -> String {
+pub(super) fn clear_session_cookie(state: &AppState) -> String {
     let s = if secure(state) { "; Secure" } else { "" };
     format!("{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{s}")
 }
@@ -127,14 +128,14 @@ fn pre_token(cookie: &str) -> String {
     hex::encode(Sha256::digest(format!("fsa-csrf\0{cookie}").as_bytes()))
 }
 
-fn plausible(cookie: &str) -> bool {
+pub(super) fn plausible(cookie: &str) -> bool {
     cookie.len() == 43
         && cookie.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The token of a form shown to a visitor, and the cookie line that must be set when the
 /// browser has none yet.
-fn pre_session(state: &AppState, headers: &HeaderMap) -> (String, Option<String>) {
+pub(super) fn pre_session(state: &AppState, headers: &HeaderMap) -> (String, Option<String>) {
     if let Some(c) = cookie_values(headers, CSRF_COOKIE).into_iter().find(|c| plausible(c)) {
         return (pre_token(&c), None);
     }
@@ -144,7 +145,7 @@ fn pre_session(state: &AppState, headers: &HeaderMap) -> (String, Option<String>
     (pre_token(&fresh), Some(line))
 }
 
-fn pre_token_ok(headers: &HeaderMap, token: Option<&str>) -> bool {
+pub(super) fn pre_token_ok(headers: &HeaderMap, token: Option<&str>) -> bool {
     let Some(token) = token else { return false };
     cookie_values(headers, CSRF_COOKIE)
         .iter()
@@ -152,7 +153,7 @@ fn pre_token_ok(headers: &HeaderMap, token: Option<&str>) -> bool {
         .any(|c| password::ct_eq(pre_token(c).as_bytes(), token.as_bytes()))
 }
 
-fn field(label: &str, name: &str, kind: &str, value: &str, extra: &str) -> String {
+pub(super) fn field(label: &str, name: &str, kind: &str, value: &str, extra: &str) -> String {
     format!(
         "<div class=\"field\"><label for=\"{name}\">{label}</label>\
          <input class=\"input\" id=\"{name}\" name=\"{name}\" type=\"{kind}\" value=\"{}\" {extra}></div>",
@@ -355,6 +356,14 @@ async fn login_submit(
             };
             redirect(&to, &[session_cookie(&s.app, &signed.session_id)])
         }
+        Ok(LoginOutcome::NeedCode(key)) => {
+            let csrf = cookie_values(&headers, CSRF_COOKIE).into_iter().find(|c| plausible(c));
+            let Some(csrf) = csrf else { return again(StatusCode::UNAUTHORIZED, WRONG_TEXT) };
+            match acc.issue_proof(&key, &csrf).await {
+                Ok(proof) => super::pages_mfa::code_page(&s.app, &token, &next, &proof, None),
+                Err(e) => internal(&e),
+            }
+        }
         Ok(LoginOutcome::Wrong) => again(StatusCode::UNAUTHORIZED, WRONG_TEXT),
         Ok(LoginOutcome::Locked(n)) => {
             retry_after(again(StatusCode::TOO_MANY_REQUESTS, LOCKED_TEXT), n)
@@ -446,7 +455,7 @@ async fn home(State(s): State<PageState>, headers: HeaderMap) -> Response {
 }
 
 /// The person of a request that comes from a local session, with the session itself.
-async fn local_session(
+pub(super) async fn local_session(
     s: &PageState,
     headers: &HeaderMap,
 ) -> Result<(SessionUser, IdentitySource), Box<Response>> {
@@ -473,7 +482,13 @@ async fn local_session(
     Err(Box::new(no_account()))
 }
 
-fn account_html(viewer: &Viewer, token: &str, alert: Option<String>, pending: bool) -> String {
+pub(super) fn account_html(
+    viewer: &Viewer,
+    token: &str,
+    alert: Option<String>,
+    pending: bool,
+    mfa: &str,
+) -> String {
     let notice = if pending {
         "<p class=\"muted\">You signed in with a one time password: choose a new password to go on.</p>"
     } else {
@@ -483,7 +498,7 @@ fn account_html(viewer: &Viewer, token: &str, alert: Option<String>, pending: bo
         "{notice}<div class=\"card\"><form method=\"post\" action=\"/app/account\">\
          <div class=\"card-b col\">{}{}{}{}</div>\
          <div class=\"card-f\"><button type=\"submit\" class=\"btn primary\">Change password</button></div>\
-         </form></div>",
+         </form></div>{mfa}",
         hidden("csrf_token", token),
         field(
             "Current password",
@@ -517,7 +532,12 @@ async fn account_page(State(s): State<PageState>, headers: HeaderMap) -> Respons
     };
     let viewer = Viewer::load(&s.app, &user.email).await;
     let token = s.csrf.issue(&user.email);
-    page_response(StatusCode::OK, account_html(&viewer, &token, None, user.must_change))
+    let on = match Accounts::for_state(&s.app) {
+        Some(acc) => acc.mfa_on(&user.email).await,
+        None => false,
+    };
+    let mfa = super::pages_mfa::section(&token, on, "");
+    page_response(StatusCode::OK, account_html(&viewer, &token, None, user.must_change, &mfa))
 }
 
 #[derive(Deserialize)]
@@ -556,8 +576,10 @@ async fn account_submit(
     let outcome = acc.change_password(&req, &addr).await;
     let viewer = Viewer::load(&s.app, &user.email).await;
     let token = s.csrf.issue(&user.email);
+    let mfa_on = acc.mfa_on(&user.email).await;
     let show = |status: StatusCode, alert: String, pending: bool| {
-        page_response(status, account_html(&viewer, &token, Some(alert), pending))
+        let mfa = super::pages_mfa::section(&token, mfa_on, "");
+        page_response(status, account_html(&viewer, &token, Some(alert), pending, &mfa))
     };
     match outcome {
         Ok(ChangeOutcome::Changed) => show(StatusCode::OK, app_shell::notice(CHANGED_TEXT), false),

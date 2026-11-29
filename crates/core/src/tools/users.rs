@@ -25,6 +25,14 @@ pub(crate) const SET_USER_ADMIN: &str = "Give or take the administrator flag of 
 pub(crate) const RESET_USER_PASSWORD: &str = "Set a new random one time password for a local user, returned once, and end every session of the user (platform admin only).";
 
 #[cfg(test)]
+pub(crate) const RESET_USER_MFA: &str = "Turn the second factor of a local user off: secret, recovery codes and every session of the user go (platform admin only).";
+#[cfg(test)]
+pub(crate) const GET_REQUIRE_MFA: &str = "Read auth.require_mfa: the running value and whether the stored value differs and waits for a restart (platform admin only).";
+#[cfg(test)]
+pub(crate) const SET_REQUIRE_MFA: &str =
+    "Set auth.require_mfa, applied at the next start (platform admin only).";
+
+#[cfg(test)]
 pub(crate) fn register(reg: &mut ToolRegistry) {
     reg.add(
         ToolSchema::new("admin.create_user", CREATE_USER)
@@ -79,6 +87,35 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .open_world(false),
         handler(|ctx, a| async move {
             reset_user_password(&ctx.state, &ctx.person, &a.str("email")?).await
+        }),
+    );
+    reg.add(
+        ToolSchema::new("admin.reset_user_mfa", RESET_USER_MFA)
+            .req_str("email", "Email of the user.")
+            .read_only(false)
+            .destructive(true)
+            .idempotent(true)
+            .open_world(false),
+        handler(
+            |ctx, a| async move { reset_user_mfa(&ctx.state, &ctx.person, &a.str("email")?).await },
+        ),
+    );
+    reg.add(
+        ToolSchema::new("admin.get_require_mfa", GET_REQUIRE_MFA)
+            .read_only(true)
+            .idempotent(true)
+            .open_world(false),
+        handler(|ctx, _a| async move { get_require_mfa(&ctx.state, &ctx.person).await }),
+    );
+    reg.add(
+        ToolSchema::new("admin.set_require_mfa", SET_REQUIRE_MFA)
+            .req_bool("require_mfa", "True to require the second factor.")
+            .read_only(false)
+            .destructive(false)
+            .idempotent(true)
+            .open_world(false),
+        handler(|ctx, a| async move {
+            set_require_mfa(&ctx.state, &ctx.person, a.bool("require_mfa")?).await
         }),
     );
 }
@@ -147,4 +184,25 @@ pub(crate) async fn reset_user_password(
 ) -> Result<Value> {
     let (u, otp) = accounts(state, person)?.reset_password(email).await?;
     Ok(json!({"email": u.email, "one_time_password": otp}))
+}
+
+pub(crate) async fn reset_user_mfa(state: &AppState, person: &str, email: &str) -> Result<Value> {
+    let u = accounts(state, person)?.reset_mfa(email).await?;
+    Ok(json!({"email": u.email}))
+}
+
+/// The running value, and whether the stored one differs (it applies at the next start).
+fn require_answer(state: &AppState, stored: Option<bool>) -> Value {
+    let running = state.identity.local().require_mfa();
+    json!({"require_mfa": running, "restart_required": stored.is_some_and(|s| s != running)})
+}
+
+pub(crate) async fn get_require_mfa(state: &AppState, person: &str) -> Result<Value> {
+    let sec = crate::tools::settings::get_setting(state, person, "auth").await?;
+    Ok(require_answer(state, sec["value"]["require_mfa"].as_bool()))
+}
+
+pub(crate) async fn set_require_mfa(state: &AppState, person: &str, on: bool) -> Result<Value> {
+    crate::tools::settings::set_setting(state, person, "auth", json!({"require_mfa": on})).await?;
+    Ok(require_answer(state, Some(on)))
 }

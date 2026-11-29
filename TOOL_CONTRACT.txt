@@ -173,6 +173,20 @@ admin.reset_user_password
   params: email:string
   required: ['email']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
+admin.reset_user_mfa
+  desc: Turn the second factor of a local user off: secret, recovery codes and every session of the user go (platform admin only).
+  params: email:string
+  required: ['email']
+  annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=true, openWorldHint=false
+admin.get_require_mfa
+  desc: Read auth.require_mfa: the running value and whether the stored value differs and waits for a restart (platform admin only).
+  params: none
+  annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
+admin.set_require_mfa
+  desc: Set auth.require_mfa, applied at the next start (platform admin only).
+  params: require_mfa:boolean
+  required: ['require_mfa']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.recalculate_cancel
   desc: Stop the running recalculation of a project after its current file; answers whether one was running (owner or platform admin).
   params: project_id:string
@@ -974,6 +988,9 @@ admin.create_user: {"email": "new@x.io", "one_time_password": "<20 characters, s
 admin.set_user_disabled: {"email": "u@x.io", "is_admin": false, "disabled": true}
 admin.set_user_admin: {"email": "u@x.io", "is_admin": true, "disabled": false}
 admin.reset_user_password: {"email": "u@x.io", "one_time_password": "<20 characters, shown once>"}
+admin.reset_user_mfa: {"email": "u@x.io"}
+admin.get_require_mfa: {"require_mfa": false, "restart_required": false}
+admin.set_require_mfa: {"require_mfa": true, "restart_required": true}
 admin.list_members: {"project_id": "parity-probe", "members": [{"person": "admin@example.com", "role": "owner", "added_by": "admin@example.com"}]}
 admin.set_index_mode: {"project_id": "parity-probe", "index_mode": "bm25", "previous_mode": "none", "reindex_started": true}
 admin.get_index_mode: {"project_id": "parity-probe", "index_mode": "bm25"}

@@ -451,7 +451,7 @@ mod tests {
     /// see no difference (BR-005). One deliberate change since: SPEC-0094 added the
     /// nullable `doc_artifact_sets.note` column (table and column migration), which
     /// moved the two `storage::meta` fingerprints only. SPEC-0101 adds `chunk_sets` and `chunks`,
-    /// which moved them again. SPEC-0102 adds the registry tables to `storage::admin` (US-0285: `default_model`). SPEC-0103 adds `doc_headings`, the nullable `doc_images.ocr_text` and the nullable `doc_tables.csv_text` and `page` to `storage::meta`. SPEC-0106 adds the `converter` table to `storage::admin` (US-0309). SPEC-0107 adds five nullable profile columns to `project` in `storage::admin` (US-0322). SPEC-0113 adds `companion_origin` to `storage::meta` (US-0338). SPEC-0114 adds `server_setting` to `storage::admin` (US-0341). SPEC-0120 adds `local_user`, `local_session`, `login_failure` and `account_lock` to `storage::admin` (US-0366).
+    /// which moved them again. SPEC-0102 adds the registry tables to `storage::admin` (US-0285: `default_model`). SPEC-0103 adds `doc_headings`, the nullable `doc_images.ocr_text` and the nullable `doc_tables.csv_text` and `page` to `storage::meta`. SPEC-0106 adds the `converter` table to `storage::admin` (US-0309). SPEC-0107 adds five nullable profile columns to `project` in `storage::admin` (US-0322). SPEC-0113 adds `companion_origin` to `storage::meta` (US-0338). SPEC-0114 adds `server_setting` to `storage::admin` (US-0341). SPEC-0120 adds `local_user`, `local_session`, `login_failure` and `account_lock` to `storage::admin` (US-0366). SPEC-0121 adds the tables `mfa_recovery` and `mfa_proof` and four `local_user` columns (`mfa_secret`, `mfa_pending`, `mfa_last_step`, `mfa_on`) to `storage::admin` (US-0371); only the two `storage::admin` fingerprints moved.
     #[test]
     fn production_ddl_is_unchanged_on_every_engine() {
         let expected = [
@@ -468,12 +468,12 @@ mod tests {
             (
                 "storage::admin",
                 Dialect::Sqlite,
-                "44f7a3676cd70e26c39aa6902d460f43498a131ac6cfdd5dc41aa71348a6ef0a",
+                "6dfe6e56c450ee0a3cf561599e07c2c3b36d950c4de55f8cef48f382c40c3539",
             ),
             (
                 "storage::admin",
                 Dialect::Postgres,
-                "916012b1ee1c0587d56a7b77601905756ff4a292fdd88c2f610c973f82c7a0a9",
+                "f78fb441d3dfe5422d825c7c355872d653a1c09965831c954b3b7586da028d47",
             ),
             (
                 "git::db",

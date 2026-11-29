@@ -561,6 +561,19 @@
       }
     },
     {
+      "name": "admin.get_require_mfa",
+      "description": "Read auth.require_mfa: the running value and whether the stored value differs and waits for a restart (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.get_setting",
       "description": "Read one server setting section: its value without secrets, for each secret whether it is set and its last 4 characters, where it comes from, and whether a restart is needed to apply it (platform admin only).",
       "inputSchema": {
@@ -850,6 +863,28 @@
       }
     },
     {
+      "name": "admin.reset_user_mfa",
+      "description": "Turn the second factor of a local user off: secret, recovery codes and every session of the user go (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Email of the user.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.reset_user_password",
       "description": "Set a new random one time password for a local user, returned once, and end every session of the user (platform admin only).",
       "inputSchema": {
@@ -1075,6 +1110,28 @@
           "project_id",
           "autopurge_enabled",
           "use_internal_purge"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.set_require_mfa",
+      "description": "Set auth.require_mfa, applied at the next start (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "require_mfa": {
+            "description": "True to require the second factor.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "require_mfa"
         ]
       },
       "annotations": {

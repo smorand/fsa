@@ -64,6 +64,10 @@ CREATE TABLE IF NOT EXISTS "login_failure" ("fkey" TEXT NOT NULL, "failures" INT
 
 CREATE TABLE IF NOT EXISTS "account_lock" ("slot" TEXT NOT NULL, "n" INTEGER NOT NULL, PRIMARY KEY ("slot"))
 
+CREATE TABLE IF NOT EXISTS "mfa_recovery" ("email_key" TEXT NOT NULL, "code_hash" TEXT NOT NULL, PRIMARY KEY ("email_key", "code_hash"))
+
+CREATE TABLE IF NOT EXISTS "mfa_proof" ("proof_hash" TEXT NOT NULL, "email_key" TEXT NOT NULL, "csrf_hash" TEXT NOT NULL, "created_at" INTEGER NOT NULL, PRIMARY KEY ("proof_hash"))
+
 CREATE INDEX IF NOT EXISTS "idx_local_session_user" ON "local_session" ("email_key")
 
 CREATE INDEX IF NOT EXISTS "idx_provider_id" ON "provider" ("provider_id")

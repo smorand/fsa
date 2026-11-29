@@ -27,6 +27,7 @@ enum Kind {
     Port,
     Texts,
     Object,
+    Bool,
 }
 
 fn fits(v: &Value, kind: Kind) -> bool {
@@ -37,6 +38,7 @@ fn fits(v: &Value, kind: Kind) -> bool {
         Kind::Port => v.as_u64().is_some_and(|n| n <= 65535),
         Kind::Texts => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
         Kind::Object => v.is_object(),
+        Kind::Bool => v.is_boolean(),
     }
 }
 
@@ -208,8 +210,9 @@ pub(crate) fn stored_wrong_type(section: &str, full: &Value) -> Option<String> {
     first_wrong(full, keys).map(|k| format!("the value of '{k}' has the wrong type"))
 }
 
-const AUTH_KEYS: [(&str, Kind); 9] = [
+const AUTH_KEYS: [(&str, Kind); 10] = [
     ("admins", Kind::Texts),
+    ("require_mfa", Kind::Bool),
     ("jwt", Kind::Object),
     ("jwt.algorithms", Kind::Texts),
     ("jwt.audience", Kind::TextOrNull),

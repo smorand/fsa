@@ -261,6 +261,26 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["slot"],
             ),
+            // SPEC-0121 design section 4: SHA-256 of each unused recovery code, one row per code.
+            Table::new(
+                "mfa_recovery",
+                vec![
+                    Column::required("email_key", ColumnType::Text),
+                    Column::required("code_hash", ColumnType::Text),
+                ],
+                vec!["email_key", "code_hash"],
+            ),
+            // The proof that a password was right, waiting for its code: only hashes are kept.
+            Table::new(
+                "mfa_proof",
+                vec![
+                    Column::required("proof_hash", ColumnType::Text),
+                    Column::required("email_key", ColumnType::Text),
+                    Column::required("csrf_hash", ColumnType::Text),
+                    Column::required("created_at", ColumnType::BigInt),
+                ],
+                vec!["proof_hash"],
+            ),
         ],
         vec![
             Index {
@@ -383,6 +403,35 @@ pub fn schema() -> SchemaSet {
         ty: ColumnType::Text,
         not_null: false,
         default: "NULL",
+    })
+    // SPEC-0121: the second factor of a local account. Secrets are AES-GCM hex, null when none.
+    .column_migration(ColumnMigration {
+        table: "local_user",
+        column: "mfa_secret",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "local_user",
+        column: "mfa_pending",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "local_user",
+        column: "mfa_last_step",
+        ty: ColumnType::BigInt,
+        not_null: true,
+        default: "0",
+    })
+    .column_migration(ColumnMigration {
+        table: "local_user",
+        column: "mfa_on",
+        ty: ColumnType::BigInt,
+        not_null: true,
+        default: "0",
     })
 }
 
@@ -530,7 +579,8 @@ impl AdminBackend for RelationalAdminStore {
     }
 
     fn accounts(&self) -> Option<crate::accounts::store::AccountStore> {
-        Some(crate::accounts::store::AccountStore::new(self.db.clone()))
+        let key = *self.master_key.lock().expect("master key mutex");
+        Some(crate::accounts::store::AccountStore::new(self.db.clone()).with_key(key))
     }
 
     fn set_project_gone_hook(&self, hook: crate::storage::traits::ProjectGoneHook) {

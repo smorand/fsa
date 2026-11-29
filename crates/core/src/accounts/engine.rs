@@ -1,7 +1,7 @@
 //! The accounts engine: the one implementation the pages and the tools call (SPEC-0120).
 
 use super::store::{AccountStore, UserRow};
-use super::{LocalAuth, lock, password, session};
+use super::{LocalAuth, lock, mfa, password, session};
 use crate::errors::{Result, ToolError};
 use std::sync::Arc;
 
@@ -31,9 +31,24 @@ pub struct Signed {
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoginOutcome {
     Ok(Signed),
+    /// The password was right and the person has the second factor on: the email key, for
+    /// `issue_proof`. No session exists yet.
+    NeedCode(String),
     Wrong,
     Locked(i64),
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CodeOutcome {
+    Ok(Signed),
+    Wrong,
+    Locked(i64),
+    /// No valid proof of a right password: expired, other browser, used, or dead.
+    NoProof,
+}
+
+/// A proof of a right password is valid this long, inclusive.
+const PROOF_SECONDS: i64 = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionUser {
@@ -59,6 +74,63 @@ pub enum ChangeOutcome {
     Invalid(&'static str),
 }
 
+pub enum MfaStartOutcome {
+    /// The secret is shown once, with its address and QR (PNG as base64).
+    Started {
+        secret: String,
+        otpauth: String,
+        qr: String,
+    },
+    NoKey,
+    AlreadyOn,
+    WrongPassword,
+    Locked(i64),
+}
+
+pub enum MfaConfirmOutcome {
+    /// The protection is on; the recovery codes are shown once.
+    On {
+        codes: Vec<String>,
+    },
+    WrongCode,
+    NoPending,
+    Locked(i64),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MfaDisableOutcome {
+    Off,
+    NotOn,
+    Required,
+    WrongPassword,
+    WrongCode,
+    Locked(i64),
+}
+
+// Hand written so a stray `{:?}` never prints a secret or a recovery code.
+impl std::fmt::Debug for MfaStartOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Started { .. } => f.write_str("Started(redacted)"),
+            Self::NoKey => f.write_str("NoKey"),
+            Self::AlreadyOn => f.write_str("AlreadyOn"),
+            Self::WrongPassword => f.write_str("WrongPassword"),
+            Self::Locked(n) => write!(f, "Locked({n})"),
+        }
+    }
+}
+
+impl std::fmt::Debug for MfaConfirmOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::On { .. } => f.write_str("On(redacted)"),
+            Self::WrongCode => f.write_str("WrongCode"),
+            Self::NoPending => f.write_str("NoPending"),
+            Self::Locked(n) => write!(f, "Locked({n})"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserView {
     pub email: String,
@@ -66,6 +138,8 @@ pub struct UserView {
     pub is_admin: bool,
     pub disabled: bool,
     pub must_change: bool,
+    /// Whether the second factor is on (filled by `list_users`).
+    pub mfa: bool,
     /// RFC 3339 UTC, second precision.
     pub created_at: String,
 }
@@ -107,6 +181,7 @@ fn view(u: &UserRow) -> UserView {
         is_admin: u.is_admin,
         disabled: u.disabled,
         must_change: u.must_change,
+        mfa: false,
         created_at: rfc3339(u.created_at),
     }
 }
@@ -296,6 +371,11 @@ impl Accounts {
         let Some(user) = user.filter(|u| ok && !u.disabled) else {
             return Ok(LoginOutcome::Wrong);
         };
+        if self.mfa_on(&user.email).await {
+            // A new attempt starts at the code step: nothing is cleared, the attempt is not a failure.
+            self.release(&keys).await?;
+            return Ok(LoginOutcome::NeedCode(user.email_key));
+        }
         // Only the person's own counter is forgiven: clearing the address counter would let one
         // valid account reset the address lock and spray passwords at the others.
         self.clear(&keys[..1]).await?;
@@ -307,6 +387,234 @@ impl Accounts {
             email: user.email,
             must_change: user.must_change,
         }))
+    }
+
+    /// Records the right password for `csrf_cookie`'s browser; returns the proof id to set as a cookie.
+    pub async fn issue_proof(&self, email_key: &str, csrf_cookie: &str) -> Result<String> {
+        let id = session::new_id();
+        self.store
+            .put_proof(
+                &session::hash_id(&id),
+                email_key,
+                &session::hash_id(csrf_cookie),
+                self.local.now(),
+            )
+            .await?;
+        Ok(id)
+    }
+
+    /// The code step of a sign in: `code` (6 digits) xor `recovery`, exactly one filled.
+    pub async fn verify_code(
+        &self,
+        proof_id: &str,
+        csrf_cookie: &str,
+        code: &str,
+        recovery: &str,
+        presented: Option<&str>,
+        addr: &str,
+    ) -> Result<CodeOutcome> {
+        let phash = session::hash_id(proof_id);
+        let Some((key, csrf_hash, created)) = self.store.proof(&phash).await? else {
+            return Ok(CodeOutcome::NoProof);
+        };
+        let bound = password::ct_eq(csrf_hash.as_bytes(), session::hash_id(csrf_cookie).as_bytes());
+        if !bound || self.local.now() - created > PROOF_SECONDS {
+            return Ok(CodeOutcome::NoProof);
+        }
+        let user = self.store.user(&key).await?.filter(|u| !u.disabled);
+        let row = self.store.mfa_row(&key).await?.filter(|r| r.on);
+        let (Some(user), Some(row)) = (user, row) else { return Ok(CodeOutcome::NoProof) };
+        let keys = [email_lock_key(&key), address_lock_key(addr)];
+        if let Some(n) = self.locked(&keys).await? {
+            return Ok(CodeOutcome::Locked(n));
+        }
+        if let Some(n) = self.reserve(&keys).await? {
+            return Ok(CodeOutcome::Locked(n));
+        }
+        let mut tx = self.store.begin().await?;
+        let accepted = match (code.trim().is_empty(), recovery.trim().is_empty()) {
+            (false, true) => {
+                // A secret the key cannot open gives the same refusal as a wrong code.
+                let step = row
+                    .secret
+                    .as_deref()
+                    .and_then(|s| self.store.open_secret(s))
+                    .and_then(|s| mfa::match_step(&s, code, self.local.now()));
+                match step {
+                    Some(st) => AccountStore::take_step_in(&mut tx, &key, st as i64).await?,
+                    None => false,
+                }
+            }
+            (true, false) => match mfa::normalize_recovery(recovery) {
+                Some(n) => {
+                    AccountStore::spend_recovery_in(&mut tx, &key, &mfa::recovery_hash(&n)).await?
+                }
+                None => false,
+            },
+            _ => false,
+        };
+        if !accepted || !AccountStore::spend_proof_in(&mut tx, &phash).await? {
+            return Ok(CodeOutcome::Wrong);
+        }
+        tx.commit().await?;
+        self.clear(&keys[..1]).await?;
+        self.release(&keys[1..]).await?;
+        let session_id = self.new_session(&user.email_key, presented).await?;
+        tracing::info!(user_id = %user.user_id, "signed in with a second factor");
+        Ok(CodeOutcome::Ok(Signed { session_id, email: user.email, must_change: user.must_change }))
+    }
+
+    /// Starts the second factor: a new pending secret, the current password required.
+    pub async fn mfa_start(
+        &self,
+        user: &SessionUser,
+        current: &str,
+        addr: &str,
+    ) -> Result<MfaStartOutcome> {
+        if !self.store.has_key() {
+            return Ok(MfaStartOutcome::NoKey);
+        }
+        let key = password::normalize_email(&user.email);
+        let keys = [email_lock_key(&key), address_lock_key(addr)];
+        if let Some(n) = self.reserve(&keys).await? {
+            return Ok(MfaStartOutcome::Locked(n));
+        }
+        if self.store.mfa_row(&key).await?.is_some_and(|r| r.on) {
+            self.release(&keys).await?;
+            return Ok(MfaStartOutcome::AlreadyOn);
+        }
+        // A deleted account must not leave the attempt counted.
+        let Some(row) = self.store.user(&key).await? else {
+            self.release(&keys).await?;
+            return Err(ToolError::forbidden("no local account"));
+        };
+        if !self.check_password(current, Some(&row.password_hash)).await {
+            return Ok(MfaStartOutcome::WrongPassword);
+        }
+        self.release(&keys).await?;
+        let secret = mfa::new_secret();
+        let sealed = self.store.seal_secret(&secret).ok_or_else(|| ToolError::internal("seal"))?;
+        self.store.set_pending(&key, &sealed).await?;
+        let otpauth = mfa::otpauth(&secret, &row.email).map_err(ToolError::internal)?;
+        let qr = mfa::qr_base64(&secret, &row.email).map_err(ToolError::internal)?;
+        Ok(MfaStartOutcome::Started { secret, otpauth, qr })
+    }
+
+    /// Confirms the pending secret with one valid code and turns the protection on.
+    pub async fn mfa_confirm(
+        &self,
+        user: &SessionUser,
+        code: &str,
+        addr: &str,
+    ) -> Result<MfaConfirmOutcome> {
+        let key = password::normalize_email(&user.email);
+        let keys = [email_lock_key(&key), address_lock_key(addr)];
+        if let Some(n) = self.reserve(&keys).await? {
+            return Ok(MfaConfirmOutcome::Locked(n));
+        }
+        let pending = self.store.mfa_row(&key).await?.filter(|r| !r.on).and_then(|r| r.pending);
+        let Some(sealed) = pending.as_deref() else {
+            self.release(&keys).await?;
+            return Ok(MfaConfirmOutcome::NoPending);
+        };
+        let Some(secret) = self.store.open_secret(sealed) else {
+            // The key cannot open it: drop it, this is not a wrong code.
+            self.store.clear_pending(&key).await?;
+            self.release(&keys).await?;
+            return Ok(MfaConfirmOutcome::NoPending);
+        };
+        let step = mfa::match_step(&secret, code, self.local.now());
+        let Some(step) = step else { return Ok(MfaConfirmOutcome::WrongCode) };
+        let codes = mfa::new_recovery_codes();
+        let hashes: Vec<String> = codes
+            .iter()
+            .filter_map(|c| mfa::normalize_recovery(c))
+            .map(|n| mfa::recovery_hash(&n))
+            .collect();
+        let mut tx = self.store.begin().await?;
+        if !AccountStore::enable_mfa_in(&mut tx, &key, sealed, step as i64).await? {
+            // The pending secret was replaced or the protection came on meanwhile: the typed
+            // code was not wrong, there is simply no such setup any more.
+            drop(tx);
+            self.release(&keys).await?;
+            return Ok(MfaConfirmOutcome::NoPending);
+        }
+        AccountStore::replace_recovery_in(&mut tx, &key, &hashes).await?;
+        AccountStore::delete_sessions_of_in(&mut tx, &key, Some(&user.session_hash)).await?;
+        tx.commit().await?;
+        self.clear(&keys[..1]).await?;
+        self.release(&keys[1..]).await?;
+        tracing::info!(user_id = %user.user_id, "second factor on");
+        Ok(MfaConfirmOutcome::On { codes })
+    }
+
+    /// Whether the person has the second factor on.
+    pub async fn mfa_on(&self, email: &str) -> bool {
+        let key = password::normalize_email(email);
+        // A read error counts as on: failing open would skip the code step.
+        match self.store.mfa_row(&key).await {
+            Ok(Some(r)) => r.on,
+            Ok(None) => false,
+            Err(_) => true,
+        }
+    }
+
+    /// Turns the protection off: the current password and a valid code or recovery code.
+    /// One attempt is counted before the password is judged and stays counted unless the
+    /// code is right; a right password alone is not a failure on its own.
+    pub async fn mfa_disable(
+        &self,
+        user: &SessionUser,
+        current: &str,
+        code: &str,
+        addr: &str,
+    ) -> Result<MfaDisableOutcome> {
+        use MfaDisableOutcome as D;
+        let key = password::normalize_email(&user.email);
+        let keys = [email_lock_key(&key), address_lock_key(addr)];
+        if let Some(n) = self.locked(&keys).await? {
+            return Ok(D::Locked(n));
+        }
+        let row = self.store.mfa_row(&key).await?;
+        let Some(row) = row.filter(|r| r.on) else { return Ok(D::NotOn) };
+        if self.local.require_mfa() {
+            return Ok(D::Required);
+        }
+        if let Some(n) = self.reserve(&keys).await? {
+            return Ok(D::Locked(n));
+        }
+        let Some(u) = self.store.user(&key).await? else {
+            self.release(&keys).await?;
+            return Err(ToolError::forbidden("no local account"));
+        };
+        if !self.check_password(current, Some(&u.password_hash)).await {
+            return Ok(D::WrongPassword);
+        }
+        let mut tx = self.store.begin().await?;
+        let accepted = if let Some(n) = mfa::normalize_recovery(code) {
+            AccountStore::spend_recovery_in(&mut tx, &key, &mfa::recovery_hash(&n)).await?
+        } else {
+            // A secret the key cannot open makes every code wrong; recovery codes still work.
+            let step = row
+                .secret
+                .as_deref()
+                .and_then(|s| self.store.open_secret(s))
+                .and_then(|s| mfa::match_step(&s, code, self.local.now()));
+            match step {
+                Some(st) => AccountStore::take_step_in(&mut tx, &key, st as i64).await?,
+                None => false,
+            }
+        };
+        if !accepted {
+            return Ok(D::WrongCode);
+        }
+        AccountStore::disable_mfa_in(&mut tx, &key).await?;
+        AccountStore::delete_sessions_of_in(&mut tx, &key, Some(&user.session_hash)).await?;
+        tx.commit().await?;
+        self.clear(&keys[..1]).await?;
+        self.release(&keys[1..]).await?;
+        tracing::info!(user_id = %user.user_id, "second factor off");
+        Ok(D::Off)
     }
 
     pub async fn session_user(&self, session_id: &str) -> Result<Option<SessionUser>> {
@@ -400,7 +708,13 @@ impl Accounts {
     }
 
     pub async fn list_users(&self) -> Result<Vec<UserView>> {
-        Ok(self.store.users().await?.iter().map(view).collect())
+        let mut out = Vec::new();
+        for u in self.store.users().await? {
+            let mut v = view(&u);
+            v.mfa = self.mfa_on(&u.email).await;
+            out.push(v);
+        }
+        Ok(out)
     }
 
     /// Applies a change to the flags of one user under the `admins` slot, refusing it when it
@@ -463,6 +777,25 @@ impl Accounts {
         self.store.clear_failure(&email_lock_key(&key)).await?;
         tracing::info!(user_id = %user.user_id, "password reset");
         Ok((view(&UserRow { must_change: true, ..user }), otp))
+    }
+
+    /// Administrator reset of the second factor (FR-NEW-010): secret, codes, proofs and every
+    /// session go; idempotent. The log line holds the person id only, never a secret.
+    pub async fn reset_mfa(&self, email: &str) -> Result<UserView> {
+        let key = password::normalize_email(email);
+        if !password::valid_email(&key) {
+            return Err(ToolError::invalid_argument(password::EMAIL_TEXT));
+        }
+        let mut tx = self.store.begin().await?;
+        let user = AccountStore::user_in(&mut tx, &key)
+            .await?
+            .ok_or_else(|| ToolError::not_found(NO_USER_TEXT))?;
+        AccountStore::disable_mfa_in(&mut tx, &key).await?;
+        AccountStore::delete_sessions_of_in(&mut tx, &key, None).await?;
+        tx.commit().await?;
+        self.store.clear_failure(&email_lock_key(&key)).await?;
+        tracing::info!(user_id = %user.user_id, "account.mfa_reset");
+        Ok(view(&user))
     }
 }
 

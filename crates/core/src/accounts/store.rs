@@ -34,6 +34,17 @@ impl UserRow {
 #[derive(Clone)]
 pub struct AccountStore {
     pub(crate) db: Arc<dyn RelationalDb>,
+    /// The master key of the server: seals the second factor secrets (SPEC-0121 FR-NEW-005).
+    key: Option<[u8; 32]>,
+}
+
+/// The second factor columns of one user.
+#[derive(Clone, Debug)]
+pub struct MfaRow {
+    pub secret: Option<String>,
+    pub pending: Option<String>,
+    pub last_step: i64,
+    pub on: bool,
 }
 
 fn read_user(r: &RowValues) -> Result<UserRow> {
@@ -52,7 +63,165 @@ fn read_user(r: &RowValues) -> Result<UserRow> {
 
 impl AccountStore {
     pub fn new(db: Arc<dyn RelationalDb>) -> Self {
-        Self { db }
+        Self { db, key: None }
+    }
+
+    /// The same store holding the master key (or none).
+    pub fn with_key(mut self, key: Option<[u8; 32]>) -> Self {
+        self.key = key;
+        self
+    }
+
+    pub(crate) fn has_key(&self) -> bool {
+        self.key.is_some()
+    }
+
+    /// A secret as AES-GCM hex; `None` without a key.
+    pub(crate) fn seal_secret(&self, secret: &str) -> Option<String> {
+        let blob = crate::git::oauth::cipher::encrypt(self.key.as_ref()?, secret).ok()?;
+        Some(hex::encode(blob))
+    }
+
+    /// The secret of a sealed value; `None` without a key, with another key or when damaged.
+    pub(crate) fn open_secret(&self, sealed: &str) -> Option<String> {
+        let blob = hex::decode(sealed).ok()?;
+        crate::git::oauth::cipher::decrypt(self.key.as_ref()?, &blob).ok()
+    }
+
+    pub(crate) async fn mfa_row(&self, key: &str) -> Result<Option<MfaRow>> {
+        let q = Query::new(
+            "SELECT mfa_secret, mfa_pending, mfa_last_step, mfa_on FROM local_user WHERE email_key=?1",
+        )
+        .bind(key);
+        let Some(r) = self.db.query_opt(&q).await? else { return Ok(None) };
+        Ok(Some(MfaRow {
+            secret: r.opt_text(0)?,
+            pending: r.opt_text(1)?,
+            last_step: r.i64(2)?,
+            on: r.i64(3)? != 0,
+        }))
+    }
+
+    pub(crate) async fn clear_pending(&self, key: &str) -> Result<()> {
+        let q =
+            Query::new("UPDATE local_user SET mfa_pending=NULL WHERE email_key=?1 AND mfa_on=0")
+                .bind(key);
+        self.db.execute(&q).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn set_pending(&self, key: &str, sealed: &str) -> Result<()> {
+        let q = Query::new("UPDATE local_user SET mfa_pending=?2 WHERE email_key=?1")
+            .bind(key)
+            .bind(sealed);
+        self.db.execute(&q).await?;
+        Ok(())
+    }
+
+    /// Turns the protection on with the pending secret, when `step` is later than the last one
+    /// used; true when the row changed (the one atomic decision against a replay).
+    pub(crate) async fn enable_mfa_in(
+        tx: &mut Tx,
+        key: &str,
+        sealed: &str,
+        step: i64,
+    ) -> Result<bool> {
+        let q = Query::new(
+            "UPDATE local_user SET mfa_secret=?2, mfa_pending=NULL, mfa_on=1, mfa_last_step=?3 \
+             WHERE email_key=?1 AND mfa_last_step<?3 AND mfa_on=0 AND mfa_pending=?2",
+        )
+        .bind(key)
+        .bind(sealed)
+        .bind(step);
+        Ok(tx.execute(&q).await? == 1)
+    }
+
+    /// Replaces every recovery code of a user by `hashes`.
+    pub(crate) async fn replace_recovery_in(
+        tx: &mut Tx,
+        key: &str,
+        hashes: &[String],
+    ) -> Result<()> {
+        tx.execute(&Query::new("DELETE FROM mfa_recovery WHERE email_key=?1").bind(key)).await?;
+        for h in hashes {
+            let q = Query::new("INSERT INTO mfa_recovery (email_key, code_hash) VALUES (?1, ?2)")
+                .bind(key)
+                .bind(h.as_str());
+            tx.execute(&q).await?;
+        }
+        Ok(())
+    }
+
+    /// Takes `step` as the last used one, only when it is later; the one atomic decision
+    /// against a replay.
+    pub(crate) async fn take_step_in(tx: &mut Tx, key: &str, step: i64) -> Result<bool> {
+        let q = Query::new(
+            "UPDATE local_user SET mfa_last_step=?2 WHERE email_key=?1 AND mfa_last_step<?2 AND mfa_on=1",
+        )
+        .bind(key)
+        .bind(step);
+        Ok(tx.execute(&q).await? == 1)
+    }
+
+    /// Spends one recovery code; true when it existed (single use by rows affected).
+    pub(crate) async fn spend_recovery_in(tx: &mut Tx, key: &str, hash: &str) -> Result<bool> {
+        let q = Query::new("DELETE FROM mfa_recovery WHERE email_key=?1 AND code_hash=?2")
+            .bind(key)
+            .bind(hash);
+        Ok(tx.execute(&q).await? == 1)
+    }
+
+    /// Turns the protection off: secret, pending, step, recovery codes and proofs go.
+    pub(crate) async fn disable_mfa_in(tx: &mut Tx, key: &str) -> Result<()> {
+        tx.execute(
+            &Query::new(
+                "UPDATE local_user SET mfa_secret=NULL, mfa_pending=NULL, mfa_last_step=0, mfa_on=0 WHERE email_key=?1",
+            )
+            .bind(key),
+        )
+        .await?;
+        tx.execute(&Query::new("DELETE FROM mfa_recovery WHERE email_key=?1").bind(key)).await?;
+        tx.execute(&Query::new("DELETE FROM mfa_proof WHERE email_key=?1").bind(key)).await?;
+        Ok(())
+    }
+
+    /// Records that a password was right: one live proof per anti forgery cookie.
+    pub(crate) async fn put_proof(
+        &self,
+        proof_hash: &str,
+        key: &str,
+        csrf_hash: &str,
+        now: i64,
+    ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        tx.execute(&Query::new("DELETE FROM mfa_proof WHERE csrf_hash=?1").bind(csrf_hash)).await?;
+        tx.execute(
+            &Query::new(
+                "INSERT INTO mfa_proof (proof_hash, email_key, csrf_hash, created_at) VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(proof_hash)
+            .bind(key)
+            .bind(csrf_hash)
+            .bind(now),
+        )
+        .await?;
+        tx.commit().await
+    }
+
+    /// `(email_key, csrf_hash, created_at)` of a proof.
+    pub(crate) async fn proof(&self, proof_hash: &str) -> Result<Option<(String, String, i64)>> {
+        let q = Query::new(
+            "SELECT email_key, csrf_hash, created_at FROM mfa_proof WHERE proof_hash=?1",
+        )
+        .bind(proof_hash);
+        let Some(r) = self.db.query_opt(&q).await? else { return Ok(None) };
+        Ok(Some((r.text(0)?, r.text(1)?, r.i64(2)?)))
+    }
+
+    /// Uses a proof up; true when this call removed it.
+    pub(crate) async fn spend_proof_in(tx: &mut Tx, proof_hash: &str) -> Result<bool> {
+        let q = Query::new("DELETE FROM mfa_proof WHERE proof_hash=?1").bind(proof_hash);
+        Ok(tx.execute(&q).await? == 1)
     }
 
     pub(crate) async fn begin(&self) -> Result<Tx> {

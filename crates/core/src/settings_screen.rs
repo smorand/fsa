@@ -169,6 +169,9 @@ fn page(
                 panel.push_str(&format!("<p>Secret {}: {state}</p>\n", escape_html(path)));
             }
         }
+        if name == "auth" {
+            panel.push_str("<p class=\"muted\">(i) require_mfa: Everyone who signs in with a password must set up an authenticator app before using anything else.</p>\n");
+        }
         let value = serde_json::to_string_pretty(&sec["value"]).unwrap_or_default();
         panel.push_str(&format!(
             "<pre class=\"code\">{}</pre>\n<form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\

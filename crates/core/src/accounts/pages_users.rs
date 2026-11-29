@@ -29,6 +29,7 @@ pub(super) fn router(_s: PageState) -> Router<PageState> {
         .route("/app/users/make-admin", post(|s, h, f| change(s, h, f, Action::MakeAdmin)))
         .route("/app/users/remove-admin", post(|s, h, f| change(s, h, f, Action::RemoveAdmin)))
         .route("/app/users/reset", post(reset))
+        .route("/app/users/reset-mfa", post(reset_mfa))
 }
 
 #[derive(Clone, Copy)]
@@ -72,12 +73,14 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
             row_form("make-admin", "Make administrator", &u.email, token)
         });
         buttons.push_str(&row_form("reset", "Reset password", &u.email, token));
+        buttons.push_str(&row_form("reset-mfa", "Reset two factor", &u.email, token));
         rows.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{buttons}</td></tr>",
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{buttons}</td></tr>",
             escape_html(&u.email),
             if u.is_admin { "Administrator" } else { "User" },
             if u.disabled { "Disabled" } else { "Active" },
             if u.must_change { "Yes" } else { "No" },
+            if u.mfa { "On" } else { "Off" },
             escape_html(u.created_at.get(..10).unwrap_or(&u.created_at)),
         ));
     }
@@ -90,7 +93,7 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
          <div class=\"card-f\"><button type=\"submit\" class=\"btn primary\">Create user</button></div>\
          </form></div>\
          <div class=\"card\"><table class=\"table\"><thead><tr><th>Email</th><th>Role</th>\
-         <th>State</th><th>Password change pending</th><th>Created</th><th></th></tr></thead>\
+         <th>State</th><th>Password change pending</th><th>Two factor</th><th>Created</th><th></th></tr></thead>\
          <tbody>{rows}</tbody></table></div>",
         hidden("csrf_token", token),
     );
@@ -200,6 +203,23 @@ async fn reset(
         Ok((_, otp)) => {
             let text = format!("Password reset. One time password (shown once): {otp}");
             show(&s, &person, StatusCode::OK, Some(app_shell::notice(&text))).await
+        }
+        Err(e) => refused(&s, &person, &e).await,
+    }
+}
+
+async fn reset_mfa(
+    State(s): State<PageState>,
+    headers: HeaderMap,
+    Form(f): Form<UsersForm>,
+) -> Response {
+    let (person, acc) = match gate(&s, &headers, &f).await {
+        Ok(x) => x,
+        Err(r) => return r,
+    };
+    match acc.reset_mfa(&f.email).await {
+        Ok(_) => {
+            show(&s, &person, StatusCode::OK, Some(app_shell::notice("Two factor reset."))).await
         }
         Err(e) => refused(&s, &person, &e).await,
     }

@@ -370,3 +370,7 @@
 | US-0368 | SPEC-0120 | pages setup login logout home account | US-0367 | 1 | landed |  |  |
 | US-0369 | SPEC-0120 | users screen and the five tools | US-0368 | 1 | landed |  |  |
 | US-0370 | SPEC-0120 | git tokens under the key setup code at start binary test docs | US-0369 | 1 | landed |  |  |
+| US-0371 | SPEC-0121 | mfa core secret sealing codes recovery store | US-0370 | 1 | landed |  |  |
+| US-0372 | SPEC-0121 | enroll and disable on the account page | US-0371 | 1 | landed |  |  |
+| US-0373 | SPEC-0121 | sign in with a code replay and recovery single use | US-0372 | 1 | landed |  |  |
+| US-0374 | SPEC-0121 | required mfa gate admin reset and require mfa setting | US-0373 | 1 | landed |  |  |
