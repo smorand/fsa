@@ -28,6 +28,9 @@ pub struct IdentityResolver {
     /// [`Self::unsupported_algorithms`] so startup can surface it.
     algorithms: Vec<Algorithm>,
     unsupported: Vec<String>,
+    /// The in memory half of the local accounts (SPEC-0120); here so the synchronous admin
+    /// check and every state built from a literal reach it.
+    local: std::sync::Arc<crate::accounts::LocalAuth>,
 }
 
 /// Map a configured algorithm name to the verifier's enum. Only asymmetric
@@ -97,6 +100,7 @@ impl IdentityResolver {
             username_claim: auth.jwt.username_claim.clone(),
             algorithms,
             unsupported,
+            local: Default::default(),
         }
     }
 
@@ -124,7 +128,13 @@ impl IdentityResolver {
             username_claim: username_claim.to_string(),
             algorithms: vec![Algorithm::RS256],
             unsupported: Vec::new(),
+            local: Default::default(),
         })
+    }
+
+    /// The local accounts state: clock, local administrators, setup code.
+    pub fn local(&self) -> &std::sync::Arc<crate::accounts::LocalAuth> {
+        &self.local
     }
 
     /// The configured primary header name.

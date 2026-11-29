@@ -154,6 +154,7 @@ pub(crate) async fn build_with_install(
         }
     };
     admin.set_master_key(master_key);
+    relational.set_master_key(master_key);
     // The stored settings replace their sections, and a YAML start seeds what
     // is not stored yet (SPEC-0114); everything below reads the result.
     let mut applied =
@@ -266,6 +267,7 @@ pub(crate) async fn build_with_install(
         .merge(crate::file_metadata_screen::router(state.clone()))
         .merge(crate::converters_screen::router(state.clone()))
         .merge(crate::trash_screen::router(state.clone()))
+        .merge(crate::accounts::pages::router(state.clone()))
         // Outside the api.enabled gate: a link minted over MCP must stay
         // downloadable on an MCP only deployment (SPEC-0012 FR-NEW-009b).
         .merge(crate::exports::router(state.clone()));
@@ -294,6 +296,15 @@ pub(crate) async fn build_with_install(
         router = router.merge(crate::token_screen::router(state.clone()));
     }
 
+    // The local accounts: the list of active administrators the synchronous checks read,
+    // then the layer that turns a session cookie into a person on every door (SPEC-0120).
+    if let Some(accounts) = crate::accounts::engine::Accounts::for_state(&state) {
+        accounts.refresh_admins().await.map_err(|e| anyhow::anyhow!(e.message))?;
+    }
+    let router = router.layer(middleware::from_fn_with_state(
+        state.clone(),
+        crate::accounts::layer::session_layer,
+    ));
     Ok((router, state))
 }
 
@@ -362,12 +373,17 @@ pub async fn serve_with_install(
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .map_err(|e| anyhow::anyhow!("cannot bind {addr}: {e}"))?;
+    // The one line that carries the setup code, after the bind so the page address is real.
+    crate::accounts::announce_setup(&state, &mut std::io::stdout(), &format!("http://{addr}"))
+        .await;
 
     let (purge_stop, purge_stop_rx) = tokio::sync::oneshot::channel();
     let state_for_stop = state.clone();
     let purge_handle = spawn_purge_loop(state, purge_stop_rx);
 
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
 
     // Same cancellation intent as `shutdown_signal` above: tell the loop to stop,
     // then wait for it, bounded, so the process never exits with the task still
@@ -504,7 +520,10 @@ async fn mcp_auth(State(state): State<Arc<AppState>>, request: Request, next: Ne
 
 /// Verify the bearer using the axum header map.
 fn resolve_person(resolver: &IdentityResolver, headers: &HeaderMap) -> crate::Result<String> {
-    resolver.resolve(|name| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string))
+    resolver
+        .resolve(|name| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string))
+        // The token wins; a valid local session is the next rung (SPEC-0120).
+        .or_else(|e| crate::accounts::layer::local_person(headers).ok_or(e))
 }
 
 /// The C# 401 body: `{"error":"ERR_UNAUTHENTICATED","detail":"<message>"}`.

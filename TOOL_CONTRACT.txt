@@ -149,10 +149,30 @@ admin.list_settings
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
 admin.list_users
-  desc: List every known person and platform admins (platform admin only).
+  desc: List the local users ordered by email: role, state, whether a password change is pending and the creation time, never a password (platform admin only).
   params: (none)
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
+admin.create_user
+  desc: Create a local user with a random one time password, returned once; the user must change it at the first sign in (platform admin only).
+  params: email:string, is_admin:boolean=false
+  required: ['email']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
+admin.set_user_disabled
+  desc: Disable or enable a local user; disabling ends every session of the user at once (platform admin only).
+  params: email:string, disabled:boolean
+  required: ['email', 'disabled']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
+admin.set_user_admin
+  desc: Give or take the administrator flag of a local user; the last active administrator cannot be demoted (platform admin only).
+  params: email:string, is_admin:boolean
+  required: ['email', 'is_admin']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
+admin.reset_user_password
+  desc: Set a new random one time password for a local user, returned once, and end every session of the user (platform admin only).
+  params: email:string
+  required: ['email']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 admin.recalculate_cancel
   desc: Stop the running recalculation of a project after its current file; answers whether one was running (owner or platform admin).
   params: project_id:string
@@ -949,7 +969,11 @@ fs.audit_log: {"entries": [{"timestamp": "<volatile>", "op": "edit", "path": "/a
 admin.list_projects: {"projects": [{"project_id": "parity-probe", "owner": "admin@example.com", "created_at": "<volatile>", "index_mode": "none", "is_owner": true}]}
 admin.list_all_projects: {"projects": [{"project_id": "docling-scripts", "owner": "seb.morand@gmail.com", "created_at": "<volatile>", "index_mode": "none"}, {"project_id": "fsa", "owner": "user", "created_at": "<volatile>", "index_mode": "none"}, {"project_id": "parity-probe", "owner": "admin@example.com", "created_at": "<volatile>", "index_mode": "none"}]}
 admin.list_deleted_projects: {"deleted_projects": [{"project_id": "parity-probe", "owner": "admin@example.com", "deleted_at": "<volatile>", "days_until_permanent_removal": 30}]}
-admin.list_users: {"users": [{"person": "admin@example.com", "is_admin": true}, {"person": "seb.morand@gmail.com", "is_admin": false}, {"person": "user", "is_admin": false}]}
+admin.list_users: {"users": [{"email": "a@x.io", "role": "administrator", "state": "active", "must_change_password": false, "created_at": "<volatile>"}]}
+admin.create_user: {"email": "new@x.io", "one_time_password": "<20 characters, shown once>"}
+admin.set_user_disabled: {"email": "u@x.io", "is_admin": false, "disabled": true}
+admin.set_user_admin: {"email": "u@x.io", "is_admin": true, "disabled": false}
+admin.reset_user_password: {"email": "u@x.io", "one_time_password": "<20 characters, shown once>"}
 admin.list_members: {"project_id": "parity-probe", "members": [{"person": "admin@example.com", "role": "owner", "added_by": "admin@example.com"}]}
 admin.set_index_mode: {"project_id": "parity-probe", "index_mode": "bm25", "previous_mode": "none", "reindex_started": true}
 admin.get_index_mode: {"project_id": "parity-probe", "index_mode": "bm25"}

@@ -238,6 +238,8 @@ pub(super) fn person_of(state: &AppState, headers: &HeaderMap) -> Result<String>
     state
         .identity
         .resolve(|name| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string))
+        // The token wins; a valid local session is the next rung (SPEC-0120).
+        .or_else(|e| crate::accounts::layer::local_person(headers).ok_or(e))
 }
 
 /// Bearer, then the project membership gate, then the operation.

@@ -160,17 +160,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
         }),
     );
 
-    reg.add(
-        ToolSchema::new(
-            "admin.list_users",
-            "List every known person and platform admins (platform admin only).",
-        )
-        .read_only(true)
-        .idempotent(true)
-        .open_world(false),
-        handler(|ctx: ToolCtx, _a| async move { list_users(&ctx).await }),
-    );
-
+    // SPEC-0120: `admin.list_users` and its four siblings live in `tools::users`.
     reg.add(
         ToolSchema::new("admin.add_member", "Add a person to a project (owner or platform admin).")
             .req_str("project_id", "Id of the project to add the member to.")
@@ -396,6 +386,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
     // SPEC-0106: the converter tools are admin tools too.
     super::converters::register(reg);
     super::profile::register(reg);
+    super::users::register(reg);
     super::settings::register(reg);
     super::recalc::register(reg);
 }
@@ -529,28 +520,6 @@ fn parse_deleted_at(iso: &str) -> Result<f64> {
     chrono::DateTime::parse_from_rfc3339(iso)
         .map(|dt| dt.timestamp_micros() as f64 / 1_000_000.0)
         .map_err(|e| ToolError::internal(format!("invalid deleted_at timestamp '{iso}': {e}")))
-}
-
-#[cfg(test)]
-async fn list_users(ctx: &ToolCtx) -> Result<Value> {
-    ctx.state.require_admin(&ctx.person)?;
-    // BTreeSet gives the C# `OrderBy(p, StringComparer.Ordinal)` plus its dedup.
-    let mut persons: std::collections::BTreeSet<String> =
-        ctx.state.admin.list_all_persons().await?.into_iter().collect();
-    for a in &ctx.state.config.auth.admins {
-        // An admin who owns no project must still be listed.
-        persons.insert(a.clone());
-    }
-    let users: Vec<Value> = persons
-        .into_iter()
-        .map(|p| {
-            // Caseless, unlike the C# HashSet lookup: is_admin must agree with the
-            // check that actually authorizes the call.
-            let is_admin = ctx.state.is_admin(&p);
-            json!({"person": p, "is_admin": is_admin})
-        })
-        .collect();
-    Ok(json!({"users": users}))
 }
 
 #[cfg(test)]
@@ -975,7 +944,7 @@ mod tests {
         r
     }
 
-    const ALL_ADMIN_TOOLS: [&str; 47] = [
+    const ALL_ADMIN_TOOLS: [&str; 51] = [
         "admin.create_project",
         "admin.delete_project",
         "admin.list_projects",
@@ -1023,12 +992,16 @@ mod tests {
         "admin.list_settings",
         "admin.get_setting",
         "admin.set_setting",
+        "admin.create_user",
+        "admin.set_user_disabled",
+        "admin.set_user_admin",
+        "admin.reset_user_password",
     ];
 
     #[test]
     fn every_admin_tool_is_registered() {
         let r = registry();
-        assert_eq!(r.len(), 47);
+        assert_eq!(r.len(), 51);
         for name in ALL_ADMIN_TOOLS {
             assert!(r.resolve(name).is_some(), "{name} is missing");
         }
@@ -1089,10 +1062,8 @@ mod tests {
         let r = registry();
         let empty: Value = serde_json::from_str(r#"{"type":"object","properties":{}}"#).unwrap();
         let u = &r.resolve("admin.list_users").unwrap().schema;
-        assert_eq!(
-            u.description,
-            "List every known person and platform admins (platform admin only)."
-        );
+        // SPEC-0120 exception: the tool now lists the local users (tools::users).
+        assert_eq!(u.description, crate::tools::users::LIST_USERS);
         assert_eq!(u.input_schema(), empty);
         let p = &r.resolve("admin.list_all_projects").unwrap().schema;
         assert_eq!(p.description, "List every project (platform admin only).");
@@ -1445,21 +1416,8 @@ mod tests {
         assert!(f.state.admin.get_project("mine").await.unwrap().is_none());
     }
 
-    #[tokio::test]
-    async fn list_users_merges_the_store_and_the_configured_admins() {
-        let f = Fixture::new().await;
-        f.seed_project("p1", "zoe@test.com").await;
-        f.state.admin.add_member("p1", "alice@test.com", "zoe@test.com").await.unwrap();
-        let r = registry();
-
-        let out = f.call(&r, ADMIN, "admin.list_users", json!({})).await.unwrap();
-        let users = out["users"].as_array().unwrap();
-        let names: Vec<&str> = users.iter().map(|u| u["person"].as_str().unwrap()).collect();
-        // ordinal order, and the admin appears even though it owns nothing
-        assert_eq!(names, vec!["admin@example.com", "alice@test.com", "zoe@test.com"]);
-        assert_eq!(users[0]["is_admin"], true);
-        assert_eq!(users[1]["is_admin"], false);
-    }
+    // SPEC-0120 exception: the merge of project persons and configured admins is gone;
+    // `admin.list_users` lists local accounts, tested in `accounts::tools_e2e`.
 
     // ── index mode ─────────────────────────────────────────────────────────
 

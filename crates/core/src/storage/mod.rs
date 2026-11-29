@@ -43,11 +43,24 @@ pub struct RelationalRegistry {
     /// SQLite stores a file, so without it the map would be permanently empty.
     #[cfg(feature = "postgres")]
     shared: Mutex<HashMap<String, Arc<dyn RelationalDb>>>,
+    /// The key the start resolved (key file or `FSA_TOKEN_KEY`), so the git token store
+    /// encrypts under the same key as the settings secrets (SPEC-0120 FR-MOD-002).
+    master_key: std::sync::Mutex<Option<[u8; 32]>>,
 }
 
 impl RelationalRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Records the key resolved at the start.
+    pub fn set_master_key(&self, key: Option<[u8; 32]>) {
+        *self.master_key.lock().expect("master key mutex") = key;
+    }
+
+    /// The key resolved at the start, if any.
+    pub fn master_key(&self) -> Option<[u8; 32]> {
+        *self.master_key.lock().expect("master key mutex")
     }
 
     /// How many distinct engine handles are cached.

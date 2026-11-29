@@ -343,3 +343,27 @@ fn e2e_0119_006_a_start_with_a_configuration_file_is_unchanged() {
     );
     assert!(!data_dir(home.path()).exists());
 }
+
+/// The code of the `setup code: <code> open <url>/setup` line, if printed.
+fn setup_code(out: &str) -> Option<String> {
+    let line = out.lines().find(|l| l.starts_with("setup code: "))?;
+    Some(line.split_whitespace().nth(2)?.to_string())
+}
+
+#[test]
+fn e2e_0120_binary_the_setup_code_is_printed_at_start_and_changes_at_restart() {
+    let home = tempfile::tempdir().unwrap();
+    let mut first = Server::start(home.path(), &[], &[]);
+    first.wait_healthy();
+    let out = first.output();
+    let code = setup_code(&out).unwrap_or_else(|| panic!("no setup code line: {out}"));
+    assert_eq!(code.len(), 39, "{code}");
+    assert!(out.contains("/setup"), "{out}");
+    let db = std::fs::read(data_dir(home.path()).join("admin.db")).unwrap();
+    assert!(!db.windows(code.len()).any(|w| w == code.as_bytes()), "code stored in clear");
+    first.kill();
+    let mut second = Server::start(home.path(), &[], &[]);
+    second.wait_healthy();
+    let again = setup_code(&second.output()).expect("a code at the restart");
+    assert_ne!(again, code);
+}

@@ -134,6 +134,7 @@ pub(crate) mod tool_surface_e2e;
 pub(crate) mod trash;
 #[cfg(test)]
 mod trash_search_e2e;
+pub(crate) mod users;
 pub(crate) mod vectors;
 pub mod web;
 pub(crate) mod web_access;

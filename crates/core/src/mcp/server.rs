@@ -1785,6 +1785,37 @@ pub struct SetProjectConverterArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateUserArgs {
+    /// Email of the new user, the sign in name; case does not matter.
+    pub email: String,
+    /// Whether the new user is a platform administrator.
+    #[serde(default)]
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetUserDisabledArgs {
+    /// Email of the user.
+    pub email: String,
+    /// True to disable the user, false to enable.
+    pub disabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetUserAdminArgs {
+    /// Email of the user.
+    pub email: String,
+    /// True to make the user an administrator, false to remove it.
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UserEmailArgs {
+    /// Email of the user.
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProviderIdArgs {
     /// Id of the provider to delete.
     pub provider_id: String,
@@ -3419,28 +3450,66 @@ impl McpServer {
     }
 
     #[tool(
-        name = "admin.list_users",
-        description = "List every known person and platform admins (platform admin only)."
+        name = "admin.create_user",
+        description = "Create a local user with a random one time password, returned once; the user must change it at the first sign in (platform admin only)."
     )]
-    async fn admin_list_users(&self) -> Result<CallToolResult, ErrorData> {
-        let out = async {
-            self.state.require_admin(&self.person)?;
-            let mut persons: std::collections::BTreeSet<String> =
-                self.state.admin.list_all_persons().await?.into_iter().collect();
-            for a in &self.state.config.auth.admins {
-                persons.insert(a.clone());
-            }
-            let users: Vec<Value> = persons
-                .into_iter()
-                .map(|p| {
-                    let is_admin = self.state.is_admin(&p);
-                    serde_json::json!({"person": p, "is_admin": is_admin})
-                })
-                .collect();
-            Ok(serde_json::json!({"users": users}))
-        }
-        .await;
+    pub(crate) async fn admin_create_user(
+        &self,
+        Parameters(a): Parameters<CreateUserArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::create_user(&self.state, &self.person, &a.email, a.is_admin).await;
+        to_call_result("admin.create_user", out)
+    }
+
+    #[tool(
+        name = "admin.list_users",
+        description = "List the local users ordered by email: role, state, whether a password change is pending and the creation time, never a password (platform admin only)."
+    )]
+    pub(crate) async fn admin_list_users(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::users::list_users(&self.state, &self.person).await;
         to_call_result("admin.list_users", out)
+    }
+
+    #[tool(
+        name = "admin.set_user_disabled",
+        description = "Disable or enable a local user; disabling ends every session of the user at once (platform admin only)."
+    )]
+    pub(crate) async fn admin_set_user_disabled(
+        &self,
+        Parameters(a): Parameters<SetUserDisabledArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::set_user_disabled(&self.state, &self.person, &a.email, a.disabled)
+                .await;
+        to_call_result("admin.set_user_disabled", out)
+    }
+
+    #[tool(
+        name = "admin.set_user_admin",
+        description = "Give or take the administrator flag of a local user; the last active administrator cannot be demoted (platform admin only)."
+    )]
+    pub(crate) async fn admin_set_user_admin(
+        &self,
+        Parameters(a): Parameters<SetUserAdminArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::set_user_admin(&self.state, &self.person, &a.email, a.is_admin)
+                .await;
+        to_call_result("admin.set_user_admin", out)
+    }
+
+    #[tool(
+        name = "admin.reset_user_password",
+        description = "Set a new random one time password for a local user, returned once, and end every session of the user (platform admin only)."
+    )]
+    pub(crate) async fn admin_reset_user_password(
+        &self,
+        Parameters(a): Parameters<UserEmailArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::reset_user_password(&self.state, &self.person, &a.email).await;
+        to_call_result("admin.reset_user_password", out)
     }
 
     #[tool(
@@ -5221,10 +5290,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 54, "got: {names:?}");
-        assert_eq!(admin_count, 47, "got: {names:?}");
+        assert_eq!(admin_count, 51, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 162, "got: {names:?}");
+        assert_eq!(names.len(), 166, "got: {names:?}");
     }
 
     #[test]
@@ -5561,7 +5630,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 155, "the frozen contract covers 155 non-search tools");
+        assert_eq!(checked, 159, "the frozen contract covers 159 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5582,8 +5651,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 155, "got: {names:?}");
-        assert_eq!(expected.len(), 155, "the golden contract itself must hold 155 names");
+        assert_eq!(names.len(), 159, "got: {names:?}");
+        assert_eq!(expected.len(), 159, "the golden contract itself must hold 159 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(

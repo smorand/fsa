@@ -365,3 +365,8 @@
 | US-0363 | SPEC-0119 | key file custody | US-0362 | 1 | landed |  |  |
 | US-0364 | SPEC-0119 | first start with defaults, refusals, hold | US-0363 | 1 | landed |  |  |
 | US-0365 | SPEC-0119 | old volume warning and docs | US-0364 | 1 | landed |  |  |
+| US-0366 | SPEC-0120 | accounts core passwords lock sessions store engine | US-0365 | 1 | landed |  |  |
+| US-0367 | SPEC-0120 | reach the layer identity rungs local admins redirects | US-0366 | 1 | landed |  |  |
+| US-0368 | SPEC-0120 | pages setup login logout home account | US-0367 | 1 | landed |  |  |
+| US-0369 | SPEC-0120 | users screen and the five tools | US-0368 | 1 | landed |  |  |
+| US-0370 | SPEC-0120 | git tokens under the key setup code at start binary test docs | US-0369 | 1 | landed |  |  |

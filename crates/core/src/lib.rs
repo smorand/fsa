@@ -8,6 +8,7 @@
 //! `tool-contract-golden.json`. A reference to the C# explains where a decision came
 //! from; it is never a reason to keep or change behaviour.
 
+pub mod accounts;
 pub mod api;
 pub mod app;
 pub mod app_shell;

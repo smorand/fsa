@@ -211,8 +211,63 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["slot"],
             ),
+            // SPEC-0120 design section 4: the local accounts. Times are Unix seconds and
+            // flags are 0 or 1, so SQLite and PostgreSQL share every query text.
+            Table::new(
+                "local_user",
+                vec![
+                    Column::required("email_key", ColumnType::Text),
+                    Column::required("user_id", ColumnType::Text),
+                    Column::required("email", ColumnType::Text),
+                    Column::required("password_hash", ColumnType::Text),
+                    Column::required("is_admin", ColumnType::BigInt),
+                    Column::required("disabled", ColumnType::BigInt),
+                    Column::required("must_change", ColumnType::BigInt),
+                    Column::required("created_at", ColumnType::BigInt),
+                    Column::required("password_changed_at", ColumnType::BigInt),
+                ],
+                vec!["email_key"],
+            ),
+            // Only the SHA-256 of the session identifier is stored.
+            Table::new(
+                "local_session",
+                vec![
+                    Column::required("sid_hash", ColumnType::Text),
+                    Column::required("email_key", ColumnType::Text),
+                    Column::required("created_at", ColumnType::BigInt),
+                    Column::required("last_seen", ColumnType::BigInt),
+                ],
+                vec!["sid_hash"],
+            ),
+            // Lock counters per key: `u:<email>`, `a:<address>`, `s:setup`.
+            Table::new(
+                "login_failure",
+                vec![
+                    Column::required("fkey", ColumnType::Text),
+                    Column::required("failures", ColumnType::BigInt),
+                    Column::required("level", ColumnType::BigInt),
+                    Column::required("locked_until", ColumnType::BigInt),
+                    Column::required("updated_at", ColumnType::BigInt),
+                ],
+                vec!["fkey"],
+            ),
+            // One row per slot (`setup`, `admins`): the primary key makes setup single and
+            // updating the row first serializes every change of the administrator set.
+            Table::new(
+                "account_lock",
+                vec![
+                    Column::required("slot", ColumnType::Text),
+                    Column::required("n", ColumnType::BigInt),
+                ],
+                vec!["slot"],
+            ),
         ],
         vec![
+            Index {
+                name: "idx_local_session_user",
+                table: "local_session",
+                columns: vec!["email_key"],
+            },
             Index { name: "idx_provider_id", table: "provider", columns: vec!["provider_id"] },
             Index { name: "idx_model_id", table: "model", columns: vec!["model_id"] },
             Index { name: "idx_converter_id", table: "converter", columns: vec!["converter_id"] },
@@ -472,6 +527,10 @@ impl AdminBackend for RelationalAdminStore {
 
     fn set_master_key(&self, key: Option<[u8; 32]>) {
         *self.master_key.lock().expect("master key mutex") = key;
+    }
+
+    fn accounts(&self) -> Option<crate::accounts::store::AccountStore> {
+        Some(crate::accounts::store::AccountStore::new(self.db.clone()))
     }
 
     fn set_project_gone_hook(&self, hook: crate::storage::traits::ProjectGoneHook) {

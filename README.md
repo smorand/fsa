@@ -48,8 +48,10 @@ fsa                          # first start: no file, no variable
 A start with no configuration file and no variable works with built in defaults. It creates the
 data folder `~/.local/share/fsa` (mode 700) holding the administration database (`admin.db`),
 the volumes, the blobs and the key file `key` (mode 600, a new random key, never overwritten),
-then prints where they are and `setup pending: no administrator exists yet` (the setup page
-arrives with BL-0184; until then `/mcp` and `/api` answer 401). It listens on port 5002, or on
+then prints where they are, `setup pending: no administrator exists yet` and one line
+`setup code: <code> open http://HOST:PORT/setup` (a new random code at each start, printed once on
+standard output and once in the log, only its hash is kept). Open that page, type the code and create
+the first administrator. It listens on port 5002, or on
 `--port N`.
 
 Two variables change it, nothing else is needed:
@@ -66,7 +68,7 @@ key, a missing key file while the database already holds encrypted settings (a n
 them unreadable), a database that cannot be reached (the password is never shown), a second server
 on the same data folder. A project volume written by an older version (a file table without the
 volume column) is reported by one warning at each start and left untouched; the purge cycle skips it.
-The git OAuth tokens still use `FSA_TOKEN_KEY` only: a key file does not reach them, so with `FSA_KEY_FILE` alone they stay in memory and are lost at each restart.
+The git OAuth tokens are encrypted under the same key, whether it comes from the key file or from `FSA_TOKEN_KEY` (the key file wins); with no key at all they stay in memory.
 
 `make uninstall` removes `~/.local/bin/fsa` and nothing else; the data folder and the key file stay.
 The toolchain is pinned to Rust 1.99.1 (`rust-toolchain.toml`); `make run ARGS='serve --port 5003'`
@@ -185,7 +187,7 @@ parsed, so **secrets never live in a committed file**. Put them in a gitignored 
 |---|---|
 | `FSA_MINIO_SECRET_KEY` | S3/MinIO secret key |
 | `FSA_GITHUB_CLIENT_SECRET` | GitHub App secret for the `git.auth` device flow |
-| `FSA_TOKEN_KEY` | 32 byte base64 key; when set, OAuth tokens are persisted encrypted (AES-256-GCM). Unset means in-memory only |
+| `FSA_TOKEN_KEY` | 32 byte base64 key; OAuth tokens are persisted encrypted (AES-256-GCM). A key file (`FSA_KEY_FILE`) gives the same effect and wins. No key means in-memory only |
 | any name you pick | a store `dsn`, for example `${FSA_META_DSN}` |
 
 **Renamed from `mcp-fs` (SPEC-0099).** The old variables `MCP_FS_CONFIG`, `MCP_FS_CONFIG_DIR`,

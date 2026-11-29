@@ -222,7 +222,15 @@ pub async fn migrate(from: &ServerConfig, to: &ServerConfig) -> Result<Migration
     // the project, so the other order fails on an engine that enforces it.
     // `server_setting` (SPEC-0114) travels as it is, ciphertext and all: the
     // destination reads its secrets only under the same `FSA_TOKEN_KEY`.
-    for table in ["project", "project_member", "server_setting"] {
+    for table in [
+        "project",
+        "project_member",
+        "server_setting",
+        "local_user",
+        "local_session",
+        "login_failure",
+        "account_lock",
+    ] {
         let cols = columns_of(&admin_schema, table)?;
         let n = copy_table(&*src_admin_db, &*dst_admin_db, table, &cols, None).await?;
         report.record(table, n);

@@ -1,4 +1,4 @@
-# Tool reference (155 tools)
+# Tool reference (159 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -615,7 +615,11 @@ BL-0153 (no total across cross reference streams).
 | `admin.list_projects` | projects the caller can access | (none) | `projects[{project_id, owner, created_at, index_mode, is_owner}]` | RO,I,!OW | auth |
 | `admin.list_all_projects` | every project | (none) | `projects[{project_id, owner, created_at, index_mode}]` | RO,I,!OW | admin |
 | `admin.list_deleted_projects` | soft-deleted projects visible to the caller, with a countdown to permanent removal | (none) | `deleted_projects[{project_id, owner, deleted_at, days_until_permanent_removal}]` | RO,I,!OW | auth, admin sees all |
-| `admin.list_users` | every known person plus platform admins | (none) | `users[{person, is_admin}]` | RO,I,!OW | admin |
+| `admin.list_users` | list the local users ordered by email, never a password (SPEC-0120) | (none) | `users[{email, role, state, must_change_password, created_at}]` | RO,I,!OW | platform admin |
+| `admin.create_user` | create a local user with a one time password shown once | `email`, `is_admin` | `{email, one_time_password}` | !D,!RO,!I,!OW | platform admin; `Enter a valid email address.`, `A user with this email already exists.` |
+| `admin.set_user_disabled` | disable or enable a local user, ending its sessions | `email`, `disabled` | `{email, is_admin, disabled}` | !D,!RO,I,!OW | platform admin; `No such user.`, last active administrator refused |
+| `admin.set_user_admin` | give or take the administrator flag | `email`, `is_admin` | `{email, is_admin, disabled}` | !D,!RO,I,!OW | platform admin; last active administrator refused |
+| `admin.reset_user_password` | new one time password, sessions ended | `email` | `{email, one_time_password}` | !D,!RO,!I,!OW | platform admin; `No such user.` |
 | `admin.add_member` | add a member | `project_id`, `person` | `project_id`, `person`, `role` | !D,!RO,I,!OW | owner/admin |
 | `admin.remove_member` | remove a member | `project_id`, `person` | `project_id`, `person`, `removed` | D,!RO,I,!OW | owner/admin |
 | `admin.list_members` | members of a project | `project_id` | `project_id`, `members[{person, role, added_by}]` | RO,I,!OW | member or admin |
@@ -809,11 +813,11 @@ before any handler runs.
 
 | Configuration | Served |
 |---|---|
-| default | 101 (54 `fs.*`, 47 `admin.*`) |
-| git flag on | 155 |
-| git and search flags on | 162 |
-| every flag, pandoc on `PATH` | 177 (175 without pandoc: `doc.*` registers nothing) |
-| one optional family alone | 92 + `web` 5, `context7` 2, `sqlite` 8, `db` 5, `doc` 2 |
+| default | 105 (54 `fs.*`, 51 `admin.*`) |
+| git flag on | 159 |
+| git and search flags on | 166 |
+| every flag, pandoc on `PATH` | 181 (179 without pandoc: `doc.*` registers nothing) |
+| one optional family alone | 96 + `web` 5, `context7` 2, `sqlite` 8, `db` 5, `doc` 2 |
 
 The optional families (`web`, `context7`, `sqlite`, `db`, `doc`) are not
 `#[tool]` methods: `add_optional_families` in `mcp/server.rs` runs each enabled

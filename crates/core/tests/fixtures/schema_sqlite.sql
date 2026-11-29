@@ -56,6 +56,16 @@ CREATE TABLE IF NOT EXISTS "server_setting" ("section" TEXT NOT NULL, "value" TE
 
 CREATE TABLE IF NOT EXISTS "converter_default" ("slot" TEXT NOT NULL, "converter_id" TEXT NOT NULL, PRIMARY KEY ("slot"))
 
+CREATE TABLE IF NOT EXISTS "local_user" ("email_key" TEXT NOT NULL, "user_id" TEXT NOT NULL, "email" TEXT NOT NULL, "password_hash" TEXT NOT NULL, "is_admin" INTEGER NOT NULL, "disabled" INTEGER NOT NULL, "must_change" INTEGER NOT NULL, "created_at" INTEGER NOT NULL, "password_changed_at" INTEGER NOT NULL, PRIMARY KEY ("email_key"))
+
+CREATE TABLE IF NOT EXISTS "local_session" ("sid_hash" TEXT NOT NULL, "email_key" TEXT NOT NULL, "created_at" INTEGER NOT NULL, "last_seen" INTEGER NOT NULL, PRIMARY KEY ("sid_hash"))
+
+CREATE TABLE IF NOT EXISTS "login_failure" ("fkey" TEXT NOT NULL, "failures" INTEGER NOT NULL, "level" INTEGER NOT NULL, "locked_until" INTEGER NOT NULL, "updated_at" INTEGER NOT NULL, PRIMARY KEY ("fkey"))
+
+CREATE TABLE IF NOT EXISTS "account_lock" ("slot" TEXT NOT NULL, "n" INTEGER NOT NULL, PRIMARY KEY ("slot"))
+
+CREATE INDEX IF NOT EXISTS "idx_local_session_user" ON "local_session" ("email_key")
+
 CREATE INDEX IF NOT EXISTS "idx_provider_id" ON "provider" ("provider_id")
 
 CREATE INDEX IF NOT EXISTS "idx_model_id" ON "model" ("model_id")

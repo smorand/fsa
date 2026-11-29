@@ -273,6 +273,33 @@
       }
     },
     {
+      "name": "admin.create_user",
+      "description": "Create a local user with a random one time password, returned once; the user must change it at the first sign in (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Email of the new user, the sign in name; case does not matter.",
+            "type": "string"
+          },
+          "is_admin": {
+            "description": "Whether the new user is a platform administrator.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.delete_converter",
       "description": "Delete a document converter and its secret, unless it is the platform default or the converter of a project (platform admin only).",
       "inputSchema": {
@@ -714,7 +741,7 @@
     },
     {
       "name": "admin.list_users",
-      "description": "List every known person and platform admins (platform admin only).",
+      "description": "List the local users ordered by email: role, state, whether a password change is pending and the creation time, never a password (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -819,6 +846,28 @@
         "destructiveHint": true,
         "readOnlyHint": false,
         "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.reset_user_password",
+      "description": "Set a new random one time password for a local user, returned once, and end every session of the user (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Email of the user.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
         "openWorldHint": false
       }
     },
@@ -1052,6 +1101,60 @@
         },
         "required": [
           "section"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.set_user_admin",
+      "description": "Give or take the administrator flag of a local user; the last active administrator cannot be demoted (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Email of the user.",
+            "type": "string"
+          },
+          "is_admin": {
+            "description": "True to make the user an administrator, false to remove it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "is_admin"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.set_user_disabled",
+      "description": "Disable or enable a local user; disabling ends every session of the user at once (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "description": "Email of the user.",
+            "type": "string"
+          },
+          "disabled": {
+            "description": "True to disable the user, false to enable.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "disabled"
         ]
       },
       "annotations": {

@@ -645,8 +645,9 @@ mode open to group or others, empty, invalid), the database (`cannot reach the p
 `cannot open the sqlite database PATH`, never the password), then a missing key file with encrypted values
 (`AdminBackend::holds_encrypted_values`: provider, converter, server_setting `secret_enc`). The key file is
 created last, written to a temporary name and hard linked into place. `FSA_KEY_FILE` is read on every start
-(YAML too); the default `<data>/key` only on a first start without a key text. The git OAuth store still reads
-`FSA_TOKEN_KEY` from the process environment only (AUTO-086). A first start with no stored authentication key
+(YAML too); the default `<data>/key` only on a first start without a key text. The git OAuth store encrypts under the resolved key (2026-11-29, SPEC-0120 US-0370): `app.rs` hands it to
+`RelationalRegistry::set_master_key`, `OAuthTokenStore::from_env_with` uses that key first, then `FSA_TOKEN_KEY`, else memory only.
+The setup code is opened by `accounts::announce_setup` after the bind: one stdout line plus one log line, hash only kept. A first start with no stored authentication key
 serves (health answers, `/mcp` 401) and prints `setup pending: no administrator exists yet`; a YAML start keeps
 the `no auth key is configured` refusal. The old volume check (`install/volumes.rs`) reads the volume file
 immutably, once per start, and the purge cycle skips the marked projects silently.

@@ -1,0 +1,162 @@
+//! The layer in front of the router that turns a session cookie into a person (SPEC-0120
+//! design section 3, FR-NEW-011, FR-MOD-001, FR-NEW-013).
+//!
+//! The existing doors read their identity with a synchronous look at the headers. This layer
+//! resolves the session (a database read) first and hands the person to them in a header it
+//! removes from every incoming request, so nothing outside this file can set it.
+
+use super::engine::Accounts;
+use super::session::COOKIE;
+use crate::state::AppState;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+use std::sync::Arc;
+
+/// The header the layer sets for a valid session.
+pub const LOCAL_PERSON_HEADER: &str = "x-fsa-local-person";
+
+/// The person a valid session stands for, as the layer left it in the headers.
+pub fn local_person(headers: &HeaderMap) -> Option<String> {
+    headers.get(LOCAL_PERSON_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string)
+}
+
+/// Every value of one cookie of the `Cookie` headers, in the order sent: a planted first value
+/// must not hide the real one.
+pub fn cookie_values(headers: &HeaderMap, name: &str) -> Vec<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|raw| raw.split(';'))
+        .filter_map(|pair| {
+            let (k, v) = pair.trim().split_once('=')?;
+            (k == name && !v.trim().is_empty()).then(|| v.trim().to_string())
+        })
+        .collect()
+}
+
+/// A path a person who must change the password may still use.
+fn exempt(path: &str) -> bool {
+    ["/app/account", "/app/assets", "/logout", "/login", "/health"]
+        .iter()
+        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
+
+/// Scheme, host and effective port of an origin or base URL; `None` when it is not a plain
+/// origin (no user information, no path to speak of is judged).
+fn origin_of(raw: &str) -> Option<(String, String, u16)> {
+    let u = url::Url::parse(raw.trim()).ok()?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    Some((u.scheme().to_string(), host, u.port_or_known_default()?))
+}
+
+/// FR-NEW-011: a state changing request carrying a cookie must not come from another origin.
+/// Fails closed: a second `Origin`, a value that is not text, or one that is not an origin.
+fn origin_allows(state: &AppState, req: &Request) -> bool {
+    let unsafe_method =
+        matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
+    if !unsafe_method {
+        return true;
+    }
+    let mut origins = req.headers().get_all(header::ORIGIN).iter();
+    let Some(first) = origins.next() else { return true };
+    if origins.next().is_some() {
+        return false;
+    }
+    let Some(origin) = first.to_str().ok().and_then(origin_of) else { return false };
+    let base = state.config.server.public_base_url.trim();
+    if !base.is_empty() {
+        return origin_of(base).is_some_and(|own| own == origin);
+    }
+    // No base URL: the Host header names this server; the scheme cannot be known.
+    let Some(host) = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    origin_of(&format!("{}://{host}", origin.0)).is_some_and(|own| own == origin)
+}
+
+fn redirect(to: &str) -> Response {
+    (StatusCode::SEE_OTHER, [(header::LOCATION, to.to_string())]).into_response()
+}
+
+pub async fn session_layer(
+    State(state): State<Arc<AppState>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    req.headers_mut().remove(LOCAL_PERSON_HEADER);
+    let path = req.uri().path().to_string();
+    let target =
+        req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| path.clone());
+    let is_get = matches!(*req.method(), Method::GET | Method::HEAD);
+    let headers = req.headers().clone();
+    let token_present = state
+        .identity
+        .bearer_from_headers(|n| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string))
+        .is_some();
+    let mut resolved = false;
+    // The verified token wins: with one present the cookie is not looked at (FR-NEW-011).
+    if !token_present
+        && origin_allows(&state, &req)
+        && let Some(accounts) = Accounts::for_state(&state)
+    {
+        let mut found = None;
+        for sid in cookie_values(&headers, COOKIE) {
+            match accounts.session_user(&sid).await {
+                Ok(Some(user)) => {
+                    found = Some(Ok(user));
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    found = Some(Err(e));
+                    break;
+                }
+            }
+        }
+        match found {
+            Some(Ok(user)) => {
+                if user.must_change && !exempt(&path) {
+                    return if path.starts_with("/app/") {
+                        redirect("/app/account")
+                    } else {
+                        (
+                            StatusCode::FORBIDDEN,
+                            axum::Json(json!({"error": crate::errors::code::FORBIDDEN, "detail": "change your password first"})),
+                        )
+                            .into_response()
+                    };
+                }
+                if let Ok(v) = HeaderValue::from_str(&user.email) {
+                    req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
+                    resolved = true;
+                }
+            }
+            None => {}
+            // Fails closed: the request goes on with no identity.
+            Some(Err(e)) => tracing::warn!(error = %e.message, "a session could not be read"),
+        }
+    }
+    let browser = crate::app_shell::wants_html(&headers);
+    let response = next.run(req).await;
+    if !resolved
+        && !token_present
+        && browser
+        && response.status() == StatusCode::UNAUTHORIZED
+        && path.starts_with("/app/")
+        && !exempt(&path)
+    {
+        if !is_get {
+            return redirect("/login");
+        }
+        let next_q: String = url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
+        return redirect(&format!("/login?next={next_q}"));
+    }
+    response
+}

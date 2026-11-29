@@ -2,7 +2,7 @@
 
 ## Overview
 A **streamable-HTTP MCP server** exposing a **simulated
-multi-project filesystem** (155 tools: 54 `fs.*`, 47 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
+multi-project filesystem** (159 tools: 54 `fs.*`, 51 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
 + 7 `search.*` when search enabled),
 a REST data plane at `/api/fs` with OpenAPI at `/api/swagger.json` and Swagger UI at
 `/api/docs`, and an optional Git HTTP smart server at `/git/{mount_id}/` with push,
@@ -78,6 +78,8 @@ Document converters set up by an administrator (SPEC-0106, `settings/converter*.
 
 Server settings in the database (SPEC-0114, `settings/server_settings*.rs`, `tools/settings.rs`, `settings_screen.rs`): fourteen YAML sections (`safety`, `api`, `extract`, `doc`, `sqlite`, `db`, `doc_service`, `search`, since SPEC-0115 `git`, `web`, `context7`, since SPEC-0116 `server`, `auth`, since SPEC-0117 `infra`) are one JSON row each in the admin table `server_setting`, read and changed by `admin.list_settings`, `get_setting`, `set_setting` (platform admin only), `/api/admin/settings[/{section}]` and `/app/settings`; the secret `doc_service.api.auth_token` is encrypted under `FSA_TOKEN_KEY`, never returned (`has_value`, `last4`). A change is validated by `ServerConfig::check()` (the YAML rules, no side effect) and applies at the next start (`restart_required`). Boot: `settings::server_settings_boot::apply` after the admin store opens: a row replaces its section (the database wins), a YAML start seeds the missing sections once (`system:yaml`), a stored secret without its key stops the boot. `fsa serve --database-url` (or `FSA_DATABASE_URL`) makes the file optional. A section is added by extending `SECTIONS`, `section_json`, `with_section`. SPEC-0117 (`settings/infra_rules.rs`, `infra_check.rs`, `infra_testkit.rs`, tests `settings/server_settings10_*e2e.rs`; `cargo test -p fsa-core --lib -- e2e_0117_`): `infra` holds `meta`, `blob`, `git`, `oauth` (`config::InfraStores`, never `admin`); five write only secrets (`blob.access_key`, `blob.secret_key`, the three `dsn`, `last4` empty for a DSN); a change is probed and compared before it is saved (`infra_check::run`: a moved relational store must hold the same rows per project, a moved blob store every content address, an S3 store answers one HEAD; the server never copies, the message names `fsa migrate`); `BlobConfig` has a hand written `Debug` (keys as set or unset). SPEC-0116 (`settings/change_rules.rs`, `mcp_mount.rs`, `identity.rs`, `app.rs::serve_with_env`, tests `settings/server_settings4_e2e.rs` to `8`, `crates/fsa/tests/serve_e2e.rs`; `cargo test -p fsa-core --lib -- e2e_0116_`): `server` and `auth` are settings; `change_rules` holds every rule only a change obeys (a given key judged alone, types that never echo a value, key stages private/form/size/count, the removals that would lock callers out, the `FSA_SECRET_<SINK>_` names of the five secret variable keys), `config.rs` the rules the start obeys too (`check_server_forms`, `check_mcp_path`, `check_auth_keys`, `MASTER_NAMES`), `mcp_mount.rs` the route table that decides which MCP path the router can mount (tested against the real router), `IdentityResolver` holds several keys (list then file, first that verifies serves, first non signature error reported). The server listens on the address of the stored settings (`serve_with_env` builds, prints the banner, refuses with no key, then binds). SPEC-0115 (`settings/server_settings3*_e2e.rs`): `git.hosts` is a free key map (`free_paths`) replaced whole by a change, `HostMap` serializes as an object (byte order) and also reads a list of pairs (a repeated host stays refusable), `server_settings_boot::apply` publishes the stored host map (never from `config.rs`, `e2e_new_224`); no secret key in these sections. Tests: `cargo test -p fsa-core --lib -- e2e_0114_ e2e_0115_`. Details in `.agent_docs/config.md`, "Server settings in the database".
 
+Git tokens under the key and setup code (SPEC-0120 US-0370, `accounts/git_key_e2e.rs`, `accounts/start_e2e.rs`, `crates/fsa/tests/first_start_e2e.rs`): the registry carries the resolved master key, `announce_setup` prints `setup code: <code> open <url>/setup` once at start. Tests: `cargo test -p fsa-core --lib -- e2e_0120_`.
+
 Platform settings live in the admin store (SPEC-0102, `settings/`): model providers and their models (`admin.create_model`, `update_model`, `delete_model`, `list_models`) with write only
 secrets encrypted under `FSA_TOKEN_KEY` (checked at boot: a malformed key stops `serve`), and the record
 of changes (`setting_change`). `settings::Registry` is the one implementation; the `admin.*_provider`, `admin.*_model`
@@ -152,7 +154,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   wrapping `mcp::server::McpServer`, `LocalSessionManager` + `legacy_session_mode: true` so
   `initialize` is mandatory; see `.agent_docs/architecture.md` for the exact wire shapes), `/health`.
 - `mcp/` : `server.rs` only — `McpServer`, one `#[tool]` method per entry in `TOOL_CONTRACT.txt`
-  (155 tools, `#[tool_router]`), each calling the same `core::fs_ops`/engine function the REST plane
+  (159 tools, `#[tool_router]`), each calling the same `core::fs_ops`/engine function the REST plane
   calls, never reimplementing an operation. The hand-rolled JSON-RPC/SSE framing layer this module
   used to own (`ToolRegistry`/`ToolSchema`/`Args`/`ToolHandler`) is gone (SPEC-0013); what remains
   of that machinery lives at `tools::registry_support`, kept only because `Args`/`ToolCtx` are the
@@ -210,7 +212,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   (the real logic, called directly by `mcp::server::McpServer`'s `#[tool]` methods and by the
   REST plane); `register(&mut ToolRegistry)` survives only as `#[cfg(test)]`-gated glue for the
   shared test harness, except the five optional families (`web`/`context7`/`sqlite`/`db`/`doc`,
-  off by default, not part of the 155-tool contract), whose `register()`/`catalog()` are genuine
+  off by default, not part of the 159-tool contract), whose `register()`/`catalog()` are genuine
   production code backing `/api/swagger.json`. `catalog.rs` holds the transport-agnostic
   `ToolCatalogEntry` shape; `all.rs` has the now-test-only `register_all`. `trash.rs` holds
   `fs.trash_list`/`fs.trash_restore` (SPEC-0011): the backfill of untracked trash nodes into
@@ -289,7 +291,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   `mcp.rs` (stateless JSON-RPC, fuzzy tool name resolution), `llm.rs` (OpenAI compatible
   streaming with tool calling), `input.rs` (wrap aware line editor), `ui.rs` (markdown to
   ANSI), `spinner.rs`, `session.rs`. Config: `config/agent_test.yaml`.
-- `TOOL_CONTRACT.txt` : the 155 tool schemas and return shapes, human readable. **This is
+- `TOOL_CONTRACT.txt` : the 159 tool schemas and return shapes, human readable. **This is
   the authoritative contract.**
 - `tool-contract-golden.json` : the same contract, machine checked. Three tests compare
   every name, description and `inputSchema` against it, serialized, so a reordered schema
@@ -367,7 +369,7 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.
-- `.agent_docs/tools.md` : the 155 tool reference (families, parameters, authorization).
+- `.agent_docs/tools.md` : the 159 tool reference (families, parameters, authorization).
 - `.agent_docs/api.md` : the `/api/fs` REST plane and the OpenAPI single source of truth.
 - `.agent_docs/git.md` : git objects in the blob store, HTTP smart protocol, the
   `git.hosts` host map, OAuth/PAT tokens (per person+host), the remote pipeline

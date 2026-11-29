@@ -104,7 +104,12 @@ fn e2e_0118_005_no_identity_keeps_401_json() {
     run(async {
         let k = Kit::new("root@t.c", true).await;
         for u in ALL {
+            // SPEC-0120 FR-MOD-001 (declared exception): a browser with no identity is sent to the
+            // login page; a client that did not ask for HTML keeps the JSON 401 of before.
             let a = k.get(u, None, true).await;
+            assert_eq!(a.status, StatusCode::SEE_OTHER, "{u}");
+            assert!(a.headers["location"].to_str().unwrap().starts_with("/login?next="), "{u}");
+            let a = k.get(u, None, false).await;
             assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{u}");
             assert!(!a.body.contains("<html"), "{u}");
             assert!(a.body.contains("\"error\""), "{u}");

@@ -330,6 +330,10 @@ pub trait AdminBackend: Send + Sync {
     async fn holds_encrypted_values(&self) -> Result<bool> {
         Ok(false)
     }
+    /// The local accounts rows (SPEC-0120). `None` for a store without them.
+    fn accounts(&self) -> Option<crate::accounts::store::AccountStore> {
+        None
+    }
     /// Hands the master key checked at boot to the store (SPEC-0102 DEC-003).
     fn set_master_key(&self, _key: Option<[u8; 32]>) {}
     /// Registers what runs after a project is soft deleted, restored or removed,

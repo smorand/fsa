@@ -30,7 +30,7 @@ pub struct AppState {
 impl AppState {
     /// Caseless platform-admin check.
     pub fn is_admin(&self, person: &str) -> bool {
-        self.config.is_admin(person)
+        self.config.is_admin(person) || self.identity.local().is_admin(person)
     }
 
     /// `ERR_FORBIDDEN` unless `person` is a platform admin.

@@ -117,9 +117,22 @@ impl OAuthTokenStore {
         config: &ServerConfig,
         registry: &crate::storage::RelationalRegistry,
     ) -> Result<Self> {
-        match token_key_with(&|k| std::env::var(k).ok()) {
-            Some(raw) => {
-                let k = cipher::decode_key(&raw)?;
+        Self::from_env_with(config, registry, &|k| std::env::var(k).ok()).await
+    }
+
+    /// [`Self::from_env`] with an injected environment. The key the start resolved (held by
+    /// the registry, so a key file counts) wins; the variable is read only without it.
+    pub async fn from_env_with(
+        config: &ServerConfig,
+        registry: &crate::storage::RelationalRegistry,
+        env: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<Self> {
+        let key = match registry.master_key() {
+            Some(k) => Some(k),
+            None => token_key_with(env).map(|raw| cipher::decode_key(&raw)).transpose()?,
+        };
+        match key {
+            Some(k) => {
                 let p = crate::storage::build_oauth_persistence(config, registry, k).await?;
                 Self::with_persistence(p).await
             }

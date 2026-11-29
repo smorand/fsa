@@ -228,6 +228,14 @@ async fn run_cycle_at(
     search: Option<&Arc<dyn SearchBackend>>,
 ) -> Result<CycleSummary> {
     let mut summary = CycleSummary::default();
+    // Sign in failure records with no live lock that nothing touched for a day are growth
+    // (every unknown email makes one); never user visible (SPEC-0120 design 14.3).
+    if let Some(accounts) = admin.accounts() {
+        let now = now as i64;
+        if let Err(e) = accounts.purge_failures(now - 86_400, now).await {
+            tracing::warn!(error = %e, "the sign in failure sweep failed");
+        }
+    }
     for project in admin.list_all_projects().await? {
         // An old volume was reported once at start (SPEC-0119 FR-NEW-014); no line per cycle.
         if stores.is_old_volume(&project.id) {
