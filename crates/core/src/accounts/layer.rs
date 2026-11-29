@@ -6,21 +6,30 @@
 //! removes from every incoming request, so nothing outside this file can set it.
 
 use super::engine::Accounts;
+use super::pat::{PatOutcome, is_pat};
 use super::session::COOKIE;
 use crate::state::AppState;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-/// The header the layer sets for a valid session.
+/// The header the layer sets for a valid session or personal access token.
 pub const LOCAL_PERSON_HEADER: &str = "x-fsa-local-person";
+/// The authentication kind resolved by the layer: `"session"` or `"pat"`.
+pub const LOCAL_AUTH_KIND_HEADER: &str = "x-fsa-local-kind";
 
-/// The person a valid session stands for, as the layer left it in the headers.
+/// The person a valid session or personal access token stands for.
 pub fn local_person(headers: &HeaderMap) -> Option<String> {
     headers.get(LOCAL_PERSON_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string)
+}
+
+/// True when `local_person` came from a personal access token header rather than a cookie.
+pub fn is_local_pat(headers: &HeaderMap) -> bool {
+    headers.get(LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok()) == Some("pat")
 }
 
 /// Every value of one cookie of the `Cookie` headers, in the order sent: a planted first value
@@ -91,16 +100,47 @@ pub async fn session_layer(
     next: Next,
 ) -> Response {
     req.headers_mut().remove(LOCAL_PERSON_HEADER);
+    req.headers_mut().remove(LOCAL_AUTH_KIND_HEADER);
     let path = req.uri().path().to_string();
     let target =
         req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| path.clone());
     let is_get = matches!(*req.method(), Method::GET | Method::HEAD);
     let headers = req.headers().clone();
-    let token_present = state
+    let bearer = state
         .identity
-        .bearer_from_headers(|n| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string))
-        .is_some();
+        .bearer_from_headers(|n| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string));
+    let token_present = bearer.is_some();
     let mut resolved = false;
+    if let Some(ref raw) = bearer
+        && is_pat(raw)
+        && let Some(accounts) = Accounts::for_state(&state)
+    {
+        let connect = req.extensions().get::<ConnectInfo<SocketAddr>>().cloned();
+        let addr = super::pages::client_addr(connect, &headers);
+        match accounts.verify_pat(raw, &addr).await {
+            Ok(PatOutcome::Ok(email)) => {
+                if let Ok(v) = HeaderValue::from_str(&email) {
+                    req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
+                    req.headers_mut()
+                        .insert(LOCAL_AUTH_KIND_HEADER, HeaderValue::from_static("pat"));
+                    resolved = true;
+                }
+            }
+            Ok(PatOutcome::Locked(secs)) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(header::RETRY_AFTER, secs.to_string())],
+                    axum::Json(json!({
+                        "error": crate::errors::code::UNAUTHENTICATED,
+                        "detail": "too many failed attempts, try again later"
+                    })),
+                )
+                    .into_response();
+            }
+            Ok(PatOutcome::Invalid) => {}
+            Err(e) => tracing::warn!(error = %e.message, "personal access token check failed"),
+        }
+    }
     // The verified token wins: with one present the cookie is not looked at (FR-NEW-011).
     if !token_present
         && origin_allows(&state, &req)
@@ -149,6 +189,8 @@ pub async fn session_layer(
                 }
                 if let Ok(v) = HeaderValue::from_str(&user.email) {
                     req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
+                    req.headers_mut()
+                        .insert(LOCAL_AUTH_KIND_HEADER, HeaderValue::from_static("session"));
                     resolved = true;
                 }
             }

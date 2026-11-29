@@ -281,8 +281,36 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["proof_hash"],
             ),
+            // Personal access tokens (SPEC-0122): only the keyed hash and per token salt are stored.
+            Table::new(
+                "personal_access_token",
+                vec![
+                    Column::required("token_id", ColumnType::Text),
+                    Column::required("email_key", ColumnType::Text),
+                    Column::required("owner_email", ColumnType::Text),
+                    Column::required("name", ColumnType::Text),
+                    Column::required("prefix", ColumnType::Text),
+                    Column::required("token_salt", ColumnType::Text),
+                    Column::required("token_hash", ColumnType::Text),
+                    Column::required("created_at", ColumnType::BigInt),
+                    Column::required("expires_at", ColumnType::BigInt),
+                    Column::new("last_used_at", ColumnType::BigInt),
+                    Column::new("revoked_at", ColumnType::BigInt),
+                ],
+                vec!["token_id"],
+            ),
         ],
         vec![
+            Index {
+                name: "idx_pat_prefix",
+                table: "personal_access_token",
+                columns: vec!["prefix"],
+            },
+            Index {
+                name: "idx_pat_owner",
+                table: "personal_access_token",
+                columns: vec!["email_key"],
+            },
             Index {
                 name: "idx_local_session_user",
                 table: "local_session",

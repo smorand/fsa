@@ -374,3 +374,7 @@
 | US-0372 | SPEC-0121 | enroll and disable on the account page | US-0371 | 1 | landed |  |  |
 | US-0373 | SPEC-0121 | sign in with a code replay and recovery single use | US-0372 | 1 | landed |  |  |
 | US-0374 | SPEC-0121 | required mfa gate admin reset and require mfa setting | US-0373 | 1 | landed |  |  |
+| US-0375 | SPEC-0122 | pat core schema store engine | US-0374 | 1 | landed |  |  |
+| US-0376 | SPEC-0122 | pat auth layer and doors | US-0375 | 1 | landed |  |  |
+| US-0377 | SPEC-0122 | pat screen and admin tools | US-0376 | 1 | landed |  |  |
+| US-0378 | SPEC-0122 | pat migration and docs | US-0377 | 1 | landed |  |  |

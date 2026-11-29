@@ -1,4 +1,4 @@
-# Tool reference (162 tools)
+# Tool reference (164 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -623,6 +623,8 @@ BL-0153 (no total across cross reference streams).
 | `admin.reset_user_mfa` | second factor off, sessions ended | `email` | `{email}` | D,!RO,I,!OW | platform admin; `No such user.` |
 | `admin.get_require_mfa` | read `auth.require_mfa` | none | `{require_mfa, restart_required}` | RO,I,!OW | platform admin |
 | `admin.set_require_mfa` | set `auth.require_mfa`, applied at next start | `require_mfa` | `{require_mfa, restart_required}` | !D,!RO,I,!OW | platform admin |
+| `admin.list_access_tokens` | list personal access tokens (optional owner filter), never raw tokens | `owner:str=null` | `{tokens}` | RO,I,!OW | platform admin |
+| `admin.revoke_access_token` | revoke a personal access token immediately | `token_id` | token view | D,!RO,I,!OW | platform admin; `No such personal access token.` |
 | `admin.add_member` | add a member | `project_id`, `person` | `project_id`, `person`, `role` | !D,!RO,I,!OW | owner/admin |
 | `admin.remove_member` | remove a member | `project_id`, `person` | `project_id`, `person`, `removed` | D,!RO,I,!OW | owner/admin |
 | `admin.list_members` | members of a project | `project_id` | `project_id`, `members[{person, role, added_by}]` | RO,I,!OW | member or admin |

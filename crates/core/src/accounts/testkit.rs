@@ -86,6 +86,15 @@ impl Kit {
     /// A server trusting a fresh gateway key; `admins` is `auth.admins`, `base` the public
     /// base URL (`None` keeps the default).
     pub async fn new(admins: &[&str], base: Option<&str>) -> Kit {
+        Self::with_config(admins, |c| {
+            if let Some(b) = base {
+                c.server.public_base_url = b.to_string();
+            }
+        })
+        .await
+    }
+
+    pub async fn with_config(admins: &[&str], tweak: impl FnOnce(&mut ServerConfig)) -> Kit {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (key, public) = keys::write_keypair(root.join("keys")).unwrap();
@@ -95,9 +104,7 @@ impl Kit {
         c.infra.blob.dir = root.join("blobs").display().to_string();
         c.infra.admin.path = root.join("admin.db").display().to_string();
         c.auth.admins = admins.iter().map(|a| a.to_string()).collect();
-        if let Some(b) = base {
-            c.server.public_base_url = b.to_string();
-        }
+        tweak(&mut c);
         let (app, state) = crate::app::build_with_state(c).await.unwrap();
         Kit { app, state, key, _dir: dir }
     }

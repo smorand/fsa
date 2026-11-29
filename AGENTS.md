@@ -2,7 +2,7 @@
 
 ## Overview
 A **streamable-HTTP MCP server** exposing a **simulated
-multi-project filesystem** (162 tools: 54 `fs.*`, 54 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
+multi-project filesystem** (164 tools: 54 `fs.*`, 56 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
 + 7 `search.*` when search enabled),
 a REST data plane at `/api/fs` with OpenAPI at `/api/swagger.json` and Swagger UI at
 `/api/docs`, and an optional Git HTTP smart server at `/git/{mount_id}/` with push,
@@ -291,7 +291,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   `mcp.rs` (stateless JSON-RPC, fuzzy tool name resolution), `llm.rs` (OpenAI compatible
   streaming with tool calling), `input.rs` (wrap aware line editor), `ui.rs` (markdown to
   ANSI), `spinner.rs`, `session.rs`. Config: `config/agent_test.yaml`.
-- `TOOL_CONTRACT.txt` : the 162 tool schemas and return shapes, human readable. **This is
+- `TOOL_CONTRACT.txt` : the 164 tool schemas and return shapes, human readable. **This is
   the authoritative contract.**
 - `tool-contract-golden.json` : the same contract, machine checked. Three tests compare
   every name, description and `inputSchema` against it, serialized, so a reordered schema
@@ -366,10 +366,13 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 ## Install and first start (SPEC-0119)
 `install/` (`mod.rs` start mode and hold, `key.rs` key file, `volumes.rs` old volume check): `cli::cmd_serve` finds no configuration file and no explicit path, so `install::first_start` gives defaults under `~/.local/share/fsa` and `app::serve_with_install` takes the hold (`fsa.lock`, OS file lock), checks the key file before the database opens and creates it after (never when the database holds encrypted values), serves with no administrator yet. `--port` applies to every start. Start mode is NOT a `ServerConfig` field (the Debug snapshot test pins that struct). Tests: `cargo test -p fsa-core --lib -- e2e_0119_`, `cargo test -p fsa --test first_start_e2e --test makefile_targets`. Details in `.agent_docs/config.md`, "Install and first start". Toolchain pinned to 1.99.1.
 
+## Personal access tokens (SPEC-0122)
+`accounts/pat.rs`, `accounts/pages_pat.rs`, `accounts/layer.rs`, `git/http/mod.rs`, `tools/users.rs`: tokens formatted `fsa_pat_<prefix8>_<secret43>` (256 bits random, stored only as keyed HMAC SHA256 in `personal_access_token`, verified in constant time with per address rate limit and anti spray). Accepted as `Authorization: Bearer` on `/mcp`, `/api/fs`, `/api/admin` and `/git/{mount_id}/`, and as Git HTTP Basic password. Screen at `/app/access-tokens` (own tokens + admin view/revoke) and admin tools `admin.list_access_tokens` and `admin.revoke_access_token`. Copied by `fsa migrate`. Tests: `cargo test -p fsa-core --lib -- e2e_0122_`.
+
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.
-- `.agent_docs/tools.md` : the 162 tool reference (families, parameters, authorization).
+- `.agent_docs/tools.md` : the 164 tool reference (families, parameters, authorization).
 - `.agent_docs/api.md` : the `/api/fs` REST plane and the OpenAPI single source of truth.
 - `.agent_docs/git.md` : git objects in the blob store, HTTP smart protocol, the
   `git.hosts` host map, OAuth/PAT tokens (per person+host), the remote pipeline

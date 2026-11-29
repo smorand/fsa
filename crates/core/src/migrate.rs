@@ -232,6 +232,7 @@ pub async fn migrate(from: &ServerConfig, to: &ServerConfig) -> Result<Migration
         "account_lock",
         "mfa_recovery",
         "mfa_proof",
+        "personal_access_token",
     ] {
         let cols = columns_of(&admin_schema, table)?;
         let n = copy_table(&*src_admin_db, &*dst_admin_db, table, &cols, None).await?;

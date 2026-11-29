@@ -270,7 +270,12 @@ pub(crate) fn resolve_person(
     // A local session (SPEC-0120): the layer set this header for a valid one; it counts as a
     // cookie, so the one time anti forgery token applies.
     if let Some(person) = crate::accounts::layer::local_person(headers) {
-        return Ok((person, IdentitySource::Cookie));
+        let src = if crate::accounts::layer::is_local_pat(headers) {
+            IdentitySource::Header
+        } else {
+            IdentitySource::Cookie
+        };
+        return Ok((person, src));
     }
     match cookie_value(headers, "mcpfs_token") {
         Some(jwt) => identity.verify(&jwt).map(|p| (p, IdentitySource::Cookie)),

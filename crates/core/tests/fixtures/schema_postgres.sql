@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS "mfa_recovery" ("email_key" TEXT NOT NULL, "code_hash
 
 CREATE TABLE IF NOT EXISTS "mfa_proof" ("proof_hash" TEXT NOT NULL, "email_key" TEXT NOT NULL, "csrf_hash" TEXT NOT NULL, "created_at" BIGINT NOT NULL, PRIMARY KEY ("proof_hash"))
 
+CREATE TABLE IF NOT EXISTS "personal_access_token" ("token_id" TEXT NOT NULL, "email_key" TEXT NOT NULL, "owner_email" TEXT NOT NULL, "name" TEXT NOT NULL, "prefix" TEXT NOT NULL, "token_salt" TEXT NOT NULL, "token_hash" TEXT NOT NULL, "created_at" BIGINT NOT NULL, "expires_at" BIGINT NOT NULL, "last_used_at" BIGINT, "revoked_at" BIGINT, PRIMARY KEY ("token_id"))
+
+CREATE INDEX IF NOT EXISTS "idx_pat_prefix" ON "personal_access_token" ("prefix")
+
+CREATE INDEX IF NOT EXISTS "idx_pat_owner" ON "personal_access_token" ("email_key")
+
 CREATE INDEX IF NOT EXISTS "idx_local_session_user" ON "local_session" ("email_key")
 
 CREATE INDEX IF NOT EXISTS "idx_provider_id" ON "provider" ("provider_id")

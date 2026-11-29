@@ -76,6 +76,10 @@ impl AccountStore {
         self.key.is_some()
     }
 
+    pub(crate) fn master_key(&self) -> Option<&[u8; 32]> {
+        self.key.as_ref()
+    }
+
     /// A secret as AES-GCM hex; `None` without a key.
     pub(crate) fn seal_secret(&self, secret: &str) -> Option<String> {
         let blob = crate::git::oauth::cipher::encrypt(self.key.as_ref()?, secret).ok()?;

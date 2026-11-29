@@ -30,6 +30,8 @@ pub enum Screen {
     Home,
     /// The own password page.
     Account,
+    /// Personal access tokens screen (SPEC-0122).
+    AccessTokens,
     /// The users administration screen.
     Users,
 }
@@ -57,6 +59,7 @@ impl Screen {
             Screen::Settings => "/app/settings",
             Screen::Home => "/app/home",
             Screen::Account => "/app/account",
+            Screen::AccessTokens => "/app/access-tokens",
             Screen::Users => "/app/users",
         }
     }
@@ -82,6 +85,7 @@ impl Screen {
             Screen::Settings => "Settings",
             Screen::Home => "Home",
             Screen::Account => "Account",
+            Screen::AccessTokens => "Access tokens",
             Screen::Users => "Users",
         }
     }
@@ -97,6 +101,7 @@ impl Screen {
             Screen::Settings => "settings",
             Screen::Home => "home",
             Screen::Account => "key",
+            Screen::AccessTokens => "key",
             Screen::Users => "users",
         }
     }
@@ -107,7 +112,7 @@ impl Screen {
             Screen::Tokens | Screen::Trash | Screen::DeletedProjects | Screen::FileMetadata => {
                 "Workspace"
             }
-            Screen::Home | Screen::Account => "Workspace",
+            Screen::Home | Screen::Account | Screen::AccessTokens => "Workspace",
             _ => "Administration",
         }
     }
@@ -159,7 +164,7 @@ impl Viewer {
                 Screen::Trash | Screen::DeletedProjects => true,
                 Screen::FileMetadata => self.member,
                 Screen::Models | Screen::Converters | Screen::Settings => self.is_admin,
-                Screen::Home | Screen::Account | Screen::Users => false,
+                Screen::Home | Screen::Account | Screen::AccessTokens | Screen::Users => false,
             })
             .collect()
     }
@@ -209,7 +214,7 @@ fn sidebar(v: &Viewer, current: Screen) -> String {
 /// The block of the sidebar for the pages of the local accounts: Home, and Users for an
 /// administrator. A block of its own so the seven screens keep their list.
 fn extra_nav(v: &Viewer, current: Screen) -> String {
-    let mut items = vec![Screen::Home];
+    let mut items = vec![Screen::Home, Screen::AccessTokens];
     if v.is_admin {
         items.push(Screen::Users);
     }

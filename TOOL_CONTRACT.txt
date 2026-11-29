@@ -187,6 +187,15 @@ admin.set_require_mfa
   params: require_mfa:boolean
   required: ['require_mfa']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
+admin.list_access_tokens
+  desc: List personal access tokens, optionally filtered by owner email, never returning raw tokens or hashes (platform admin only).
+  params: owner:string=None
+  annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
+admin.revoke_access_token
+  desc: Revoke a personal access token by token_id, taking effect immediately (platform admin only).
+  params: token_id:string
+  required: ['token_id']
+  annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.recalculate_cancel
   desc: Stop the running recalculation of a project after its current file; answers whether one was running (owner or platform admin).
   params: project_id:string
@@ -991,6 +1000,8 @@ admin.reset_user_password: {"email": "u@x.io", "one_time_password": "<20 charact
 admin.reset_user_mfa: {"email": "u@x.io"}
 admin.get_require_mfa: {"require_mfa": false, "restart_required": false}
 admin.set_require_mfa: {"require_mfa": true, "restart_required": true}
+admin.list_access_tokens: {"tokens": [{"token_id": "<hex>", "owner_email": "u@x.io", "name": "ci", "prefix": "fsa_pat_1234abcd", "created_at": 1700000000, "expires_at": 1707776000, "last_used_at": null, "revoked_at": null}]}
+admin.revoke_access_token: {"token_id": "<hex>", "owner_email": "u@x.io", "name": "ci", "prefix": "fsa_pat_1234abcd", "created_at": 1700000000, "expires_at": 1707776000, "last_used_at": null, "revoked_at": 1707776100}
 admin.list_members: {"project_id": "parity-probe", "members": [{"person": "admin@example.com", "role": "owner", "added_by": "admin@example.com"}]}
 admin.set_index_mode: {"project_id": "parity-probe", "index_mode": "bm25", "previous_mode": "none", "reindex_started": true}
 admin.get_index_mode: {"project_id": "parity-probe", "index_mode": "bm25"}

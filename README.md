@@ -1048,6 +1048,8 @@ stored in the relational database.
 
 ## Documentation
 
+Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), and administration screens.
+
 `AGENTS.md` is the compact index. Details live in [`.agent_docs/`](.agent_docs/):
 architecture, tools, api, git, config, backends, testing, lineage, agent.
 

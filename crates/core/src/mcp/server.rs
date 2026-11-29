@@ -1822,6 +1822,19 @@ pub struct UserEmailArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListAccessTokensArgs {
+    /// Optional owner email filter.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RevokeAccessTokenArgs {
+    /// Identifier of the personal access token to revoke.
+    pub token_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProviderIdArgs {
     /// Id of the provider to delete.
     pub provider_id: String,
@@ -3550,6 +3563,33 @@ impl McpServer {
         let out =
             crate::tools::users::set_require_mfa(&self.state, &self.person, a.require_mfa).await;
         to_call_result("admin.set_require_mfa", out)
+    }
+
+    #[tool(
+        name = "admin.list_access_tokens",
+        description = "List personal access tokens, optionally filtered by owner email, never returning raw tokens or hashes (platform admin only)."
+    )]
+    pub(crate) async fn admin_list_access_tokens(
+        &self,
+        Parameters(a): Parameters<ListAccessTokensArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::list_access_tokens(&self.state, &self.person, a.owner.as_deref())
+                .await;
+        to_call_result("admin.list_access_tokens", out)
+    }
+
+    #[tool(
+        name = "admin.revoke_access_token",
+        description = "Revoke a personal access token by token_id, taking effect immediately (platform admin only)."
+    )]
+    pub(crate) async fn admin_revoke_access_token(
+        &self,
+        Parameters(a): Parameters<RevokeAccessTokenArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::users::revoke_access_token(&self.state, &self.person, &a.token_id).await;
+        to_call_result("admin.revoke_access_token", out)
     }
 
     #[tool(
@@ -5330,10 +5370,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 54, "got: {names:?}");
-        assert_eq!(admin_count, 54, "got: {names:?}");
+        assert_eq!(admin_count, 56, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 169, "got: {names:?}");
+        assert_eq!(names.len(), 171, "got: {names:?}");
     }
 
     #[test]
@@ -5670,7 +5710,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 162, "the frozen contract covers 162 non-search tools");
+        assert_eq!(checked, 164, "the frozen contract covers 164 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5691,8 +5731,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 162, "got: {names:?}");
-        assert_eq!(expected.len(), 162, "the golden contract itself must hold 162 names");
+        assert_eq!(names.len(), 164, "got: {names:?}");
+        assert_eq!(expected.len(), 164, "the golden contract itself must hold 164 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(

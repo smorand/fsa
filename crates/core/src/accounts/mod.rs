@@ -11,8 +11,12 @@ pub mod lock;
 pub mod mfa;
 pub mod pages;
 mod pages_mfa;
+mod pages_pat;
 mod pages_users;
 pub mod password;
+pub mod pat;
+#[cfg(test)]
+mod pat_e2e;
 pub mod session;
 pub mod store;
 pub mod url;

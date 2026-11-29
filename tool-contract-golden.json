@@ -595,6 +595,25 @@
       }
     },
     {
+      "name": "admin.list_access_tokens",
+      "description": "List personal access tokens, optionally filtered by owner email, never returning raw tokens or hashes (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "description": "Optional owner email filter.",
+            "type": "string",
+            "default": null
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.list_all_projects",
       "description": "List every project (platform admin only).",
       "inputSchema": {
@@ -903,6 +922,28 @@
         "destructiveHint": false,
         "readOnlyHint": false,
         "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.revoke_access_token",
+      "description": "Revoke a personal access token by token_id, taking effect immediately (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "description": "Identifier of the personal access token to revoke.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token_id"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       }
     },

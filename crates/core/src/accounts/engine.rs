@@ -164,7 +164,7 @@ fn email_lock_key(email_key: &str) -> String {
     format!("u:{}", email_key.chars().take(254).collect::<String>())
 }
 
-fn address_lock_key(addr: &str) -> String {
+pub(crate) fn address_lock_key(addr: &str) -> String {
     format!("a:{}", addr.chars().take(64).collect::<String>())
 }
 

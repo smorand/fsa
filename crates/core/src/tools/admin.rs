@@ -944,7 +944,7 @@ mod tests {
         r
     }
 
-    const ALL_ADMIN_TOOLS: [&str; 54] = [
+    const ALL_ADMIN_TOOLS: [&str; 56] = [
         "admin.create_project",
         "admin.delete_project",
         "admin.list_projects",
@@ -999,12 +999,14 @@ mod tests {
         "admin.reset_user_mfa",
         "admin.get_require_mfa",
         "admin.set_require_mfa",
+        "admin.list_access_tokens",
+        "admin.revoke_access_token",
     ];
 
     #[test]
     fn every_admin_tool_is_registered() {
         let r = registry();
-        assert_eq!(r.len(), 54);
+        assert_eq!(r.len(), 56);
         for name in ALL_ADMIN_TOOLS {
             assert!(r.resolve(name).is_some(), "{name} is missing");
         }

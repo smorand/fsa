@@ -31,6 +31,11 @@ pub(crate) const GET_REQUIRE_MFA: &str = "Read auth.require_mfa: the running val
 #[cfg(test)]
 pub(crate) const SET_REQUIRE_MFA: &str =
     "Set auth.require_mfa, applied at the next start (platform admin only).";
+#[cfg(test)]
+pub(crate) const LIST_ACCESS_TOKENS: &str = "List personal access tokens, optionally filtered by owner email, never returning raw tokens or hashes (platform admin only).";
+#[cfg(test)]
+pub(crate) const REVOKE_ACCESS_TOKEN: &str =
+    "Revoke a personal access token by token_id, taking effect immediately (platform admin only).";
 
 #[cfg(test)]
 pub(crate) fn register(reg: &mut ToolRegistry) {
@@ -116,6 +121,28 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .open_world(false),
         handler(|ctx, a| async move {
             set_require_mfa(&ctx.state, &ctx.person, a.bool("require_mfa")?).await
+        }),
+    );
+    reg.add(
+        ToolSchema::new("admin.list_access_tokens", LIST_ACCESS_TOKENS)
+            .opt_str_null("owner", "Optional owner email filter.")
+            .read_only(true)
+            .idempotent(true)
+            .open_world(false),
+        handler(|ctx, a| async move {
+            let owner = a.opt_str("owner");
+            list_access_tokens(&ctx.state, &ctx.person, owner.as_deref()).await
+        }),
+    );
+    reg.add(
+        ToolSchema::new("admin.revoke_access_token", REVOKE_ACCESS_TOKEN)
+            .req_str("token_id", "Identifier of the personal access token to revoke.")
+            .read_only(false)
+            .destructive(true)
+            .idempotent(true)
+            .open_world(false),
+        handler(|ctx, a| async move {
+            revoke_access_token(&ctx.state, &ctx.person, &a.str("token_id")?).await
         }),
     );
 }
@@ -205,4 +232,22 @@ pub(crate) async fn get_require_mfa(state: &AppState, person: &str) -> Result<Va
 pub(crate) async fn set_require_mfa(state: &AppState, person: &str, on: bool) -> Result<Value> {
     crate::tools::settings::set_setting(state, person, "auth", json!({"require_mfa": on})).await?;
     Ok(require_answer(state, Some(on)))
+}
+
+pub(crate) async fn list_access_tokens(
+    state: &AppState,
+    person: &str,
+    owner: Option<&str>,
+) -> Result<Value> {
+    let tokens = accounts(state, person)?.list_pats(owner).await?;
+    Ok(json!({"tokens": tokens}))
+}
+
+pub(crate) async fn revoke_access_token(
+    state: &AppState,
+    person: &str,
+    token_id: &str,
+) -> Result<Value> {
+    let revoked = accounts(state, person)?.revoke_pat(token_id, None).await?;
+    serde_json::to_value(revoked).map_err(|e| ToolError::internal(e.to_string()))
 }

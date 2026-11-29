@@ -49,6 +49,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/account", get(account_page).post(account_submit))
         .merge(super::pages_users::router(s.clone()))
         .merge(super::pages_mfa::router(s.clone()))
+        .merge(super::pages_pat::router(s.clone()))
         .with_state(s)
 }
 

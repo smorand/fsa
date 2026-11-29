@@ -244,7 +244,12 @@ async fn gate(
     headers: &HeaderMap,
     is_read: bool,
 ) -> std::result::Result<Option<String>, Box<Response>> {
-    let person = st.app.identity.resolve(|name| header_value(headers, name)).ok();
+    let person = st
+        .app
+        .identity
+        .resolve(|name| header_value(headers, name))
+        .or_else(|e| crate::accounts::layer::local_person(headers).ok_or(e))
+        .ok();
 
     match &person {
         None => {
