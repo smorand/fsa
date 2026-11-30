@@ -372,6 +372,9 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 ## Home page, navigation and projects (SPEC-0123)
 `projects_screen.rs`, `tools/admin.rs`, `storage/admin.rs`, `config.rs`: `/app/home` (reached from `/`) lists the caller's projects (role, storage vs quota, creation time), provides self service project creation governed by `auth.allow_project_creation` (default `true`, live DB override read by `AppState::allow_project_creation`), and offers an admin "All projects" scope. `/app/projects/{mount_id}` manages members (add, remove, `transfer_project_ownership`), quota and deletion while preserving platform admin separation from project files. Tests: `cargo test -p fsa-core --lib -- e2e_0123_`.
 
+## Browser file explorer (SPEC-0124)
+`crates/core/web/assets/js/explorer.js`, `projects_screen.rs`, `api/dataplane.rs`, `api/openapi.rs`: project members get an embedded vanilla JS file explorer on `/app/projects/{mount_id}` calling only `/api/fs/{mount_id}/*` (list, multi file multipart upload with drag and drop, download, download-zip, mkdir, move, copy, delete, read, glob, grep, plus `GET /api/fs/{mount_id}/preview` with `Content-Security-Policy: sandbox` for raster images and PDFs and forced attachment for SVG/HTML, and `GET /api/fs/{mount_id}/search` over `tools::search_semantic::query`). Deep links to `/app/trash` and `/app/file-metadata`. Tests: `cargo test -p fsa-core --lib -- e2e_0124_`.
+
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.

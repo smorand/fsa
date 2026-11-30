@@ -381,3 +381,6 @@
 | US-0379 | SPEC-0123 | project creation setting and ownership transfer | US-0378 | 1 | landed |  |  |
 | US-0380 | SPEC-0123 | home dashboard and project screen | US-0379 | 1 | landed |  |  |
 | US-0381 | SPEC-0123 | home and projects docs | US-0380 | 1 | landed |  |  |
+| US-0382 | SPEC-0124 | preview and search routes | US-0381 | 1 | landed |  |  |
+| US-0383 | SPEC-0124 | browser file explorer ui | US-0382 | 1 | landed |  |  |
+| US-0384 | SPEC-0124 | file explorer docs | US-0383 | 1 | landed |  |  |

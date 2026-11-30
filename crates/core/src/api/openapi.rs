@@ -480,6 +480,8 @@ const REST_ONLY: &[(&str, &str)] = &[
     ("upload", "Upload one or more files (multipart form) into a directory."),
     ("download", "Download a single file's raw bytes as an attachment."),
     ("download-zip", "Download a directory subtree as a zip archive."),
+    ("preview", "Preview a raster image or PDF inline in a sandbox; other types download safely."),
+    ("search", "Search indexed project content using the configured search backend."),
 ];
 
 /// Parameter descriptions for those same tool free routes.
@@ -505,6 +507,13 @@ const REST_ONLY_PARAMS: &[(&str, &str, &str)] = &[
     ("download", "path", "Absolute POSIX path of the file to download."),
     ("download-zip", "mount_id", "Project/volume id the operation targets."),
     ("download-zip", "path", "Absolute POSIX directory to archive (defaults to the volume root)."),
+    ("preview", "mount_id", "Project/volume id the operation targets."),
+    ("preview", "path", "Absolute POSIX path of the file to preview."),
+    ("search", "mount_id", "Project/volume id the operation targets."),
+    ("search", "query", "Search query string."),
+    ("search", "mode", "Optional search mode override (bm25, rag, both)."),
+    ("search", "top_k", "Maximum number of results to return (1 to 100, default 20)."),
+    ("search", "rerank", "Whether to apply reranking when configured."),
 ];
 
 const NO_PARAMS: &[Param] = &[];
@@ -833,6 +842,39 @@ const OPERATIONS: &[Op] = &[
             format: "",
             default: Def::Absent,
         }],
+        body: "",
+    },
+    Op {
+        method: "GET",
+        sub: "preview",
+        path: "/api/fs/{mount_id}/preview",
+        tool: "",
+        params: PATH_REQ,
+        body: "",
+    },
+    Op {
+        method: "GET",
+        sub: "search",
+        path: "/api/fs/{mount_id}/search",
+        tool: "",
+        params: &[
+            Param { name: "query", required: true, ty: "string", format: "", default: Def::Absent },
+            Param { name: "mode", required: false, ty: "string", format: "", default: Def::Absent },
+            Param {
+                name: "top_k",
+                required: false,
+                ty: "integer",
+                format: "",
+                default: Def::Int(20),
+            },
+            Param {
+                name: "rerank",
+                required: false,
+                ty: "boolean",
+                format: "",
+                default: Def::Bool(false),
+            },
+        ],
         body: "",
     },
     Op {

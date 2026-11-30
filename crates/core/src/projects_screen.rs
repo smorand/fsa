@@ -386,11 +386,39 @@ async fn render_project(
 
     // Files section (mounted for members; platform admin non members are reminded of separation)
     if is_member {
+        let search_on = s.app.config.search.enabled;
+        let search_opt =
+            if search_on { "<option value=\"search\">Indexed search</option>" } else { "" };
         body.push_str(&format!(
-            "<div class=\"card\" id=\"files-panel\" data-mount=\"{mid_esc}\"><div class=\"col\">\
-             <h2>Files</h2>\
-             <p class=\"muted\">Browse files via REST <code>/api/fs/{mid_esc}/list</code> or MCP tools. Browser explorer arrives in the next update.</p>\
-             </div></div>"
+            "<div class=\"card\" id=\"files-panel\" data-mount=\"{mid_esc}\" data-search-enabled=\"{search_on}\"><div class=\"col\">\
+             <div class=\"row\"><h2>Files</h2>\
+             <a id=\"exp-zip-link\" class=\"btn sm\" href=\"/api/fs/{mid_esc}/download-zip?path=%2F\">Download folder (.zip)</a>\
+             </div>\
+             <div id=\"exp-alert\"></div>\
+             <div id=\"exp-breadcrumb\" class=\"row\"></div>\
+             <div id=\"exp-drop-zone\" class=\"card\"><div class=\"col\">\
+             <label for=\"exp-upload-input\">Upload files (drag and drop or pick multiple, max 128 MiB per request)</label>\
+             <input id=\"exp-upload-input\" type=\"file\" multiple>\
+             </div></div>\
+             <div class=\"row\">\
+             <form id=\"exp-mkdir-form\" class=\"row\">\
+             <input id=\"exp-mkdir-name\" type=\"text\" placeholder=\"New folder name\" required>\
+             <button type=\"submit\" class=\"btn sm\">Create folder</button></form>\
+             <form id=\"exp-search-form\" class=\"row\">\
+             <select id=\"exp-search-mode\">\
+             <option value=\"glob\">File name (glob)</option>\
+             <option value=\"grep\">Content (grep)</option>\
+             {search_opt}</select>\
+             <input id=\"exp-search-query\" type=\"text\" placeholder=\"Search this project\" required>\
+             <button type=\"submit\" class=\"btn sm\">Search</button></form>\
+             </div>\
+             <div id=\"exp-search-results\"></div>\
+             <div class=\"table-wrap\"><table><thead><tr>\
+             <th>Name</th><th>Size</th><th>Modified</th><th>Actions</th>\
+             </tr></thead><tbody id=\"exp-tbody\"></tbody></table></div>\
+             <div id=\"exp-preview\" class=\"col\"></div>\
+             </div></div>\
+             <script src=\"/app/assets/js/explorer.js\" defer></script>"
         ));
     } else {
         body.push_str(

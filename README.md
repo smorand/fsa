@@ -1048,7 +1048,7 @@ stored in the relational database.
 
 ## Documentation
 
-Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer and quota), and administration screens.
+Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, move, copy, delete, safe preview and search), and administration screens.
 
 `AGENTS.md` is the compact index. Details live in [`.agent_docs/`](.agent_docs/):
 architecture, tools, api, git, config, backends, testing, lineage, agent.

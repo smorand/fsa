@@ -1,0 +1,375 @@
+(function () {
+  "use strict";
+
+  var panel = document.getElementById("files-panel");
+  if (!panel) return;
+
+  var mount = panel.getAttribute("data-mount") || "";
+  var searchEnabled = panel.getAttribute("data-search-enabled") === "true";
+  var currentPath = "/";
+
+  var alertBox = document.getElementById("exp-alert");
+  var breadcrumbEl = document.getElementById("exp-breadcrumb");
+  var tbodyEl = document.getElementById("exp-tbody");
+  var previewEl = document.getElementById("exp-preview");
+  var uploadInput = document.getElementById("exp-upload-input");
+  var dropZone = document.getElementById("exp-drop-zone");
+  var mkdirForm = document.getElementById("exp-mkdir-form");
+  var mkdirInput = document.getElementById("exp-mkdir-name");
+  var zipLink = document.getElementById("exp-zip-link");
+  var searchForm = document.getElementById("exp-search-form");
+  var searchMode = document.getElementById("exp-search-mode");
+  var searchInput = document.getElementById("exp-search-query");
+  var searchResults = document.getElementById("exp-search-results");
+
+  function apiUrl(op, qs) {
+    var base = "/api/fs/" + encodeURIComponent(mount) + "/" + op;
+    return qs ? base + "?" + qs : base;
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showAlert(msg, isError) {
+    if (!alertBox) return;
+    if (!msg) {
+      alertBox.innerHTML = "";
+      return;
+    }
+    var cls = isError ? "alert err" : "alert ok";
+    alertBox.innerHTML = "<div class=\"" + cls + "\">" + escapeHtml(msg) + "</div>";
+  }
+
+  function joinPath(dir, name) {
+    var cleanDir = dir === "/" ? "" : dir.replace(/\/+$/, "");
+    var cleanName = String(name).replace(/^\/+/, "");
+    return cleanDir + "/" + cleanName;
+  }
+
+  function fmtSize(bytes) {
+    if (bytes === null || bytes === undefined) return "";
+    if (bytes >= 1073741824) return (bytes / 1073741824).toFixed(2) + " GiB";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + " MiB";
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + " KiB";
+    return bytes + " B";
+  }
+
+  function extOf(path) {
+    var base = path.split("/").pop() || "";
+    var idx = base.lastIndexOf(".");
+    return idx >= 0 ? base.slice(idx + 1).toLowerCase() : "";
+  }
+
+  function renderMarkdownSafe(raw) {
+    var escaped = escapeHtml(raw);
+    var lines = escaped.split(/\r?\n/);
+    var out = [];
+    var inCode = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.indexOf("```") === 0) {
+        if (!inCode) {
+          out.push("<pre><code>");
+          inCode = true;
+        } else {
+          out.push("</code></pre>");
+          inCode = false;
+        }
+        continue;
+      }
+      if (inCode) {
+        out.push(line + "\n");
+        continue;
+      }
+      if (line.indexOf("### ") === 0) {
+        out.push("<h4>" + line.slice(4) + "</h4>");
+      } else if (line.indexOf("## ") === 0) {
+        out.push("<h3>" + line.slice(3) + "</h3>");
+      } else if (line.indexOf("# ") === 0) {
+        out.push("<h2>" + line.slice(2) + "</h2>");
+      } else if (line.indexOf("- ") === 0 || line.indexOf("* ") === 0) {
+        out.push("<li>" + line.slice(2) + "</li>");
+      } else if (line.trim() === "") {
+        out.push("<br>");
+      } else {
+        var inline = line
+          .replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        out.push("<p>" + inline + "</p>");
+      }
+    }
+    if (inCode) out.push("</code></pre>");
+    return out.join("");
+  }
+
+  async function apiJson(method, op, qs, payload) {
+    var opts = { method: method, credentials: "same-origin", headers: {} };
+    if (payload !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(payload);
+    }
+    var resp = await fetch(apiUrl(op, qs), opts);
+    var data = null;
+    try {
+      data = await resp.json();
+    } catch (_) {}
+    if (!resp.ok) {
+      var detail = (data && (data.detail || data.message || data.error)) || ("HTTP " + resp.status);
+      throw new Error(detail);
+    }
+    return data;
+  }
+
+  function renderBreadcrumb() {
+    if (!breadcrumbEl) return;
+    var parts = currentPath.split("/").filter(Boolean);
+    var html = "<button type=\"button\" class=\"btn sm\" data-nav=\"/\">/</button>";
+    var acc = "";
+    for (var i = 0; i < parts.length; i++) {
+      acc += "/" + parts[i];
+      html += " <span class=\"muted\">/</span> <button type=\"button\" class=\"btn sm\" data-nav=\"" +
+        escapeHtml(acc) + "\">" + escapeHtml(parts[i]) + "</button>";
+    }
+    breadcrumbEl.innerHTML = html;
+    if (zipLink) {
+      zipLink.href = apiUrl("download-zip", "path=" + encodeURIComponent(currentPath));
+    }
+  }
+
+  async function loadDir(path) {
+    currentPath = path || "/";
+    renderBreadcrumb();
+    showAlert("", false);
+    try {
+      var data = await apiJson("GET", "list", "path=" + encodeURIComponent(currentPath));
+      renderEntries((data && data.entries) || []);
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  }
+
+  function renderEntries(entries) {
+    if (!tbodyEl) return;
+    if (!entries.length) {
+      tbodyEl.innerHTML = "<tr><td colspan=\"4\" class=\"muted\">Empty folder.</td></tr>";
+      return;
+    }
+    var rows = "";
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      var full = joinPath(currentPath, e.name);
+      var encFull = encodeURIComponent(full);
+      var encMount = encodeURIComponent(mount);
+      var isDir = e.kind === "dir";
+      var label = isDir ? (escapeHtml(e.name) + "/") : escapeHtml(e.name);
+      var openBtn = isDir
+        ? "<button type=\"button\" class=\"btn sm\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
+        : "<button type=\"button\" class=\"btn sm\" data-preview=\"" + escapeHtml(full) + "\" data-size=\"" + (e.size || 0) + "\">" + label + "</button>";
+      var downloadHref = isDir
+        ? apiUrl("download-zip", "path=" + encFull)
+        : apiUrl("download", "path=" + encFull);
+      var metaLink = isDir
+        ? ""
+        : " <a class=\"btn sm\" href=\"/app/file-metadata?mount_id=" + encMount + "&path=" + encFull + "\">Metadata</a>";
+      rows += "<tr>" +
+        "<td>" + openBtn + "</td>" +
+        "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
+        "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
+        "<td>" +
+          "<a class=\"btn sm\" href=\"" + escapeHtml(downloadHref) + "\">Download</a>" +
+          metaLink +
+          " <button type=\"button\" class=\"btn sm\" data-rename=\"" + escapeHtml(full) + "\">Rename</button>" +
+          " <button type=\"button\" class=\"btn sm\" data-move=\"" + escapeHtml(full) + "\">Move</button>" +
+          " <button type=\"button\" class=\"btn sm\" data-copy=\"" + escapeHtml(full) + "\">Copy</button>" +
+          " <button type=\"button\" class=\"btn sm danger\" data-delete=\"" + escapeHtml(full) + "\" data-dir=\"" + (isDir ? "1" : "0") + "\">Delete</button>" +
+        "</td></tr>";
+    }
+    tbodyEl.innerHTML = rows;
+  }
+
+  async function openPreview(path, size) {
+    if (!previewEl) return;
+    var ext = extOf(path);
+    var encPath = encodeURIComponent(path);
+    var dlHref = apiUrl("download", "path=" + encPath);
+    var pvHref = apiUrl("preview", "path=" + encPath);
+    var metaHref = "/app/file-metadata?mount_id=" + encodeURIComponent(mount) + "&path=" + encPath;
+    var header = "<div class=\"row\"><strong>" + escapeHtml(path) + "</strong>" +
+      "<a class=\"btn sm\" href=\"" + escapeHtml(dlHref) + "\">Download</a>" +
+      "<a class=\"btn sm\" href=\"" + escapeHtml(metaHref) + "\">File metadata</a></div>";
+
+    var raster = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+    var textExts = ["txt", "md", "markdown", "json", "yaml", "yml", "toml", "rs", "py", "js", "ts", "css", "csv", "log", "sh", "sql", "xml", "html", "svg", "ini", "cfg"];
+
+    if (raster.indexOf(ext) >= 0) {
+      previewEl.innerHTML = header + "<div><img src=\"" + escapeHtml(pvHref) + "\" alt=\"" + escapeHtml(path) + "\"></div>";
+      return;
+    }
+    if (ext === "pdf") {
+      previewEl.innerHTML = header + "<iframe sandbox src=\"" + escapeHtml(pvHref) + "\" title=\"" + escapeHtml(path) + "\"></iframe>";
+      return;
+    }
+    if (textExts.indexOf(ext) >= 0 && (!size || size <= 524288)) {
+      try {
+        var data = await apiJson("GET", "read", "path=" + encPath);
+        var content = (data && data.content) || "";
+        if (ext === "md" || ext === "markdown") {
+          previewEl.innerHTML = header + "<div class=\"md-preview\">" + renderMarkdownSafe(content) + "</div>";
+        } else {
+          previewEl.innerHTML = header;
+          var pre = document.createElement("pre");
+          pre.textContent = content;
+          previewEl.appendChild(pre);
+        }
+      } catch (e) {
+        previewEl.innerHTML = header + "<p class=\"muted\">Preview unavailable: " + escapeHtml(e.message) + "</p>";
+      }
+      return;
+    }
+    previewEl.innerHTML = header + "<p class=\"muted\">Binary or large file. Use Download to inspect it locally.</p>";
+  }
+
+  async function uploadFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    var fd = new FormData();
+    fd.append("directory", currentPath);
+    for (var i = 0; i < fileList.length; i++) {
+      fd.append("files", fileList[i], fileList[i].name);
+    }
+    try {
+      var resp = await fetch(apiUrl("upload"), { method: "POST", credentials: "same-origin", body: fd });
+      var data = null;
+      try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok) {
+        var detail = (data && (data.detail || data.message || data.error)) || ("Upload failed (" + resp.status + ")");
+        showAlert(detail, true);
+        return;
+      }
+      showAlert("Uploaded " + fileList.length + " file(s).", false);
+      await loadDir(currentPath);
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  }
+
+  panel.addEventListener("click", async function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    if (t.hasAttribute("data-nav")) {
+      await loadDir(t.getAttribute("data-nav"));
+    } else if (t.hasAttribute("data-preview")) {
+      await openPreview(t.getAttribute("data-preview"), Number(t.getAttribute("data-size") || "0"));
+    } else if (t.hasAttribute("data-rename")) {
+      var src = t.getAttribute("data-rename");
+      var base = src.split("/").pop();
+      var nextName = window.prompt("New name:", base);
+      if (!nextName || nextName === base) return;
+      var parent = src.slice(0, src.length - base.length) || "/";
+      try {
+        await apiJson("POST", "move", "", { source: src, destination: joinPath(parent, nextName) });
+        showAlert("Renamed.", false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
+    } else if (t.hasAttribute("data-move")) {
+      var msrc = t.getAttribute("data-move");
+      var mdst = window.prompt("Move to destination path:", msrc);
+      if (!mdst || mdst === msrc) return;
+      try {
+        await apiJson("POST", "move", "", { source: msrc, destination: mdst });
+        showAlert("Moved.", false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
+    } else if (t.hasAttribute("data-copy")) {
+      var csrc = t.getAttribute("data-copy");
+      var cdst = window.prompt("Copy to destination path:", csrc + ".copy");
+      if (!cdst) return;
+      try {
+        await apiJson("POST", "copy", "", { source: csrc, destination: cdst });
+        showAlert("Copied.", false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
+    } else if (t.hasAttribute("data-delete")) {
+      var dsrc = t.getAttribute("data-delete");
+      var isDir = t.getAttribute("data-dir") === "1";
+      try {
+        await apiJson("POST", "delete", "", { path: dsrc, recursive: isDir });
+        showAlert("Moved to trash: " + dsrc, false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
+    }
+  });
+
+  if (uploadInput) {
+    uploadInput.addEventListener("change", function () {
+      uploadFiles(uploadInput.files);
+      uploadInput.value = "";
+    });
+  }
+
+  if (dropZone) {
+    dropZone.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+    dropZone.addEventListener("drop", function (ev) {
+      ev.preventDefault();
+      if (ev.dataTransfer && ev.dataTransfer.files) uploadFiles(ev.dataTransfer.files);
+    });
+  }
+
+  if (mkdirForm) {
+    mkdirForm.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var name = (mkdirInput && mkdirInput.value.trim()) || "";
+      if (!name) return;
+      try {
+        await apiJson("POST", "mkdir", "", { path: joinPath(currentPath, name), parents: true });
+        mkdirInput.value = "";
+        showAlert("Folder created.", false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
+    });
+  }
+
+  if (searchForm) {
+    searchForm.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var q = (searchInput && searchInput.value.trim()) || "";
+      var mode = (searchMode && searchMode.value) || "glob";
+      if (!q) return;
+      showAlert("", false);
+      try {
+        var data;
+        if (mode === "search" && searchEnabled) {
+          data = await apiJson("GET", "search", "query=" + encodeURIComponent(q));
+        } else if (mode === "grep") {
+          data = await apiJson("GET", "grep", "pattern=" + encodeURIComponent(q));
+        } else {
+          data = await apiJson("GET", "glob", "pattern=" + encodeURIComponent(q));
+        }
+        var items = (data && (data.matches || data.paths || data.results || [])) || [];
+        if (!searchResults) return;
+        if (!items.length) {
+          searchResults.innerHTML = "<p class=\"muted\">No matches.</p>";
+          return;
+        }
+        var html = "<ul>";
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var p = typeof it === "string" ? it : (it.path || it.file || "");
+          var snippet = (typeof it === "object" && (it.line || it.snippet || it.text)) ? (" : " + escapeHtml(String(it.line || it.snippet || it.text).slice(0, 120))) : "";
+          html += "<li><button type=\"button\" class=\"btn sm\" data-preview=\"" + escapeHtml(p) + "\">" + escapeHtml(p) + "</button><span class=\"muted\">" + snippet + "</span></li>";
+        }
+        html += "</ul>";
+        searchResults.innerHTML = html;
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
+  }
+
+  loadDir("/");
+})();

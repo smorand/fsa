@@ -21,6 +21,8 @@ pub mod deleted_projects_screen;
 pub mod docs;
 pub mod env_compat;
 pub mod errors;
+#[cfg(test)]
+mod explorer_e2e;
 pub mod exports;
 pub mod file_metadata_screen;
 pub mod git;

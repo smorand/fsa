@@ -52,6 +52,8 @@ pub const REST_ROUTES: &[(&str, &str)] = &[
     ("POST", "upload"),
     ("GET", "download"),
     ("GET", "download-zip"),
+    ("GET", "preview"),
+    ("GET", "search"),
     // tool parity, read side
     ("GET", "read"),
     ("GET", "read-bytes"),
@@ -163,6 +165,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/fs/{mount_id}/download", get(download))
         .route("/api/fs/{mount_id}/download-zip", get(download_zip))
+        .route("/api/fs/{mount_id}/preview", get(preview))
+        .route("/api/fs/{mount_id}/search", get(search))
         // tool parity, read side
         .route("/api/fs/{mount_id}/read", get(read))
         .route("/api/fs/{mount_id}/read-bytes", get(read_bytes))
@@ -765,6 +769,81 @@ async fn download(
         let name = PosixPath::basename(&norm);
         let mime = docs::guess_mime(&norm).unwrap_or("application/octet-stream");
         Ok(attachment(data, mime, &name))
+    })
+    .await
+}
+
+/// Safe inline preview for raster images and PDFs (`Content-Security-Policy: sandbox`);
+/// active formats such as SVG and HTML are forced to download as `application/octet-stream`
+/// so untrusted files can never execute scripts in the application origin (SPEC-0124 FR-NEW-001).
+async fn preview(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded(state, headers, mount, |r| async move {
+        let norm = r.norm(q.req_str("path")?)?;
+        if !r.client.is_file(&norm).await? {
+            return Ok(not_found_detail(format!("not a file: {norm}")));
+        }
+        let data = r.client.read_bytes(&norm).await?;
+        let name = PosixPath::basename(&norm);
+        let mime = docs::guess_mime(&norm).unwrap_or("application/octet-stream");
+        let allow_inline = matches!(
+            mime,
+            "image/png"
+                | "image/jpeg"
+                | "image/gif"
+                | "image/webp"
+                | "image/bmp"
+                | "application/pdf"
+        );
+        if allow_inline {
+            Ok((
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, mime.to_string()),
+                    (header::CONTENT_DISPOSITION, "inline".to_string()),
+                    (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                ],
+                data,
+            )
+                .into_response())
+        } else {
+            let mut resp = attachment(data, "application/octet-stream", &name);
+            resp.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                axum::http::HeaderValue::from_static("nosniff"),
+            );
+            resp.headers_mut()
+                .insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+            Ok(resp)
+        }
+    })
+    .await
+}
+
+/// Thin REST wrapper over `tools::search_semantic::query` (SPEC-0124 FR-NEW-002).
+async fn search(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded_json(state, headers, mount, |r| async move {
+        let query = q.req_str("query")?.to_string();
+        let mode = q.opt("mode").map(str::to_string);
+        let top_k = q.int_or("top_k", 20)?.clamp(1, 100) as usize;
+        let rerank = q.bool_or("rerank", false)?;
+        crate::tools::search_semantic::query(
+            &r.state, &r.person, &r.mount, &query, mode, top_k, rerank,
+        )
+        .await
     })
     .await
 }
@@ -2865,7 +2944,7 @@ mod tests {
         // added images and image, 45 since US-0008 added document-view, 46 since
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
-        assert_eq!(REST_ROUTES.len(), 73);
+        assert_eq!(REST_ROUTES.len(), 75);
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));
         assert!(REST_ROUTES.contains(&("GET", "disk-usage")));
         assert!(REST_ROUTES.contains(&("GET", "diff")));

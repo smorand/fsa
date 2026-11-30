@@ -25,5 +25,5 @@
 | BL-0189 | SPEC-0121 | MFA with an authenticator app | User, Admin | BL-0184 | landed (v0.26.0) | main |
 | BL-0185 | SPEC-0122 | Personal access tokens | User, Admin | BL-0184 | landed (v0.27.0) | feat/0185-personal-access-tokens |
 | BL-0186 | SPEC-0123 | Home page, navigation and projects | User, Owner, Admin | BL-0184 | landed (v0.28.0) | feat/0186-home-navigation-and-projects |
-| BL-0187 | SPEC-0124 | File explorer in the browser | Member, Owner | BL-0186 | specified_pending | feat/0187-file-explorer |
+| BL-0187 | SPEC-0124 | File explorer in the browser | Member, Owner | BL-0186 | landed (v0.29.0) | feat/0187-file-explorer |
 | BL-0188 | SPEC-0125 | Settings screen with forms and helpers | Admin | BL-0184 | specified_pending | feat/0188-settings-forms-helpers |
