@@ -482,6 +482,21 @@ impl ServerSettings {
         self.answer(section, Some(&new_row))
     }
 
+    /// Removes any database override for `section`, returning it to its YAML/default source
+    /// and auditing the reset in `setting_change` (SPEC-0125 FR-NEW-004).
+    pub async fn reset(&self, person: &str, section: &str) -> Result<Value> {
+        check_section(section)?;
+        let mut tx = self.store.begin().await?;
+        let deleted = SettingsStore::delete_server_setting(&mut tx, section).await?;
+        if deleted {
+            let at = now();
+            let by = normalize_identity(person);
+            record(&mut tx, &by, "reset_setting", section, vec!["*".into()], at).await?;
+        }
+        tx.commit().await?;
+        self.answer(section, None)
+    }
+
     /// The answer shape of `get`; `row` is the stored section, `None` when the
     /// section was never set.
     fn answer(&self, section: &str, row: Option<&ServerSettingRow>) -> Result<Value> {

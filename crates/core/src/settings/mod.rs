@@ -16,6 +16,9 @@ pub mod converter;
 mod converter_rules;
 mod converter_store;
 pub(crate) mod converters;
+pub mod field_meta;
+#[cfg(test)]
+mod field_meta_e2e;
 mod infra_check;
 mod infra_rules;
 pub mod model;

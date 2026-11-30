@@ -59,6 +59,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "/app/projects/{mount_id}/quota",
     "/app/projects/{mount_id}/transfer",
     "/app/settings",
+    "/app/settings/reset",
     "/app/settings/set",
     "/app/tokens",
     "/app/tokens/revoke",

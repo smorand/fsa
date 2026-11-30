@@ -105,6 +105,10 @@ pub(crate) async fn set_setting(
     settings(state, person)?.set(person, section, value).await
 }
 
+pub(crate) async fn reset_setting(state: &AppState, person: &str, section: &str) -> Result<Value> {
+    settings(state, person)?.reset(person, section).await
+}
+
 #[cfg(test)]
 mod tests {
     /// The test registry and the live router describe each tool alike, so the

@@ -86,4 +86,15 @@ impl SettingsStore {
         .await?;
         Ok(())
     }
+
+    /// Removes the database override for `section` (SPEC-0125 FR-NEW-004).
+    pub(crate) async fn delete_server_setting(
+        tx: &mut Box<dyn RelationalTx>,
+        section: &str,
+    ) -> Result<bool> {
+        let n = tx
+            .execute(&Query::new("DELETE FROM server_setting WHERE section=?1").bind(section))
+            .await?;
+        Ok(n > 0)
+    }
 }

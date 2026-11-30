@@ -291,7 +291,9 @@ fn page(viewer: &Viewer, token: &str, refused: Option<&ToolError>, rows: &Rows) 
         converter_section(&mut out, &csrf, c);
     }
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>New converter</h2></div><div class=\"card-b\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
+        "<div class=\"card\"><div class=\"card-h\"><h2>New converter</h2>\
+         <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">Register a CLI program (with {{document}} and optional {{outdir}}) or an HTTP endpoint converting Office/PDF files to Markdown. Secrets are stored encrypted and never displayed again; HTTP converters never follow redirects.</p></details></div>\
+         <div class=\"card-b\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input class=\"input\" name=\"name\"><select class=\"select\" name=\"form\"><option>program</option><option>http</option></select>\
          <textarea class=\"textarea\" name=\"command\"></textarea><input class=\"input\" name=\"url\"><input class=\"input\" name=\"auth_header\">\
          <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">\

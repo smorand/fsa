@@ -384,3 +384,6 @@
 | US-0382 | SPEC-0124 | preview and search routes | US-0381 | 1 | landed |  |  |
 | US-0383 | SPEC-0124 | browser file explorer ui | US-0382 | 1 | landed |  |  |
 | US-0384 | SPEC-0124 | file explorer docs | US-0383 | 1 | landed |  |  |
+| US-0385 | SPEC-0125 | settings field meta and reset | US-0384 | 1 | landed |  |  |
+| US-0386 | SPEC-0125 | settings forms and helpers ui | US-0385 | 1 | landed |  |  |
+| US-0387 | SPEC-0125 | settings forms docs | US-0386 | 1 | landed |  |  |

@@ -1,19 +1,16 @@
 //! `/app/settings`: the server settings screen for platform administrators
-//! (SPEC-0114 FR-NEW-008).
+//! (SPEC-0114, upgraded with typed forms, `(i)` helpers, section reset and first run guide
+//! in SPEC-0125).
 //!
-//! One page lists the sections with where each value comes from and whether a
-//! restart applies it, shows the value without secrets and, for each secret,
-//! whether it is set and its last 4 characters; one form per section takes a
-//! JSON object of the keys to change. Every action calls the typed functions of
-//! `tools::settings`, the ones the `admin.*` tools call, so the admin check and
-//! every rule stay in one place: this module adds the HTML and nothing else.
-//!
-//! Identity and anti forgery are the models screen's own: `resolve_person`, a
-//! single use `CsrfStore` token (one instance per router), required only when
-//! the cookie authenticated the request. No secret is rendered or prefilled.
+//! Every action calls the typed functions of `tools::settings`, the ones the `admin.*` tools
+//! call, so the admin check and every rule stay in one place. No secret is rendered or
+//! prefilled.
 
 use crate::app_shell::{self, Page, Screen as Nav, Viewer};
+use crate::config::ServerConfig;
 use crate::errors::ToolError;
+use crate::settings::field_meta::{self, FieldKind, FieldSpec};
+use crate::settings::server_settings::section_json;
 use crate::state::AppState;
 use crate::token_screen::{CsrfStore, check_csrf, escape_html, resolve_person};
 use crate::tools::settings;
@@ -35,6 +32,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/app/settings", get(show))
         .route("/app/settings/set", post(set))
+        .route("/app/settings/reset", post(reset))
         .with_state(screen)
 }
 
@@ -45,6 +43,14 @@ struct Screen {
 }
 
 type Fields = HashMap<String, String>;
+
+struct GuideState {
+    has_models: bool,
+    has_converters: bool,
+    search_enabled: bool,
+    require_mfa: bool,
+    allow_project_creation: bool,
+}
 
 async fn show(State(s): State<Screen>, headers: HeaderMap) -> Response {
     let (person, _) = match resolve_person(&s.app.identity, &headers) {
@@ -63,7 +69,6 @@ async fn set(
         Ok(p) => p,
         Err(e) => return unauthorized(&e),
     };
-    // Identity, then the admin refusal, then the one time token.
     if let Err(e) = s.app.require_admin(&person) {
         return refused_page(&s.app, &person, &e).await;
     }
@@ -72,12 +77,43 @@ async fn set(
         return refusal;
     }
     let section = fields.get("section").map(|v| v.trim().to_string()).unwrap_or_default();
-    let raw = fields.get("value").map(|v| v.trim().to_string()).unwrap_or_default();
-    let done = match serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }) {
+    let has_typed =
+        fields.keys().any(|k| k.starts_with("f.") || k.starts_with("s.") || k.starts_with("c."));
+    let patch_res = if has_typed || !fields.contains_key("value") {
+        field_meta::build_patch_from_form(&section, &fields)
+    } else {
+        let raw = fields.get("value").map(|v| v.trim().to_string()).unwrap_or_default();
+        serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw })
+            .map_err(|_| ToolError::invalid_argument("the value must be a JSON object"))
+    };
+    let done = match patch_res {
         Ok(value) => settings::set_setting(&s.app, &person, &section, value).await,
-        Err(_) => Err(ToolError::invalid_argument("the value must be a JSON object")),
+        Err(e) => Err(e),
     };
     match done {
+        Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
+        Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
+    }
+}
+
+async fn reset(
+    State(s): State<Screen>,
+    headers: HeaderMap,
+    Form(mut fields): Form<Fields>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthorized(&e),
+    };
+    if let Err(e) = s.app.require_admin(&person) {
+        return refused_page(&s.app, &person, &e).await;
+    }
+    let token = fields.remove("csrf_token");
+    if let Some(refusal) = check_csrf(&s.csrf, source, &person, token.as_deref()) {
+        return refusal;
+    }
+    let section = fields.get("section").map(|v| v.trim().to_string()).unwrap_or_default();
+    match settings::reset_setting(&s.app, &person, &section).await {
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
         Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
     }
@@ -95,11 +131,29 @@ fn html(status: StatusCode, body: String) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
-/// A refusal: the shell with the alert, the status of the error, the text the bare error
-/// page held.
 async fn refused_page(app: &AppState, person: &str, e: &ToolError) -> Response {
     let viewer = Viewer::load(app, person).await;
     app_shell::refusal(&viewer, Nav::Settings, status_of(e), &e.to_string())
+}
+
+async fn load_guide(app: &AppState, person: &str) -> GuideState {
+    let has_models = crate::tools::models::list_models(app, person, "", "", "")
+        .await
+        .ok()
+        .and_then(|v| v["models"].as_array().map(|a| !a.is_empty()))
+        .unwrap_or(false);
+    let has_converters = crate::tools::converters::list_converters(app, person, None)
+        .await
+        .ok()
+        .and_then(|v| v["converters"].as_array().map(|a| !a.is_empty()))
+        .unwrap_or(false);
+    GuideState {
+        has_models,
+        has_converters,
+        search_enabled: app.config.search.enabled,
+        require_mfa: app.identity.local().require_mfa(),
+        allow_project_creation: app.allow_project_creation().await,
+    }
 }
 
 async fn render(
@@ -117,13 +171,14 @@ async fn render(
             sections.push(settings::get_setting(app, person, &name).await?);
         }
         let changes = settings::recent_changes(app, person, CHANGES_SHOWN).await?;
-        Ok::<_, ToolError>((sections, changes))
+        let guide = load_guide(app, person).await;
+        Ok::<_, ToolError>((sections, changes, guide))
     };
     match read.await {
-        Ok((sections, changes)) => {
+        Ok((sections, changes, guide)) => {
             let token = s.csrf.issue(person);
             let viewer = Viewer::load(app, person).await;
-            html(status, page(&viewer, &token, refused, &sections, &changes))
+            html(status, page(&viewer, &token, refused, &sections, &changes, &guide))
         }
         Err(e) => refused_page(app, person, &e).await,
     }
@@ -133,53 +188,203 @@ fn text(v: &Value, key: &str) -> String {
     escape_html(v[key].as_str().unwrap_or_default())
 }
 
+fn fmt_default(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "empty".to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) if s.is_empty() => "empty".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(a)) if a.is_empty() => "empty list".to_string(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+        Some(Value::Object(m)) if m.is_empty() => "{}".to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn render_field(
+    spec: &FieldSpec,
+    sec_value: &Value,
+    secrets: Option<&serde_json::Map<String, Value>>,
+    defaults: &Value,
+) -> String {
+    let id = format!("cfg-{}-{}", spec.section, spec.path.replace('.', "-"));
+    let unit = spec.unit.map(|u| format!(" ({u})")).unwrap_or_default();
+    let cur = field_meta::get_path(sec_value, spec.path);
+    let def_val = field_meta::get_path(defaults, spec.path);
+    let def_text =
+        if spec.kind == FieldKind::Secret { "unset".to_string() } else { fmt_default(def_val) };
+    let helper = format!(
+        "<details class=\"helper\"><summary>(i)</summary><p class=\"muted\">{}</p></details>",
+        escape_html(spec.helper)
+    );
+    let label_html = format!(
+        "<div class=\"row\"><label for=\"{id}\"><strong>{}</strong>{unit} \
+         <span class=\"muted\">({})</span></label>{helper}</div>",
+        escape_html(spec.label),
+        escape_html(spec.path),
+    );
+    let control = match spec.kind {
+        FieldKind::Bool => {
+            let checked = cur.and_then(Value::as_bool) == Some(true);
+            let chk = if checked { " checked" } else { "" };
+            format!(
+                "<label class=\"check\"><input id=\"{id}\" type=\"checkbox\" name=\"f.{}\" value=\"1\"{chk}> Enabled</label>",
+                escape_html(spec.path),
+            )
+        }
+        FieldKind::Int | FieldKind::OptInt => {
+            let val = cur.and_then(Value::as_i64).map(|n| n.to_string()).unwrap_or_default();
+            format!(
+                "<input id=\"{id}\" class=\"input\" type=\"number\" name=\"f.{}\" value=\"{}\">",
+                escape_html(spec.path),
+                escape_html(&val),
+            )
+        }
+        FieldKind::Choice(opts) => {
+            let cur_str = cur.and_then(Value::as_str).unwrap_or("");
+            let mut opt_html = String::new();
+            for o in opts {
+                let sel = if *o == cur_str { " selected" } else { "" };
+                opt_html.push_str(&format!(
+                    "<option value=\"{}\"{sel}>{}</option>",
+                    escape_html(o),
+                    escape_html(o)
+                ));
+            }
+            format!(
+                "<select id=\"{id}\" class=\"select\" name=\"f.{}\">{opt_html}</select>",
+                escape_html(spec.path),
+            )
+        }
+        FieldKind::Text | FieldKind::OptText => {
+            let val = cur.and_then(Value::as_str).unwrap_or("");
+            format!(
+                "<input id=\"{id}\" class=\"input\" type=\"text\" name=\"f.{}\" value=\"{}\">",
+                escape_html(spec.path),
+                escape_html(val),
+            )
+        }
+        FieldKind::TextList => {
+            let lines: Vec<&str> = cur
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            format!(
+                "<textarea id=\"{id}\" class=\"textarea\" name=\"f.{}\" rows=\"3\" placeholder=\"One entry per line\">{}</textarea>",
+                escape_html(spec.path),
+                escape_html(&lines.join("\n")),
+            )
+        }
+        FieldKind::FreeMap => {
+            let pretty = cur
+                .and_then(|v| serde_json::to_string_pretty(v).ok())
+                .unwrap_or_else(|| "{}".to_string());
+            format!(
+                "<textarea id=\"{id}\" class=\"textarea\" name=\"f.{}\" rows=\"5\">{}</textarea>",
+                escape_html(spec.path),
+                escape_html(&pretty),
+            )
+        }
+        FieldKind::Secret => {
+            let state_text = secrets
+                .and_then(|m| m.get(spec.path))
+                .map(|s| {
+                    if s["has_value"].as_bool() == Some(true) {
+                        format!("set, ends with {}", escape_html(s["last4"].as_str().unwrap_or("")))
+                    } else {
+                        "not set".to_string()
+                    }
+                })
+                .unwrap_or_else(|| "not set".to_string());
+            format!(
+                "<p class=\"muted\">Secret {}: {state_text}</p>\
+                 <input id=\"{id}\" class=\"input\" type=\"password\" name=\"s.{}\" autocomplete=\"new-password\" placeholder=\"Leave blank to keep current secret\">\
+                 <label class=\"check\"><input type=\"checkbox\" name=\"c.{}\" value=\"1\"> Clear stored secret</label>",
+                escape_html(spec.path),
+                escape_html(spec.path),
+                escape_html(spec.path),
+            )
+        }
+    };
+    format!(
+        "<div class=\"field\">{label_html}{control}<span class=\"muted\">Default: {}</span></div>\n",
+        escape_html(&def_text),
+    )
+}
+
+fn render_guide(g: &GuideState) -> String {
+    let item = |ok: bool, label: &str, href: &str| {
+        let badge = if ok {
+            "<span class=\"badge ok\">Configured</span>"
+        } else {
+            "<span class=\"badge\">Recommended</span>"
+        };
+        format!("<li>{badge} <a href=\"{href}\">{label}</a></li>")
+    };
+    format!(
+        "<div class=\"card\"><div class=\"card-h\"><h2>First run setup guide</h2></div>\
+         <div class=\"card-b col\"><p class=\"muted\">Configure the platform from the browser without editing YAML files:</p>\
+         <ul>{}{}{}{}{}</ul></div></div>\n",
+        item(g.has_models, "Models registry (embedding and reranking providers)", "/app/models"),
+        item(g.has_converters, "Document converters (PDF, Office to Markdown)", "/app/converters"),
+        item(g.search_enabled, "Search indexing (enable in the search tab below)", "#s-search"),
+        item(g.require_mfa, "Require MFA for local accounts (auth tab below)", "#s-auth"),
+        item(g.allow_project_creation, "Self service project creation (auth tab below)", "#s-auth"),
+    )
+}
+
 fn page(
     viewer: &Viewer,
     token: &str,
     refused: Option<&ToolError>,
     sections: &[Value],
     changes: &[Value],
+    guide: &GuideState,
 ) -> String {
+    let default_cfg = ServerConfig::default();
     let csrf =
         format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{}\">", escape_html(token));
     let mut tabs = String::new();
     let mut panels = String::new();
     for (i, sec) in sections.iter().enumerate() {
         let name = text(sec, "section");
+        let raw_name = sec["section"].as_str().unwrap_or_default();
         let active = if i == 0 { " active" } else { "" };
+        let (restart_text, restart_badge) = if sec["restart_required"].as_bool() == Some(true) {
+            ("restart required", "<span class=\"badge warn\">restart required</span>")
+        } else {
+            ("applied", "<span class=\"badge ok\">applied</span>")
+        };
         tabs.push_str(&format!(
             "<button type=\"button\" class=\"tab{active}\" data-tab=\"s-{name}\">{name}</button>"
         ));
-        let restart = if sec["restart_required"].as_bool() == Some(true) {
-            "restart required"
-        } else {
-            "applied"
-        };
-        let mut panel = format!(
-            "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n<div class=\"card\"><div class=\"card-h\"><h2>{name}</h2></div><div class=\"card-b col\">\n<p class=\"muted\">Source: {} ({restart})</p>\n",
-            text(sec, "source")
-        );
-        if let Some(secrets) = sec["secrets"].as_object() {
-            for (path, s) in secrets {
-                let state = if s["has_value"].as_bool() == Some(true) {
-                    format!("set, ends with {}", escape_html(s["last4"].as_str().unwrap_or("")))
-                } else {
-                    "not set".to_string()
-                };
-                panel.push_str(&format!("<p>Secret {}: {state}</p>\n", escape_html(path)));
-            }
+        let defaults = section_json(&default_cfg, raw_name);
+        let secrets_map = sec["secrets"].as_object();
+        let mut fields_html = String::new();
+        for spec in field_meta::for_section(raw_name) {
+            fields_html.push_str(&render_field(spec, &sec["value"], secrets_map, &defaults));
         }
-        if name == "auth" {
-            panel.push_str("<p class=\"muted\">(i) require_mfa: Everyone who signs in with a password must set up an authenticator app before using anything else.</p>\n");
-        }
-        let value = serde_json::to_string_pretty(&sec["value"]).unwrap_or_default();
-        panel.push_str(&format!(
-            "<pre class=\"code\">{}</pre>\n<form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
+        let panel = format!(
+            "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
+             <div class=\"card\"><div class=\"card-h row\"><h2>{name}</h2>{restart_badge}</div>\
+             <div class=\"card-b col\">\n\
+             <p class=\"muted\">Source: {} ({restart_text})</p>\n\
+             <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
+             <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
+             {fields_html}\
+             <div class=\"row\"><button type=\"submit\" class=\"btn primary\">Save {name}</button></div></form>\n\
+             <form class=\"row\" method=\"post\" action=\"/app/settings/reset\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\
-             <div class=\"field\"><label>Change</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
-             <div><button type=\"submit\" class=\"btn primary\">Save</button></div></form>\n</div></div></section>\n",
-            escape_html(&value)
-        ));
+             <button type=\"submit\" class=\"btn sm\">Reset {name} to default</button></form>\n\
+             <details><summary>Advanced JSON patch</summary>\
+             <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
+             <input type=\"hidden\" name=\"section\" value=\"{name}\">\
+             <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
+             <div><button type=\"submit\" class=\"btn sm\">Apply JSON patch</button></div></form></details>\n\
+             </div></div></section>\n",
+            text(sec, "source"),
+        );
         panels.push_str(&panel);
     }
     tabs.push_str(
@@ -204,7 +409,8 @@ fn page(
         "<section class=\"panel\" id=\"s-changes\"><div class=\"card\"><div class=\"card-h\"><h2>Latest changes</h2></div><div class=\"table-wrap\"><table>\n<tbody>\n{rows}</tbody>\n</table></div></div></section>\n"
     ));
     let body = format!(
-        "<div class=\"vtabs\"><div class=\"tabs\" data-tabs=\"st\">{tabs}</div><div id=\"st\">{panels}</div></div>\n"
+        "{}<div class=\"vtabs\"><div class=\"tabs\" data-tabs=\"st\">{tabs}</div><div id=\"st\">{panels}</div></div>\n",
+        render_guide(guide),
     );
     let alert = refused.map(|e| app_shell::alert(&e.to_string()));
     app_shell::page(viewer, Page { screen: Nav::Settings, title: "Settings", body, alert })
