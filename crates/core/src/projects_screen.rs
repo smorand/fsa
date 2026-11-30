@@ -167,9 +167,9 @@ async fn render_home(
 
     if can_create {
         body.push_str(&format!(
-            "<div class=\"card\"><div class=\"col\"><h2>Create a project</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>Create a project</h2></div><div class=\"card-b\">\
              <form method=\"post\" action=\"/app/projects/create\" class=\"row\">{}\
-             <input type=\"text\" name=\"project_id\" required maxlength=\"64\" \
+             <input class=\"input\" type=\"text\" name=\"project_id\" required maxlength=\"64\" \
              placeholder=\"project-slug (lowercase letters, digits, hyphens)\">\
              <button type=\"submit\" class=\"btn primary\">Create project</button></form>\
              </div></div>",
@@ -185,7 +185,7 @@ async fn render_home(
             "You are not a member of any project yet."
         };
         body.push_str(&format!(
-            "<div class=\"card\"><div class=\"col\"><h2>{heading}</h2>{}</div></div>",
+            "<div class=\"card\"><div class=\"card-h\"><h2>{heading}</h2></div><div class=\"card-b\">{}</div></div>",
             app_shell::empty_state("folder", "No projects yet", hint)
         ));
     } else {
@@ -214,7 +214,7 @@ async fn render_home(
             ));
         }
         body.push_str(&format!(
-            "<div class=\"card\"><div class=\"col\"><h2>{heading}</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>{heading}</h2></div><div class=\"card-b\">\
              <div class=\"table-wrap\"><table><thead><tr>\
              <th>Project</th><th>Role</th><th>Storage / Quota</th><th>Created</th><th>Action</th>\
              </tr></thead><tbody>{rows}</tbody></table></div></div></div>"
@@ -382,8 +382,7 @@ async fn render_project(
 
     // Overview card
     body.push_str(&format!(
-        "<div class=\"card\"><div class=\"col\">\
-         <h2>Project overview</h2>\
+        "<div class=\"card\"><div class=\"card-h\"><h2>Project overview</h2></div><div class=\"card-b col\">\
          <p><strong>Owner:</strong> {} &middot; <strong>Storage:</strong> {} / {} &middot; <strong>Created:</strong> {}</p>\
          </div></div>",
         escape_html(&project.owner),
@@ -395,7 +394,7 @@ async fn render_project(
     // Files section (mounted for live projects and members; soft deleted shows restore notice)
     if is_soft_deleted {
         body.push_str(
-            "<div class=\"card\"><div class=\"col\"><h2>Files</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>Files</h2></div><div class=\"card-b col\">\
              <p class=\"muted\">This project is soft deleted. Restore it from <a href=\"/app/deleted-projects\">Deleted projects</a> before browsing files.</p>\
              </div></div>",
         );
@@ -404,26 +403,26 @@ async fn render_project(
         let search_opt =
             if search_on { "<option value=\"search\">Indexed search</option>" } else { "" };
         body.push_str(&format!(
-            "<div class=\"card\" id=\"files-panel\" data-mount=\"{mid_esc}\" data-search-enabled=\"{search_on}\"><div class=\"col\">\
-             <div class=\"row\"><h2>Files</h2>\
+            "<div class=\"card\" id=\"files-panel\" data-mount=\"{mid_esc}\" data-search-enabled=\"{search_on}\">\
+             <div class=\"card-h row\"><h2>Files</h2>\
              <a id=\"exp-zip-link\" class=\"btn sm\" href=\"/api/fs/{mid_esc}/download-zip?path=%2F\">Download folder (.zip)</a>\
-             </div>\
+             </div><div class=\"card-b col\">\
              <div id=\"exp-alert\"></div>\
              <div id=\"exp-breadcrumb\" class=\"row\"></div>\
-             <div id=\"exp-drop-zone\" class=\"card\"><div class=\"col\">\
+             <div id=\"exp-drop-zone\" class=\"card\"><div class=\"card-b col\">\
              <label for=\"exp-upload-input\">Upload files (drag and drop or pick multiple, max 128 MiB per request)</label>\
-             <input id=\"exp-upload-input\" type=\"file\" multiple>\
+             <input id=\"exp-upload-input\" class=\"input\" type=\"file\" multiple>\
              </div></div>\
              <div class=\"row\">\
              <form id=\"exp-mkdir-form\" class=\"row\">\
-             <input id=\"exp-mkdir-name\" type=\"text\" placeholder=\"New folder name\" required>\
+             <input id=\"exp-mkdir-name\" class=\"input\" type=\"text\" placeholder=\"New folder name\" required>\
              <button type=\"submit\" class=\"btn sm\">Create folder</button></form>\
              <form id=\"exp-search-form\" class=\"row\">\
-             <select id=\"exp-search-mode\">\
+             <select id=\"exp-search-mode\" class=\"select\">\
              <option value=\"glob\">File name (glob)</option>\
              <option value=\"grep\">Content (grep)</option>\
              {search_opt}</select>\
-             <input id=\"exp-search-query\" type=\"text\" placeholder=\"Search this project\" required>\
+             <input id=\"exp-search-query\" class=\"input\" type=\"text\" placeholder=\"Search this project\" required>\
              <button type=\"submit\" class=\"btn sm\">Search</button></form>\
              </div>\
              <div id=\"exp-search-results\"></div>\
@@ -436,7 +435,7 @@ async fn render_project(
         ));
     } else {
         body.push_str(
-            "<div class=\"card\"><div class=\"col\"><h2>Files</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>Files</h2></div><div class=\"card-b col\">\
              <p class=\"muted\">Platform administrator view: you can manage members, quota and deletion without access to project files. Add yourself as a member to browse files.</p>\
              </div></div>",
         );
@@ -463,7 +462,7 @@ async fn render_project(
         ));
     }
     let mut members_card = format!(
-        "<div class=\"card\"><div class=\"col\"><h2>Members ({})</h2>\
+        "<div class=\"card\"><div class=\"card-h\"><h2>Members ({})</h2></div><div class=\"card-b col\">\
          <div class=\"table-wrap\"><table><thead><tr>\
          <th>Person</th><th>Role</th><th>Added by</th><th>Action</th>\
          </tr></thead><tbody>{member_rows}</tbody></table></div>",
@@ -472,10 +471,10 @@ async fn render_project(
     if can_manage {
         members_card.push_str(&format!(
             "<form method=\"post\" action=\"/app/projects/{mid_esc}/members/add\" class=\"row\">{}\
-             <input type=\"email\" name=\"person\" required placeholder=\"member@example.com\">\
+             <input class=\"input\" type=\"email\" name=\"person\" required placeholder=\"member@example.com\">\
              <button type=\"submit\" class=\"btn primary\">Add member</button></form>\
              <form method=\"post\" action=\"/app/projects/{mid_esc}/transfer\" class=\"row\">{}\
-             <input type=\"email\" name=\"new_owner\" required placeholder=\"new-owner@example.com\">\
+             <input class=\"input\" type=\"email\" name=\"new_owner\" required placeholder=\"new-owner@example.com\">\
              <button type=\"submit\" class=\"btn\">Transfer ownership</button></form>",
             hidden("csrf_token", &csrf),
             hidden("csrf_token", &csrf),
@@ -497,10 +496,10 @@ async fn render_project(
             &hidden("csrf_token", &csrf),
         );
         body.push_str(&format!(
-            "<div class=\"card\"><div class=\"col\"><h2>Quota and deletion</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>Quota and deletion</h2></div><div class=\"card-b col\">\
              <form method=\"post\" action=\"/app/projects/{mid_esc}/quota\" class=\"row\">{}\
              <label for=\"quota-mb\">Quota (MiB, empty for unlimited)</label>\
-             <input id=\"quota-mb\" type=\"number\" name=\"quota_mb\" min=\"1\" value=\"{}\">\
+             <input id=\"quota-mb\" class=\"input\" type=\"number\" name=\"quota_mb\" min=\"1\" value=\"{}\">\
              <button type=\"submit\" class=\"btn\">Save quota</button></form>\
              <div>{delete_confirm}</div></div></div>",
             hidden("csrf_token", &csrf),
