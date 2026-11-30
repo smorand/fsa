@@ -561,6 +561,12 @@ pub async fn build_backend(
             ));
             Arc::new(CombinedBackend { bm25, vector, mode: "both".into() })
         }
+        #[cfg(not(feature = "rag"))]
+        ("rag" | "both", _) => {
+            return Err(ToolError::not_supported(
+                "search.mode 'rag' or 'both' requires a build compiled with --features rag (or all-backends)",
+            ));
+        }
         (other, _) => {
             return Err(ToolError::invalid_argument(format!(
                 "unknown search.mode '{other}', expected bm25, rag, or both"

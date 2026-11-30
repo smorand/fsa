@@ -16,8 +16,9 @@ release: build
 # SKIP_BUILD=1 and FSA_BIN=<path> let a test install an existing binary (SPEC-0119 DEC-008).
 BINDIR ?= $(HOME)/.local/bin
 FSA_BIN ?= target/release/fsa
+FSA_FEATURES ?= all-backends
 install:
-	@if [ -z "$(SKIP_BUILD)" ]; then cargo build --release -p fsa || exit 1; fi; \
+	@if [ -z "$(SKIP_BUILD)" ]; then cargo build --release -p fsa $(if $(FSA_FEATURES),--features $(FSA_FEATURES)) || exit 1; fi; \
 	mkdir -p "$(BINDIR)" || exit 1; \
 	new="$(BINDIR)/fsa.new"; \
 	if install -m 0755 "$(FSA_BIN)" "$$new" && mv -f "$$new" "$(BINDIR)/fsa"; then :; \
