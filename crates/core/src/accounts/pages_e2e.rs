@@ -166,7 +166,9 @@ async fn e2e_0120_e2e004_cookie_flags_and_the_menu_page() {
         assert_eq!(id.len(), 43, "{line}");
         let home = kit.get("/app/home", &[("Cookie", &session_of(&a))]).await;
         assert_eq!(home.status, StatusCode::OK);
-        for need in ["ann@x.io", "Home", "Sign out", "href=\"/app/account\"", "Deleted projects"] {
+        for need in
+            ["ann@x.io", "Projects", "Sign out", "href=\"/app/account\"", "Deleted projects"]
+        {
             assert!(home.body.contains(need), "{need}: {}", home.body);
         }
         for absent in ["href=\"/app/users\"", "href=\"/app/models\""] {

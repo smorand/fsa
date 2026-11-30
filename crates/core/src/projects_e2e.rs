@@ -215,8 +215,27 @@ async fn e2e_0123_e2e001_home_lists_projects_and_role_filtered_nav() {
     let (st, _, body) =
         send_req(&app, Method::GET, "/app/home", &[("Cookie", &ann), HTML], "").await;
     assert_eq!(st, StatusCode::OK);
-    assert!(body.contains("/app/projects/alpha"));
-    assert!(body.contains("owner"));
+    assert!(body.contains("<option value=\"alpha\">alpha (owner)</option>"), "{body}");
+    assert!(body.contains("/app/home/open"));
+    // Choosing it opens the project, files tab first, then the other tabs.
+    let (st, hm, _) =
+        send_req(&app, Method::GET, "/app/home/open?project=alpha", &[("Cookie", &ann)], "").await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    assert_eq!(hm.get("location").unwrap().to_str().unwrap(), "/app/projects/alpha");
+    let (_, _, page) =
+        send_req(&app, Method::GET, "/app/projects/alpha", &[("Cookie", &ann), HTML], "").await;
+    for t in [
+        "data-tab=\"pt-files\"",
+        "data-tab=\"pt-members\"",
+        "data-tab=\"pt-overview\"",
+        "data-tab=\"pt-settings\"",
+        "data-tab=\"pt-quota\"",
+    ] {
+        assert!(page.contains(t), "{t}");
+    }
+    let (_, _, bad) =
+        send_req(&app, Method::GET, "/app/home/open?project=../x", &[("Cookie", &ann)], "").await;
+    assert!(!bad.contains("../x"));
 }
 
 #[tokio::test]

@@ -83,7 +83,7 @@ impl Screen {
             Screen::Models => "Models",
             Screen::Converters => "Document converters",
             Screen::Settings => "Settings",
-            Screen::Home => "Home",
+            Screen::Home => "Projects",
             Screen::Account => "Account",
             Screen::AccessTokens => "Access tokens",
             Screen::Users => "Users",
@@ -220,7 +220,7 @@ fn sidebar(v: &Viewer, current: Screen) -> String {
 /// The block of the sidebar for the pages of the local accounts: Home, and Users for an
 /// administrator. A block of its own so the seven screens keep their list.
 fn extra_nav(v: &Viewer, current: Screen) -> String {
-    let mut items = vec![Screen::Home, Screen::AccessTokens];
+    let mut items = vec![Screen::Home, Screen::AccessTokens, Screen::Account];
     if v.is_admin {
         items.push(Screen::Users);
     }

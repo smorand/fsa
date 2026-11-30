@@ -27,6 +27,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let s = ScreenState { app: state, csrf: Arc::new(CsrfStore::default()) };
     Router::new()
         .route("/app/home", get(home_page))
+        .route("/app/home/open", get(open_project))
         .route("/app/projects/create", post(create_project))
         .route("/app/projects/{mount_id}", get(project_page))
         .route("/app/projects/{mount_id}/members/add", post(add_member))
@@ -170,6 +171,70 @@ async fn usage_for(state: &AppState, project_id: &str) -> i64 {
     }
 }
 
+/// The project dropdown: nothing to pick when the list is empty; choosing a project opens it.
+fn project_picker(
+    live: &[crate::storage::traits::Project],
+    current: &str,
+    norm: &str,
+    admin_scope: bool,
+    can_create: bool,
+) -> String {
+    if live.is_empty() {
+        return if can_create {
+            "<p class=\"muted\">No project yet. Create one above.</p>".to_string()
+        } else {
+            "<p class=\"muted\">You are not a member of any project yet.</p>".to_string()
+        };
+    }
+    let mut opts = String::new();
+    if current.is_empty() {
+        opts.push_str("<option value=\"\" selected disabled>Choose a project</option>");
+    }
+    for p in live {
+        let role = if p.owner == norm {
+            "owner"
+        } else if admin_scope {
+            "admin view"
+        } else {
+            "member"
+        };
+        let sel = if p.id == current { " selected" } else { "" };
+        opts.push_str(&format!(
+            "<option value=\"{}\"{sel}>{} ({role})</option>",
+            escape_html(&p.id),
+            escape_html(&p.id)
+        ));
+    }
+    format!(
+        "<form method=\"get\" action=\"/app/home/open\" class=\"row\">\
+         <label for=\"project-pick\">Project</label>\
+         <select id=\"project-pick\" class=\"select\" name=\"project\" data-autosubmit>{opts}</select>\
+         <button type=\"submit\" class=\"btn sm\">Open</button></form>"
+    )
+}
+
+async fn open_project(
+    State(s): State<ScreenState>,
+    headers: HeaderMap,
+    Query(q): Query<OpenQuery>,
+) -> Response {
+    if let Err(e) = resolve_person(&s.app.identity, &headers) {
+        return unauthenticated(&e);
+    }
+    let id = q.project.trim();
+    if crate::storage::admin::validate_project_id(id).is_ok() {
+        redirect(&format!("/app/projects/{id}"))
+    } else {
+        redirect("/app/home")
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct OpenQuery {
+    #[serde(default)]
+    project: String,
+}
+
 async fn render_home(
     s: &ScreenState,
     person: &str,
@@ -224,80 +289,15 @@ async fn render_home(
         ));
     }
 
-    let heading = if admin_scope { "All projects" } else { "Your projects" };
-    if live.is_empty() {
-        let hint = if can_create {
-            "Create your first project above, or ask a project owner to add you."
-        } else {
-            "You are not a member of any project yet."
-        };
-        body.push_str(&format!(
-            "<div class=\"card\"><div class=\"card-h\"><h2>{heading}</h2></div><div class=\"card-b\">{}</div></div>",
-            app_shell::empty_state("folder", "No projects yet", hint)
-        ));
-    } else {
-        let mut rows = String::new();
-        for p in &live {
-            let used = usage_for(&s.app, &p.id).await;
-            let quota_str = p.quota_bytes.map(fmt_bytes).unwrap_or_else(|| "Unlimited".to_string());
-            let role = if p.owner == norm {
-                "owner"
-            } else if admin_scope {
-                "admin view"
-            } else {
-                "member"
-            };
-            let href = format!("/app/projects/{}", escape_html(&p.id));
-            rows.push_str(&format!(
-                "<tr><td><a href=\"{href}\"><strong>{}</strong></a></td>\
-                 <td><span class=\"badge\">{role}</span></td>\
-                 <td>{} / {}</td>\
-                 <td>{}</td>\
-                 <td><a class=\"btn sm\" href=\"{href}\">Open</a></td></tr>",
-                escape_html(&p.id),
-                escape_html(&fmt_bytes(used)),
-                escape_html(&quota_str),
-                escape_html(&p.created_at),
-            ));
-        }
-        body.push_str(&format!(
-            "<div class=\"card\"><div class=\"card-h\"><h2>{heading}</h2></div><div class=\"card-b\">\
-             <div class=\"table-wrap\"><table><thead><tr>\
-             <th>Project</th><th>Role</th><th>Storage / Quota</th><th>Created</th><th>Action</th>\
-             </tr></thead><tbody>{rows}</tbody></table></div></div></div>"
-        ));
-    }
-
-    // Quick navigation cards (keeps every screen reachable from Home, role filtered).
-    let mut cards: String = viewer
-        .screens()
-        .into_iter()
-        .map(|sc| {
-            format!(
-                "<a class=\"card\" href=\"{}\"><div class=\"card-b row\">{}<b>{}</b></div></a>",
-                sc.href(),
-                app_shell::icon(sc.icon_name()),
-                sc.title()
-            )
-        })
-        .collect();
-    cards.push_str(&format!(
-        "<a class=\"card\" href=\"/app/account\"><div class=\"card-b row\">{}<b>Account</b></div></a>",
-        app_shell::icon("key")
+    body.push_str(&format!(
+        "<div class=\"card\"><div class=\"card-h\"><h2>{}</h2></div><div class=\"card-b\">{}</div></div>",
+        if admin_scope { "All projects" } else { "Your projects" },
+        project_picker(&live, "", &norm, admin_scope, can_create),
     ));
-    cards.push_str(&format!(
-        "<a class=\"card\" href=\"/app/access-tokens\"><div class=\"card-b row\">{}<b>Access tokens</b></div></a>",
-        app_shell::icon("key")
-    ));
-    if is_admin {
-        cards.push_str(&format!(
-            "<a class=\"card\" href=\"/app/users\"><div class=\"card-b row\">{}<b>Users</b></div></a>",
-            app_shell::icon("users")
-        ));
-    }
-    body.push_str(&format!("<div class=\"grid cols-3\">{cards}</div>"));
+    body.push_str("<script src=\"/app/assets/js/projects.js\" defer></script>");
 
-    let html = app_shell::page(&viewer, Page { screen: Screen::Home, title: "Home", body, alert });
+    let html =
+        app_shell::page(&viewer, Page { screen: Screen::Home, title: "Projects", body, alert });
     page_response(status, html)
 }
 
@@ -342,6 +342,17 @@ async fn render_project(
     mount_id: &str,
     status: StatusCode,
     alert: Option<String>,
+) -> Response {
+    render_project_tab(s, person, mount_id, status, alert, "files").await
+}
+
+async fn render_project_tab(
+    s: &ScreenState,
+    person: &str,
+    mount_id: &str,
+    status: StatusCode,
+    alert: Option<String>,
+    active_tab: &str,
 ) -> Response {
     let viewer = Viewer::load(&s.app, person).await;
     let is_admin = viewer.is_admin();
@@ -419,13 +430,7 @@ async fn render_project(
     let csrf = s.csrf.issue(person);
     let mid_esc = escape_html(mount_id);
 
-    let mut body = format!(
-        "<div class=\"row\">\
-         <a class=\"btn sm\" href=\"/app/home\">Back to projects</a>\
-         <a class=\"btn sm\" href=\"/app/trash?mount_id={mid_esc}\">Trash</a>\
-         <a class=\"btn sm\" href=\"/app/file-metadata?mount_id={mid_esc}\">File metadata</a>\
-         </div>"
-    );
+    let mut body = String::new();
 
     // Overview card
     body.push_str(&format!(
@@ -437,6 +442,8 @@ async fn render_project(
         escape_html(&quota_str),
         escape_html(&project.created_at),
     ));
+
+    let overview = std::mem::take(&mut body);
 
     // Files section (mounted for live projects and members; soft deleted shows restore notice)
     if is_soft_deleted {
@@ -488,6 +495,8 @@ async fn render_project(
         );
     }
 
+    let files = std::mem::take(&mut body);
+
     // Members table
     let mut member_rows = String::new();
     for m in &members {
@@ -530,12 +539,16 @@ async fn render_project(
     members_card.push_str("</div></div>");
     body.push_str(&members_card);
 
+    let members_html = std::mem::take(&mut body);
+
     // Project settings card (search & indexing, profile, document converter, auto purge)
     if can_manage {
         body.push_str(
             &render_project_settings(&s.app, person, mount_id, &project, &csrf, is_admin).await,
         );
     }
+
+    let settings_html = std::mem::take(&mut body);
 
     // Owner/admin management card (quota & delete)
     if can_manage {
@@ -560,6 +573,49 @@ async fn render_project(
             escape_html(&current_mb),
         ));
     }
+
+    let quota_html = std::mem::take(&mut body);
+
+    let mut tab_defs: Vec<(&str, &str, String)> = vec![("files", "Files", files)];
+    tab_defs.push(("members", "Members", members_html));
+    if can_manage {
+        tab_defs.push(("settings", "Settings", settings_html));
+        tab_defs.push(("quota", "Quota and deletion", quota_html));
+    }
+    tab_defs.push(("overview", "Overview", overview));
+    let mut tabs = String::new();
+    let mut panels = String::new();
+    for (id, label, html) in &tab_defs {
+        let on = if *id == active_tab { " active" } else { "" };
+        tabs.push_str(&format!(
+            "<button type=\"button\" class=\"tab{on}\" data-tab=\"pt-{id}\">{label}</button>"
+        ));
+        panels.push_str(&format!("<section class=\"panel{on}\" id=\"pt-{id}\">{html}</section>"));
+    }
+    let links = format!(
+        "<div class=\"row\"><a class=\"btn sm\" href=\"/app/trash?mount_id={mid_esc}\">Trash</a>\
+         <a class=\"btn sm\" href=\"/app/file-metadata?mount_id={mid_esc}\">File metadata</a></div>"
+    );
+    let all = if is_admin {
+        s.app.admin.list_all_projects().await.unwrap_or_default()
+    } else {
+        s.app.admin.list_projects_for(person).await.unwrap_or_default()
+    };
+    let deleted_ids: std::collections::HashSet<String> = s
+        .app
+        .admin
+        .list_soft_deleted_projects()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let live: Vec<_> = all.into_iter().filter(|p| !deleted_ids.contains(&p.id)).collect();
+    let picker = project_picker(&live, mount_id, &norm, is_admin, false);
+    let body = format!(
+        "{picker}{links}<div class=\"tabs\" data-tabs=\"pt\">{tabs}</div><div id=\"pt\">{panels}</div>\
+         <script src=\"/app/assets/js/projects.js\" defer></script>"
+    );
 
     let title = format!("Project: {mount_id}");
     let html = app_shell::page(&viewer, Page { screen: Screen::Home, title: &title, body, alert });
@@ -593,18 +649,27 @@ async fn add_member(
     }
     match admin::add_member_for(&s.app, &person, &mount_id, &f.person).await {
         Ok(m) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::alert(&format!("Added {} to {}.", m.person, mount_id))),
+                "members",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "members",
+            )
+            .await
         }
     }
 }
@@ -624,18 +689,27 @@ async fn remove_member(
     }
     match admin::remove_member_for(&s.app, &person, &mount_id, &f.person).await {
         Ok(()) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::alert(&format!("Removed {} from {}.", f.person.trim(), mount_id))),
+                "members",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "members",
+            )
+            .await
         }
     }
 }
@@ -655,18 +729,27 @@ async fn transfer_owner(
     }
     match admin::transfer_owner_for(&s.app, &person, &mount_id, &f.new_owner).await {
         Ok(p) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::alert(&format!("Ownership transferred to {}.", p.owner))),
+                "members",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "members",
+            )
+            .await
         }
     }
 }
@@ -691,7 +774,7 @@ async fn set_quota(
         match raw.parse::<u32>() {
             Ok(n) if n > 0 => Some(n),
             _ => {
-                return render_project(
+                return render_project_tab(
                     &s,
                     &person,
                     &mount_id,
@@ -699,6 +782,7 @@ async fn set_quota(
                     Some(app_shell::alert(
                         "Quota must be a positive whole number of MiB, or empty for unlimited.",
                     )),
+                    "quota",
                 )
                 .await;
             }
@@ -706,18 +790,27 @@ async fn set_quota(
     };
     match admin::set_quota_for(&s.app, &person, &mount_id, max_mb).await {
         Ok(_) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::alert("Project quota saved.")),
+                "quota",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "quota",
+            )
+            .await
         }
     }
 }
@@ -964,12 +1057,27 @@ async fn set_index_mode(
             } else {
                 format!("Search mode saved ({}).", f.mode.trim())
             };
-            render_project(&s, &person, &mount_id, StatusCode::OK, Some(app_shell::notice(&msg)))
-                .await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::OK,
+                Some(app_shell::notice(&msg)),
+                "settings",
+            )
+            .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "settings",
+            )
+            .await
         }
     }
 }
@@ -989,18 +1097,27 @@ async fn recalculate_vectors(
     }
     match crate::tools::recalc::recalculate_start(&s.app, &person, &mount_id, "").await {
         Ok(_) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::notice("Vector recalculation started for this project.")),
+                "settings",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "settings",
+            )
+            .await
         }
     }
 }
@@ -1038,18 +1155,27 @@ async fn set_profile(
     .await
     {
         Ok(_) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::notice("Indexing profile saved.")),
+                "settings",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "settings",
+            )
+            .await
         }
     }
 }
@@ -1075,18 +1201,27 @@ async fn set_converter(
     };
     match res {
         Ok(_) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::notice("Project document converter saved.")),
+                "settings",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "settings",
+            )
+            .await
         }
     }
 }
@@ -1117,12 +1252,13 @@ async fn set_purge(
     let file_days = match parse_opt(&f.file_retention_days, "File retention") {
         Ok(v) => v,
         Err(m) => {
-            return render_project(
+            return render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::BAD_REQUEST,
                 Some(app_shell::alert(&m)),
+                "settings",
             )
             .await;
         }
@@ -1130,12 +1266,13 @@ async fn set_purge(
     let proj_days = match parse_opt(&f.project_retention_days, "Project retention") {
         Ok(v) => v,
         Err(m) => {
-            return render_project(
+            return render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::BAD_REQUEST,
                 Some(app_shell::alert(&m)),
+                "settings",
             )
             .await;
         }
@@ -1149,18 +1286,27 @@ async fn set_purge(
     .await
     {
         Ok(_) => {
-            render_project(
+            render_project_tab(
                 &s,
                 &person,
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::notice("Auto purge settings saved.")),
+                "settings",
             )
             .await
         }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
-            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+            render_project_tab(
+                &s,
+                &person,
+                &mount_id,
+                st,
+                Some(app_shell::alert(&e.message)),
+                "settings",
+            )
+            .await
         }
     }
 }
