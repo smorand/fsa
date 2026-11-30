@@ -34,6 +34,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/projects/{mount_id}/transfer", post(transfer_owner))
         .route("/app/projects/{mount_id}/quota", post(set_quota))
         .route("/app/projects/{mount_id}/delete", post(delete_project))
+        .route("/app/projects/{mount_id}/settings/index-mode", post(set_index_mode))
+        .route("/app/projects/{mount_id}/settings/recalculate", post(recalculate_vectors))
+        .route("/app/projects/{mount_id}/settings/profile", post(set_profile))
+        .route("/app/projects/{mount_id}/settings/converter", post(set_converter))
+        .route("/app/projects/{mount_id}/settings/purge", post(set_purge))
         .with_state(s)
 }
 
@@ -77,6 +82,48 @@ struct QuotaForm {
 
 #[derive(Deserialize)]
 struct DeleteProjectForm {
+    #[serde(default)]
+    csrf_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IndexModeForm {
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    csrf_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProfileForm {
+    #[serde(default)]
+    chunk_strategy: String,
+    #[serde(default)]
+    text_model_id: String,
+    #[serde(default)]
+    image_model_id: String,
+    #[serde(default)]
+    csrf_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectConverterForm {
+    #[serde(default)]
+    converter_id: String,
+    #[serde(default)]
+    csrf_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PurgeForm {
+    #[serde(default)]
+    autopurge_enabled: Option<String>,
+    #[serde(default)]
+    use_internal_purge: Option<String>,
+    #[serde(default)]
+    file_retention_days: String,
+    #[serde(default)]
+    project_retention_days: String,
     #[serde(default)]
     csrf_token: Option<String>,
 }
@@ -483,6 +530,13 @@ async fn render_project(
     members_card.push_str("</div></div>");
     body.push_str(&members_card);
 
+    // Project settings card (search & indexing, profile, document converter, auto purge)
+    if can_manage {
+        body.push_str(
+            &render_project_settings(&s.app, person, mount_id, &project, &csrf, is_admin).await,
+        );
+    }
+
     // Owner/admin management card (quota & delete)
     if can_manage {
         let current_mb =
@@ -690,6 +744,417 @@ async fn delete_project(
                 &mount_id,
                 StatusCode::FORBIDDEN,
                 Some(app_shell::alert(&e.message)),
+            )
+            .await
+        }
+        Err(e) => {
+            let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+        }
+    }
+}
+
+async fn render_project_settings(
+    app: &AppState,
+    person: &str,
+    mount_id: &str,
+    project: &crate::storage::traits::Project,
+    csrf: &str,
+    is_admin: bool,
+) -> String {
+    let mid_esc = escape_html(mount_id);
+    let search_enabled = app.config.search.enabled;
+    let cur_mode = project.index_mode.to_string();
+    let mut mode_opts = String::new();
+    for (val, label) in [
+        ("none", "none (indexing off)"),
+        ("bm25", "bm25 (keyword search)"),
+        ("rag", "rag (vector embeddings)"),
+        ("both", "both (hybrid keyword + vectors)"),
+    ] {
+        let sel = if val == cur_mode { " selected" } else { "" };
+        mode_opts.push_str(&format!("<option value=\"{val}\"{sel}>{label}</option>"));
+    }
+
+    let search_hint = if search_enabled {
+        let recalc = if project.index_mode.needs_embedding() {
+            format!(
+                "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/recalculate\" class=\"inline\">{}\
+                 <button type=\"submit\" class=\"btn sm\">Recalculate vectors</button></form>",
+                hidden("csrf_token", csrf)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/index-mode\" class=\"row\">{}\
+             <label for=\"idx-mode\">Search &amp; indexing mode</label>\
+             <select id=\"idx-mode\" class=\"select\" name=\"mode\">{mode_opts}</select>\
+             <button type=\"submit\" class=\"btn primary\">Save search mode</button></form>{recalc}",
+            hidden("csrf_token", csrf),
+        )
+    } else {
+        "<p class=\"muted\">Search is currently disabled platform wide. Ask a platform administrator to enable <strong>Search &amp; Indexing</strong> in <a href=\"/app/settings\">Settings</a> and restart FSA.</p>".to_string()
+    };
+
+    let profile = crate::tools::profile::get_indexing_profile(app, person, mount_id).await.ok();
+    let cur_strat = profile
+        .as_ref()
+        .and_then(|v| v.pointer("/chunking/strategy"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let cur_text_model = profile
+        .as_ref()
+        .and_then(|v| v.pointer("/text_model/model_id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let cur_img_model = profile
+        .as_ref()
+        .and_then(|v| v.pointer("/image_model/model_id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+
+    let mut text_models = Vec::new();
+    let mut img_models = Vec::new();
+    if let Ok(reg) =
+        crate::settings::Registry::of(app.admin.as_ref(), app.config.search.embedding.dimensions)
+    {
+        if let Ok(page) = reg.list_models("", "text_embedding", "").await {
+            text_models = page.items;
+        }
+        if let Ok(page) = reg.list_models("", "image_embedding", "").await {
+            img_models = page.items;
+        }
+    }
+    let mut strat_opts = format!(
+        "<option value=\"\"{}>Platform default</option>",
+        if cur_strat.is_empty() { " selected" } else { "" }
+    );
+    for (v, l) in
+        [("fixed", "Fixed token window"), ("structural", "Structural (headings & sections)")]
+    {
+        let sel = if cur_strat == v { " selected" } else { "" };
+        strat_opts.push_str(&format!("<option value=\"{v}\"{sel}>{l}</option>"));
+    }
+    let mut text_opts = format!(
+        "<option value=\"\"{}>Platform default</option>",
+        if cur_text_model.is_empty() { " selected" } else { "" }
+    );
+    for m in &text_models {
+        let sel = if cur_text_model == m.model_id { " selected" } else { "" };
+        text_opts.push_str(&format!(
+            "<option value=\"{}\"{sel}>{}</option>",
+            escape_html(&m.model_id),
+            escape_html(&m.name)
+        ));
+    }
+    let mut img_opts = format!(
+        "<option value=\"\"{}>None</option>",
+        if cur_img_model.is_empty() { " selected" } else { "" }
+    );
+    for m in &img_models {
+        let sel = if cur_img_model == m.model_id { " selected" } else { "" };
+        img_opts.push_str(&format!(
+            "<option value=\"{}\"{sel}>{}</option>",
+            escape_html(&m.model_id),
+            escape_html(&m.name)
+        ));
+    }
+    let profile_html = format!(
+        "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/profile\" class=\"col\">{}\
+         <div class=\"row\">\
+         <div class=\"field\"><label for=\"prof-strat\">Chunking strategy</label>\
+         <select id=\"prof-strat\" class=\"select\" name=\"chunk_strategy\">{strat_opts}</select></div>\
+         <div class=\"field\"><label for=\"prof-text\">Text embedding model</label>\
+         <select id=\"prof-text\" class=\"select\" name=\"text_model_id\">{text_opts}</select></div>\
+         <div class=\"field\"><label for=\"prof-img\">Image embedding model</label>\
+         <select id=\"prof-img\" class=\"select\" name=\"image_model_id\">{img_opts}</select></div>\
+         </div>\
+         <div><button type=\"submit\" class=\"btn\">Save indexing profile</button></div></form>",
+        hidden("csrf_token", csrf)
+    );
+
+    let conv_html = if is_admin {
+        let cur_conv = crate::tools::converters::get_project_converter(app, person, mount_id)
+            .await
+            .ok()
+            .and_then(|v| {
+                v.pointer("/converter/converter_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(String::from)
+            })
+            .unwrap_or_default();
+        let all_convs = crate::tools::converters::list_converters(app, person, None)
+            .await
+            .ok()
+            .and_then(|v| v["converters"].as_array().cloned())
+            .unwrap_or_default();
+        let mut opts = format!(
+            "<option value=\"\"{}>Platform default</option>",
+            if cur_conv.is_empty() { " selected" } else { "" }
+        );
+        for c in &all_convs {
+            let cid = c["converter_id"].as_str().unwrap_or_default();
+            let cname = c["name"].as_str().unwrap_or_default();
+            let sel = if cid == cur_conv { " selected" } else { "" };
+            opts.push_str(&format!(
+                "<option value=\"{}\"{sel}>{}</option>",
+                escape_html(cid),
+                escape_html(cname)
+            ));
+        }
+        format!(
+            "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/converter\" class=\"row\">{}\
+             <label for=\"proj-conv\">Document converter</label>\
+             <select id=\"proj-conv\" class=\"select\" name=\"converter_id\">{opts}</select>\
+             <button type=\"submit\" class=\"btn\">Save converter</button></form>",
+            hidden("csrf_token", csrf)
+        )
+    } else {
+        String::new()
+    };
+
+    let purge = app.admin.get_purge_config(mount_id).await.unwrap_or_default();
+    let ap_chk = if purge.autopurge_enabled { " checked" } else { "" };
+    let ip_chk = if purge.use_internal_purge { " checked" } else { "" };
+    let file_days = purge.file_retention_days.map(|d| d.to_string()).unwrap_or_default();
+    let proj_days = purge.project_retention_days.map(|d| d.to_string()).unwrap_or_default();
+    let purge_html = format!(
+        "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/purge\" class=\"col\">{}\
+         <div class=\"row\">\
+         <label class=\"check\"><input type=\"checkbox\" name=\"autopurge_enabled\" value=\"1\"{ap_chk}> Enable auto purge</label>\
+         <label class=\"check\"><input type=\"checkbox\" name=\"use_internal_purge\" value=\"1\"{ip_chk}> Run inside background sweep</label>\
+         </div>\
+         <div class=\"row\">\
+         <div class=\"field\"><label for=\"purge-file-days\">File retention (days, optional)</label>\
+         <input id=\"purge-file-days\" class=\"input\" type=\"number\" min=\"1\" name=\"file_retention_days\" value=\"{}\"></div>\
+         <div class=\"field\"><label for=\"purge-proj-days\">Project retention (days, optional)</label>\
+         <input id=\"purge-proj-days\" class=\"input\" type=\"number\" min=\"1\" name=\"project_retention_days\" value=\"{}\"></div>\
+         </div>\
+         <div><button type=\"submit\" class=\"btn\">Save auto purge</button></div></form>",
+        hidden("csrf_token", csrf),
+        escape_html(&file_days),
+        escape_html(&proj_days),
+    );
+
+    format!(
+        "<div class=\"card\"><div class=\"card-h\"><h2>Project settings</h2></div>\
+         <div class=\"card-b col\">{search_hint}{profile_html}{conv_html}{purge_html}</div></div>"
+    )
+}
+
+async fn set_index_mode(
+    State(s): State<ScreenState>,
+    Path(mount_id): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<IndexModeForm>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthenticated(&e),
+    };
+    if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
+        return resp;
+    }
+    match admin::set_index_mode_for(&s.app, &person, &mount_id, f.mode.trim()).await {
+        Ok(v) => {
+            let reindex = v["reindex_started"].as_bool() == Some(true);
+            let msg = if reindex {
+                format!("Search mode saved ({}); reindexing started.", f.mode.trim())
+            } else {
+                format!("Search mode saved ({}).", f.mode.trim())
+            };
+            render_project(&s, &person, &mount_id, StatusCode::OK, Some(app_shell::notice(&msg)))
+                .await
+        }
+        Err(e) => {
+            let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+        }
+    }
+}
+
+async fn recalculate_vectors(
+    State(s): State<ScreenState>,
+    Path(mount_id): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<DeleteProjectForm>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthenticated(&e),
+    };
+    if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
+        return resp;
+    }
+    match crate::tools::recalc::recalculate_start(&s.app, &person, &mount_id, "").await {
+        Ok(_) => {
+            render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::OK,
+                Some(app_shell::notice("Vector recalculation started for this project.")),
+            )
+            .await
+        }
+        Err(e) => {
+            let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+        }
+    }
+}
+
+async fn set_profile(
+    State(s): State<ScreenState>,
+    Path(mount_id): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<ProfileForm>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthenticated(&e),
+    };
+    if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
+        return resp;
+    }
+    let to_val = |raw: &str| {
+        let t = raw.trim();
+        if t.is_empty() {
+            Some(serde_json::Value::Null)
+        } else {
+            Some(serde_json::Value::String(t.to_string()))
+        }
+    };
+    match crate::tools::profile::set_indexing_profile(
+        &s.app,
+        &person,
+        &mount_id,
+        to_val(&f.chunk_strategy),
+        None,
+        to_val(&f.text_model_id),
+        to_val(&f.image_model_id),
+    )
+    .await
+    {
+        Ok(_) => {
+            render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::OK,
+                Some(app_shell::notice("Indexing profile saved.")),
+            )
+            .await
+        }
+        Err(e) => {
+            let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+        }
+    }
+}
+
+async fn set_converter(
+    State(s): State<ScreenState>,
+    Path(mount_id): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<ProjectConverterForm>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthenticated(&e),
+    };
+    if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
+        return resp;
+    }
+    let cid = f.converter_id.trim();
+    let res = if cid.is_empty() {
+        crate::tools::converters::clear_project_converter(&s.app, &person, &mount_id).await
+    } else {
+        crate::tools::converters::set_project_converter(&s.app, &person, &mount_id, cid).await
+    };
+    match res {
+        Ok(_) => {
+            render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::OK,
+                Some(app_shell::notice("Project document converter saved.")),
+            )
+            .await
+        }
+        Err(e) => {
+            let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
+            render_project(&s, &person, &mount_id, st, Some(app_shell::alert(&e.message))).await
+        }
+    }
+}
+
+async fn set_purge(
+    State(s): State<ScreenState>,
+    Path(mount_id): Path<String>,
+    headers: HeaderMap,
+    Form(f): Form<PurgeForm>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthenticated(&e),
+    };
+    if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
+        return resp;
+    }
+    let parse_opt = |raw: &str, label: &str| -> std::result::Result<Option<i64>, String> {
+        let t = raw.trim();
+        if t.is_empty() {
+            Ok(None)
+        } else {
+            t.parse::<i64>()
+                .map(Some)
+                .map_err(|_| format!("{label} must be a positive whole number of days."))
+        }
+    };
+    let file_days = match parse_opt(&f.file_retention_days, "File retention") {
+        Ok(v) => v,
+        Err(m) => {
+            return render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::BAD_REQUEST,
+                Some(app_shell::alert(&m)),
+            )
+            .await;
+        }
+    };
+    let proj_days = match parse_opt(&f.project_retention_days, "Project retention") {
+        Ok(v) => v,
+        Err(m) => {
+            return render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::BAD_REQUEST,
+                Some(app_shell::alert(&m)),
+            )
+            .await;
+        }
+    };
+    let enabled = f.autopurge_enabled.as_deref().is_some_and(|v| matches!(v, "1" | "true" | "on"));
+    let internal =
+        f.use_internal_purge.as_deref().is_some_and(|v| matches!(v, "1" | "true" | "on"));
+    match admin::set_purge_config_for(
+        &s.app, &person, &mount_id, enabled, internal, file_days, proj_days,
+    )
+    .await
+    {
+        Ok(_) => {
+            render_project(
+                &s,
+                &person,
+                &mount_id,
+                StatusCode::OK,
+                Some(app_shell::notice("Auto purge settings saved.")),
             )
             .await
         }

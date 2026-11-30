@@ -10,6 +10,7 @@ use crate::app_shell::{self, Page, Screen as Nav, Viewer};
 use crate::config::ServerConfig;
 use crate::errors::ToolError;
 use crate::settings::field_meta::{self, FieldKind, FieldSpec};
+use crate::settings::probe;
 use crate::settings::server_settings::section_json;
 use crate::state::AppState;
 use crate::token_screen::{CsrfStore, check_csrf, escape_html, resolve_person};
@@ -33,6 +34,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/settings", get(show))
         .route("/app/settings/set", post(set))
         .route("/app/settings/reset", post(reset))
+        .route("/app/settings/test", post(test_section))
         .with_state(screen)
 }
 
@@ -46,6 +48,8 @@ type Fields = HashMap<String, String>;
 
 struct GuideState {
     has_models: bool,
+    has_default_embed: bool,
+    has_default_rerank: bool,
     has_converters: bool,
     search_enabled: bool,
     require_mfa: bool,
@@ -57,7 +61,7 @@ async fn show(State(s): State<Screen>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(e) => return unauthorized(&e),
     };
-    render(&s, &person, StatusCode::OK, None).await
+    render(&s, &person, StatusCode::OK, None, None).await
 }
 
 async fn set(
@@ -100,7 +104,16 @@ async fn set(
     };
     match done {
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
-        Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
+        Err(e) => {
+            render(
+                &s,
+                &person,
+                status_of(&e),
+                Some(app_shell::alert(&e.to_string())),
+                Some(&section),
+            )
+            .await
+        }
     }
 }
 
@@ -123,7 +136,56 @@ async fn reset(
     let section = fields.get("section").map(|v| v.trim().to_string()).unwrap_or_default();
     match settings::reset_setting(&s.app, &person, &section).await {
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
-        Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
+        Err(e) => {
+            render(
+                &s,
+                &person,
+                status_of(&e),
+                Some(app_shell::alert(&e.to_string())),
+                Some(&section),
+            )
+            .await
+        }
+    }
+}
+
+async fn test_section(
+    State(s): State<Screen>,
+    headers: HeaderMap,
+    Form(mut fields): Form<Fields>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthorized(&e),
+    };
+    if let Err(e) = s.app.require_admin(&person) {
+        return refused_page(&s.app, &person, &e).await;
+    }
+    let token = fields.remove("csrf_token");
+    if let Some(refusal) = check_csrf(&s.csrf, source, &person, token.as_deref()) {
+        return refusal;
+    }
+    let section = fields.get("section").map(|v| v.trim().to_string()).unwrap_or_default();
+    match probe::probe_setting(&s.app, &person, &section).await {
+        Ok(res) => {
+            let banner = if res.ok {
+                app_shell::notice(&res.message)
+            } else {
+                app_shell::alert(&res.message)
+            };
+            let st = if res.ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+            render(&s, &person, st, Some(banner), Some(&section)).await
+        }
+        Err(e) => {
+            render(
+                &s,
+                &person,
+                status_of(&e),
+                Some(app_shell::alert(&e.to_string())),
+                Some(&section),
+            )
+            .await
+        }
     }
 }
 
@@ -150,6 +212,11 @@ async fn load_guide(app: &AppState, person: &str) -> GuideState {
         .ok()
         .and_then(|v| v["models"].as_array().map(|a| !a.is_empty()))
         .unwrap_or(false);
+    let defaults = crate::tools::models::get_default_models(app, person).await.ok();
+    let has_default_embed =
+        defaults.as_ref().is_some_and(|d| d.get("text_embedding").is_some_and(|v| !v.is_null()));
+    let has_default_rerank =
+        defaults.as_ref().is_some_and(|d| d.get("reranker").is_some_and(|v| !v.is_null()));
     let has_converters = crate::tools::converters::list_converters(app, person, None)
         .await
         .ok()
@@ -157,6 +224,8 @@ async fn load_guide(app: &AppState, person: &str) -> GuideState {
         .unwrap_or(false);
     GuideState {
         has_models,
+        has_default_embed,
+        has_default_rerank,
         has_converters,
         search_enabled: app.config.search.enabled,
         require_mfa: app.identity.local().require_mfa(),
@@ -168,7 +237,8 @@ async fn render(
     s: &Screen,
     person: &str,
     status: StatusCode,
-    refused: Option<&ToolError>,
+    banner: Option<String>,
+    active_section: Option<&str>,
 ) -> Response {
     let app = &s.app;
     let read = async {
@@ -186,7 +256,7 @@ async fn render(
         Ok((sections, changes, guide)) => {
             let token = s.csrf.issue(person);
             let viewer = Viewer::load(app, person).await;
-            html(status, page(&viewer, &token, refused, &sections, &changes, &guide))
+            html(status, page(&viewer, &token, banner, active_section, &sections, &changes, &guide))
         }
         Err(e) => refused_page(app, person, &e).await,
     }
@@ -356,7 +426,8 @@ fn render_guide(g: &GuideState) -> String {
 fn page(
     viewer: &Viewer,
     token: &str,
-    refused: Option<&ToolError>,
+    banner: Option<String>,
+    active_section: Option<&str>,
     sections: &[Value],
     changes: &[Value],
     guide: &GuideState,
@@ -369,14 +440,35 @@ fn page(
     for (i, sec) in sections.iter().enumerate() {
         let name = text(sec, "section");
         let raw_name = sec["section"].as_str().unwrap_or_default();
-        let active = if i == 0 { " active" } else { "" };
+        let meta = field_meta::section_meta(raw_name);
+        let state = field_meta::section_state(
+            raw_name,
+            &sec["value"],
+            sec["secrets"].as_object(),
+            guide.has_default_embed,
+            guide.has_default_rerank,
+        );
+        let is_active = match active_section {
+            Some(sel) if !sel.is_empty() => sel == raw_name,
+            _ => i == 0,
+        };
+        let active = if is_active { " active" } else { "" };
         let (restart_text, restart_badge) = if sec["restart_required"].as_bool() == Some(true) {
-            ("restart required", "<span class=\"badge warn\">restart required</span>")
+            ("restart required", "<span class=\"badge warning\">restart required</span>")
         } else {
-            ("applied", "<span class=\"badge ok\">applied</span>")
+            ("applied", "<span class=\"badge success\">applied</span>")
         };
         tabs.push_str(&format!(
-            "<button type=\"button\" class=\"tab{active}\" data-tab=\"s-{name}\">{name}</button>"
+            "<div class=\"row\">\
+             <button type=\"button\" class=\"tab{active}\" data-tab=\"s-{name}\" title=\"{state_label}\">\
+             <span class=\"{dot}\" title=\"{state_label}\" aria-label=\"{state_label}\"></span>\
+             <span>{title}</span></button>\
+             <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">{summary}</p></details>\
+             </div>",
+            dot = state.dot_class(),
+            state_label = state.label(),
+            title = escape_html(meta.title),
+            summary = escape_html(meta.summary),
         ));
         let defaults = section_json(&default_cfg, raw_name);
         let secrets_map = sec["secrets"].as_object();
@@ -384,15 +476,26 @@ fn page(
         for spec in field_meta::for_section(raw_name) {
             fields_html.push_str(&render_field(spec, &sec["value"], secrets_map, &defaults));
         }
+        let test_form = if meta.testable {
+            format!(
+                "<form class=\"row\" method=\"post\" action=\"/app/settings/test\">{csrf}\
+                 <input type=\"hidden\" name=\"section\" value=\"{name}\">\
+                 <button type=\"submit\" class=\"btn sm\">Test connection</button></form>\n"
+            )
+        } else {
+            String::new()
+        };
         let panel = format!(
             "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
-             <div class=\"card\"><div class=\"card-h row\"><h2>{name}</h2>{restart_badge}</div>\
+             <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2><span class=\"muted\">({name})</span>{restart_badge}</div>\
              <div class=\"card-b col\">\n\
+             <p class=\"muted\">{}</p>\n\
              <p class=\"muted\">Source: {} ({restart_text})</p>\n\
+             {test_form}\
              <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
              {fields_html}\
-             <div class=\"row\"><button type=\"submit\" class=\"btn primary\">Save {name}</button></div></form>\n\
+             <div class=\"row\"><button type=\"submit\" class=\"btn primary\">Save {}</button></div></form>\n\
              <form class=\"row\" method=\"post\" action=\"/app/settings/reset\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\
              <button type=\"submit\" class=\"btn sm\">Reset {name} to default</button></form>\n\
@@ -402,7 +505,10 @@ fn page(
              <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
              <div><button type=\"submit\" class=\"btn sm\">Apply JSON patch</button></div></form></details>\n\
              </div></div></section>\n",
+            escape_html(meta.title),
+            escape_html(meta.summary),
             text(sec, "source"),
+            escape_html(meta.title),
         );
         panels.push_str(&panel);
     }
@@ -431,6 +537,5 @@ fn page(
         "{}<div class=\"vtabs\"><div class=\"tabs\" data-tabs=\"st\">{tabs}</div><div id=\"st\">{panels}</div></div>\n",
         render_guide(guide),
     );
-    let alert = refused.map(|e| app_shell::alert(&e.to_string()));
-    app_shell::page(viewer, Page { screen: Nav::Settings, title: "Settings", body, alert })
+    app_shell::page(viewer, Page { screen: Nav::Settings, title: "Settings", body, alert: banner })
 }

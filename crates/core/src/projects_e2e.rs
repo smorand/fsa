@@ -371,3 +371,70 @@ async fn e2e_0123_e2e004_soft_deleted_project_page_shows_restore_notice() {
         "explorer must not mount for soft deleted project"
     );
 }
+
+#[tokio::test]
+async fn e2e_0123_e2e005_project_settings_search_mode_profile_and_purge() {
+    use axum::http::{Method, StatusCode};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, public) = keys::write_keypair(root.join("keys")).unwrap();
+    let mut c = ServerConfig::default();
+    c.auth.jwt.public_key_path = public.display().to_string();
+    c.infra.meta.dir = root.join("volumes").display().to_string();
+    c.infra.blob.dir = root.join("blobs").display().to_string();
+    c.infra.admin.path = root.join("admin.db").display().to_string();
+    c.auth.admins = vec!["root@x.io".into()];
+    c.search.enabled = true;
+    c.search.tantivy_dir = root.join("search").display().to_string();
+    let (app, state) = crate::app::build_with_state(c).await.unwrap();
+
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    admin::create_own_project(&state, "ann@x.io", "medical-1").await.unwrap();
+
+    let (st, _, body) =
+        send_req(&app, Method::GET, "/app/projects/medical-1", &[("Cookie", &ann), HTML], "").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body.contains("Project settings"));
+    assert!(body.contains("/app/projects/medical-1/settings/index-mode"));
+
+    let csrf = field_last(&body, "csrf_token");
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/medical-1/settings/index-mode",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!("mode=bm25&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(state.admin.get_index_mode("medical-1").await.unwrap().to_string(), "bm25");
+
+    let csrf = field_last(&body, "csrf_token");
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/medical-1/settings/profile",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!("chunk_strategy=structural&text_model_id=&image_model_id=&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+
+    let csrf = field_last(&body, "csrf_token");
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/medical-1/settings/purge",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!(
+            "autopurge_enabled=1&use_internal_purge=1&file_retention_days=30&project_retention_days=90&csrf_token={csrf}"
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let purge = state.admin.get_purge_config("medical-1").await.unwrap();
+    assert!(purge.autopurge_enabled);
+    assert_eq!(purge.file_retention_days, Some(30));
+    assert_eq!(purge.project_retention_days, Some(90));
+}

@@ -12,6 +12,251 @@ use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionState {
+    Enabled,
+    Partial,
+    Disabled,
+}
+
+impl SectionState {
+    pub fn dot_class(self) -> &'static str {
+        match self {
+            Self::Enabled => "dot",
+            Self::Partial => "dot warn",
+            Self::Disabled => "dot off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Enabled => "Enabled",
+            Self::Partial => "Partially enabled",
+            Self::Disabled => "Disabled",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SectionMeta {
+    pub section: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+    pub testable: bool,
+}
+
+pub const SECTIONS_META: &[SectionMeta] = &[
+    SectionMeta {
+        section: "safety",
+        title: "Safety & Quotas",
+        summary: "Session write limits, trash folder, read before edit guard, hard delete policy, auto purge schedule and diff size caps.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "api",
+        title: "REST API",
+        summary: "Enable or disable the /api/fs REST data plane, OpenAPI spec and browser file explorer backend.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "extract",
+        title: "Text & OCR Extraction",
+        summary: "Configure the vision OCR provider, endpoint, model and prompt used to transcribe scanned images.",
+        testable: true,
+    },
+    SectionMeta {
+        section: "doc",
+        title: "Document Export (Pandoc)",
+        summary: "Enable optional DOCX/PPTX generation tools and configure the Pandoc executable path and timeout.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "sqlite",
+        title: "SQLite Query Tools",
+        summary: "Enable optional read only SQL query tools over SQLite files inside projects, row caps and timeouts.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "db",
+        title: "Tabular Data Tools",
+        summary: "Enable optional SQL query tools over CSV, Parquet and JSON files, row limits and max file size.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "doc_service",
+        title: "Document Service (Legacy)",
+        summary: "Fallback CLI or HTTP converter used only when no Document converter is configured in /app/converters.",
+        testable: true,
+    },
+    SectionMeta {
+        section: "search",
+        title: "Search & Indexing",
+        summary: "Enable BM25/RAG search, default mode, embeddings fallback, Cohere/Jina reranking toggle, settle delay and chunking defaults.",
+        testable: true,
+    },
+    SectionMeta {
+        section: "git",
+        title: "Git Server & Remotes",
+        summary: "Enable Git over HTTP and git.* MCP tools, pack size limits, OAuth clients and declared Git remote hosts.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "web",
+        title: "Web Search & Fetch",
+        summary: "Enable web search and fetch tools, safe search level, timeouts and SSRF allow/block host lists.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "context7",
+        title: "Context7 Docs",
+        summary: "Enable Context7 library documentation lookup tools, API base URL and request timeout.",
+        testable: true,
+    },
+    SectionMeta {
+        section: "server",
+        title: "HTTP Server & MCP",
+        summary: "Bind host, listen port, MCP mount path and public base URL used for cookies and export links.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "auth",
+        title: "Authentication & Access",
+        summary: "Static administrators, mandatory MFA policy, self service project creation toggle and external JWT verification keys.",
+        testable: false,
+    },
+    SectionMeta {
+        section: "infra",
+        title: "Storage Backends",
+        summary: "Metadata, blob (local/S3/MinIO), Git index and OAuth store backends, connection pools and encrypted DSNs.",
+        testable: false,
+    },
+];
+
+pub fn section_meta(section: &str) -> SectionMeta {
+    SECTIONS_META.iter().copied().find(|m| m.section == section).unwrap_or(SectionMeta {
+        section: "",
+        title: "Settings",
+        summary: "Server configuration section.",
+        testable: false,
+    })
+}
+
+/// Computes whether a section's options are fully enabled, partially enabled or disabled.
+pub fn section_state(
+    section: &str,
+    v: &Value,
+    secrets: Option<&Map<String, Value>>,
+    has_default_embed: bool,
+    has_default_rerank: bool,
+) -> SectionState {
+    let b = |p: &str| get_path(v, p).and_then(Value::as_bool).unwrap_or(false);
+    let s = |p: &str| get_path(v, p).and_then(Value::as_str).unwrap_or("").trim();
+    let non_empty_list =
+        |p: &str| get_path(v, p).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let secret_set = |p: &str| {
+        secrets
+            .and_then(|m| m.get(p))
+            .and_then(|o| o.get("has_value"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    match section {
+        "api" | "doc" | "sqlite" | "db" | "web" | "context7" => {
+            if b("enabled") {
+                SectionState::Enabled
+            } else {
+                SectionState::Disabled
+            }
+        }
+        "doc_service" => {
+            if !b("enabled") {
+                SectionState::Disabled
+            } else if (s("mode") == "cli" && non_empty_list("cli.command"))
+                || (s("mode") == "api" && !s("api.url").is_empty())
+            {
+                SectionState::Enabled
+            } else {
+                SectionState::Partial
+            }
+        }
+        "search" => {
+            if !b("enabled") {
+                SectionState::Disabled
+            } else {
+                let mode = s("mode");
+                let embed_ready = !s("embedding.endpoint").is_empty() || has_default_embed;
+                let rerank_ok = !b("reranking.enabled") || has_default_rerank;
+                if (mode == "bm25" || embed_ready) && rerank_ok {
+                    SectionState::Enabled
+                } else {
+                    SectionState::Partial
+                }
+            }
+        }
+        "git" => {
+            if !b("enabled") {
+                SectionState::Disabled
+            } else {
+                let has_hosts =
+                    get_path(v, "hosts").and_then(Value::as_object).is_some_and(|m| !m.is_empty());
+                if has_hosts
+                    || !s("github_client_id").is_empty()
+                    || !s("gitlab_client_id").is_empty()
+                {
+                    SectionState::Enabled
+                } else {
+                    SectionState::Partial
+                }
+            }
+        }
+        "extract" => {
+            if s("ocr.provider") == "none" {
+                SectionState::Disabled
+            } else if !s("ocr.endpoint").is_empty() && !s("ocr.model").is_empty() {
+                SectionState::Enabled
+            } else {
+                SectionState::Partial
+            }
+        }
+        "safety" => {
+            if b("read_guard") && !b("allow_hard_delete") {
+                SectionState::Enabled
+            } else {
+                SectionState::Partial
+            }
+        }
+        "server" => {
+            if !s("public_base_url").is_empty() {
+                SectionState::Enabled
+            } else {
+                SectionState::Partial
+            }
+        }
+        "auth" => {
+            if b("require_mfa") {
+                SectionState::Enabled
+            } else {
+                SectionState::Partial
+            }
+        }
+        "infra" => {
+            let need_meta_dsn = s("meta.backend") == "postgres" && !secret_set("meta.dsn");
+            let need_git_dsn = s("git.backend") == "postgres" && !secret_set("git.dsn");
+            let need_oauth_dsn = s("oauth.backend") == "postgres" && !secret_set("oauth.dsn");
+            let need_s3 = matches!(s("blob.backend"), "s3" | "minio")
+                && (s("blob.endpoint").is_empty()
+                    || !secret_set("blob.access_key")
+                    || !secret_set("blob.secret_key"));
+            if need_meta_dsn || need_git_dsn || need_oauth_dsn || need_s3 {
+                SectionState::Partial
+            } else {
+                SectionState::Enabled
+            }
+        }
+        _ => SectionState::Partial,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
     Bool,
     Int,
@@ -388,31 +633,31 @@ pub const FIELDS: &[FieldSpec] = &[
         label: "Enable reranking",
         kind: FieldKind::Bool,
         unit: None,
-        helper: "Re scores top search hits with a reranker model for higher relevance at the cost of extra latency.",
+        helper: "Re scores top search hits via a Cohere/Jina compatible HTTP POST /rerank API ({model, query, documents, top_n} -> {results: [{index, relevance_score}]}). Configure the reranker provider, endpoint, API key and default model in /app/models (kind: reranker).",
     },
     FieldSpec {
         section: "search",
         path: "reranking.endpoint",
-        label: "Reranking endpoint URL",
+        label: "Reranking endpoint URL (legacy)",
         kind: FieldKind::Text,
         unit: None,
-        helper: "HTTP endpoint for the reranker API. An invalid URL fails reranked queries.",
+        helper: "Legacy YAML field. At runtime FSA calls the default 'reranker' model registered in /app/models (Cohere/Jina compatible /rerank endpoint).",
     },
     FieldSpec {
         section: "search",
         path: "reranking.model",
-        label: "Reranking model name",
+        label: "Reranking model name (legacy)",
         kind: FieldKind::Text,
         unit: None,
-        helper: "Reranker model identifier sent in requests. Wrong name returns errors when reranking is on.",
+        helper: "Legacy YAML field. Register your reranker model (for example jina-reranker-v2-base-multilingual or rerank-v3.5) and mark it default in /app/models.",
     },
     FieldSpec {
         section: "search",
         path: "reranking.api_key_env",
-        label: "Reranking API key env var",
+        label: "Reranking API key env var (legacy)",
         kind: FieldKind::Text,
         unit: None,
-        helper: "Optional FSA_SECRET_RERANK_* environment variable name. Must not reference a master key variable.",
+        helper: "Legacy YAML field. Store your reranker provider's API key encrypted in /app/models instead.",
     },
     FieldSpec {
         section: "search",
@@ -420,7 +665,7 @@ pub const FIELDS: &[FieldSpec] = &[
         label: "Reranking top N",
         kind: FieldKind::Int,
         unit: Some("results"),
-        helper: "Number of top documents kept after reranking. Too low drops useful context; too high slows responses.",
+        helper: "Number of top hits kept after the /rerank call re scores candidates. Too low drops useful context; too high slows responses.",
     },
     FieldSpec {
         section: "search",

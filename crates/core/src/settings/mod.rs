@@ -22,6 +22,7 @@ mod field_meta_e2e;
 mod infra_check;
 mod infra_rules;
 pub mod model;
+pub mod probe;
 pub mod profile;
 mod profile_store;
 pub mod registry;

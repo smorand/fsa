@@ -31,13 +31,11 @@ use crate::search::indexer;
 use crate::state::AppState;
 use crate::storage::VolumeClient;
 use crate::storage::admin::validate_project_id;
-use crate::storage::traits::IndexMode;
 use crate::tools::registry_support::{Args, ToolCtx, ToolRegistry};
 
 /// Server name advertised by `initialize`, matching the old hand-rolled transport.
 const SERVER_NAME: &str = "fsa";
 use crate::util::normalize_identity;
-use std::str::FromStr;
 
 /// Turn a tool's `Result<Value, ToolError>` into the two MCP outcomes, with the
 /// exact same error text the old SSE transport renders
@@ -3675,41 +3673,12 @@ impl McpServer {
         &self,
         Parameters(a): Parameters<SetIndexModeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let out = async {
-            self.state.require_owner_or_admin(&a.project_id, &self.person).await?;
-            let new_mode = IndexMode::from_str(&a.mode)?;
-
-            let backend = self.state.search.as_ref().ok_or_else(|| {
-                ToolError::not_supported(
-                    "search is not enabled; set search.enabled: true in config",
-                )
-            })?;
-            if new_mode.needs_embedding() && self.state.config.search.embedding.endpoint.is_empty()
-            {
-                return Err(ToolError::invalid_argument(format!(
-                    "index mode '{new_mode}' requires search.embedding.endpoint to be configured"
-                )));
-            }
-
-            let old_mode = self.state.admin.get_index_mode(&a.project_id).await?;
-            self.state.admin.set_index_mode(&a.project_id, new_mode).await?;
-
-            let client = self.state.stores.client(&a.project_id).await?;
-            let trash_dir = self.state.safety.config().trash_dir.clone();
-            let reindex_started = crate::search::indexer::ProjectIndexer::new(
-                backend,
-                self.state.config.search.chunking(),
-            )
-            .on_mode_change(&a.project_id, old_mode, new_mode, client, &trash_dir)
-            .await?;
-
-            Ok(serde_json::json!({
-                "project_id": a.project_id,
-                "index_mode": new_mode,
-                "previous_mode": old_mode,
-                "reindex_started": reindex_started,
-            }))
-        }
+        let out = crate::tools::admin::set_index_mode_for(
+            &self.state,
+            &self.person,
+            &a.project_id,
+            &a.mode,
+        )
         .await;
         to_call_result("admin.set_index_mode", out)
     }

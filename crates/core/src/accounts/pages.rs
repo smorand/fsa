@@ -190,7 +190,7 @@ fn setup_html(token: &str, email: &str, alert: Option<String>) -> String {
             "autocomplete=\"new-password\" required"
         ),
     );
-    app_shell::bare("Set up fsa", body, alert)
+    app_shell::bare("Set up FSA", body, alert)
 }
 
 async fn root(State(s): State<PageState>, headers: HeaderMap) -> Response {

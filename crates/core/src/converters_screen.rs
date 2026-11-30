@@ -90,6 +90,28 @@ async fn act(
         ("converter", "delete") => {
             converters::delete_converter(app, &person, &field(&fields, "converter_id")).await
         }
+        ("converter", "test") => {
+            return match crate::settings::probe::probe_converter(
+                app,
+                &person,
+                &field(&fields, "converter_id"),
+            )
+            .await
+            {
+                Ok(res) => {
+                    let banner = if res.ok {
+                        app_shell::notice(&res.message)
+                    } else {
+                        app_shell::alert(&res.message)
+                    };
+                    let st = if res.ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+                    render(&s, &person, st, Some(banner)).await
+                }
+                Err(e) => {
+                    render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await
+                }
+            };
+        }
         ("default", "set") => {
             converters::set_default_converter(app, &person, &field(&fields, "converter_id")).await
         }
@@ -110,7 +132,7 @@ async fn act(
     };
     match done {
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/converters")]).into_response(),
-        Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
+        Err(e) => render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await,
     }
 }
 
@@ -226,19 +248,14 @@ async fn read_rows(app: &AppState, person: &str) -> Result<Rows> {
 
 /// The page, or the refusal of the registry when the caller may not read it.
 /// `refused` is the text of the action that failed, shown above the forms.
-async fn render(
-    s: &Screen,
-    person: &str,
-    status: StatusCode,
-    refused: Option<&ToolError>,
-) -> Response {
+async fn render(s: &Screen, person: &str, status: StatusCode, banner: Option<String>) -> Response {
     match read_rows(&s.app, person).await {
         Ok(rows) => {
             // Issued once the page is about to render, so a refused read never
             // leaves a token behind.
             let token = s.csrf.issue(person);
             let viewer = Viewer::load(&s.app, person).await;
-            html(status, page(&viewer, &token, refused, &rows))
+            html(status, page(&viewer, &token, banner, &rows))
         }
         Err(e) => refused_page(&s.app, person, &e).await,
     }
@@ -263,10 +280,16 @@ fn list_of(v: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn page(viewer: &Viewer, token: &str, refused: Option<&ToolError>, rows: &Rows) -> String {
+fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> String {
     let csrf =
         format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{}\">", escape_html(token));
-    let mut out = String::new();
+    let mut out = String::from(
+        "<div class=\"card\"><div class=\"card-b\"><p class=\"muted\">\
+         Document converters turn binary files (PDF, Word, PowerPoint, audio, video) into structured Markdown \
+         with extracted images, OCR text, tables and headings. Configure a local CLI program (such as \
+         <code>doc-convert</code>) or an HTTP conversion API, then set a platform default or per project override.\
+         </p></div></div>\n",
+    );
     let who = if rows.default.is_null() { "none".to_string() } else { text(&rows.default, "name") };
     out.push_str(&format!(
         "<div class=\"card\"><div class=\"card-h\"><h2>Default</h2></div><div class=\"card-b row\"><span data-default=\"converter\">{who}</span>{}</div></div>\n\
@@ -343,8 +366,10 @@ fn page(viewer: &Viewer, token: &str, refused: Option<&ToolError>, rows: &Rows) 
         ));
     }
     out.push_str("</tbody>\n</table></div></div>\n");
-    let alert = refused.map(|e| app_shell::alert(&e.to_string()));
-    app_shell::page(viewer, Page { screen: Nav::Converters, title: "Converters", body: out, alert })
+    app_shell::page(
+        viewer,
+        Page { screen: Nav::Converters, title: "Document converters", body: out, alert: banner },
+    )
 }
 
 /// One converter: its summary, its edit form (the fields of its own form
@@ -384,8 +409,11 @@ fn converter_section(out: &mut String, csrf: &str, c: &Value) {
     }
     out.push_str(&format!(
         "<input class=\"input\" name=\"extensions\" value=\"{}\"><input class=\"input\" name=\"max_input_bytes\" value=\"{}\">\
-         <input class=\"input\" name=\"timeout_seconds\" value=\"{}\"><div class=\"row\"><button type=\"submit\" class=\"btn\">Save</button></div></form>\n<div class=\"row\">{delete}</div>\n\
-         <form method=\"post\" action=\"/app/converters/default/set\">{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><button type=\"submit\" class=\"btn sm\">Make default</button></form>\n</div></section>\n",
+         <input class=\"input\" name=\"timeout_seconds\" value=\"{}\"><div class=\"row\"><button type=\"submit\" class=\"btn\">Save</button></div></form>\n\
+         <div class=\"row\">\
+         <form method=\"post\" action=\"/app/converters/converter/test\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><button type=\"submit\" class=\"btn sm\">Test</button></form>\
+         <form method=\"post\" action=\"/app/converters/default/set\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><button type=\"submit\" class=\"btn sm\">Make default</button></form>\
+         {delete}</div>\n</div></section>\n",
         escape_html(&list_of(c, "extensions").join(", ")),
         c["max_input_bytes"],
         c["timeout_seconds"],

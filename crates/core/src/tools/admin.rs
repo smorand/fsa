@@ -43,8 +43,6 @@ use crate::tools::registry_support::{ToolRegistry, ToolSchema};
 use crate::util::normalize_identity;
 use serde_json::{Value, json};
 #[cfg(test)]
-use std::str::FromStr;
-#[cfg(test)]
 use std::sync::Arc;
 
 /// Register the thirteen `admin.*` tools.
@@ -479,6 +477,87 @@ pub(crate) async fn set_quota_for(
     Ok(bytes)
 }
 
+pub(crate) async fn set_index_mode_for(
+    state: &crate::state::AppState,
+    person: &str,
+    project_id: &str,
+    mode: &str,
+) -> Result<Value> {
+    state.require_owner_or_admin(project_id, person).await?;
+    let new_mode: crate::storage::traits::IndexMode = mode.parse()?;
+
+    let backend = state.search.as_ref().ok_or_else(|| {
+        ToolError::not_supported("search is not enabled; set search.enabled: true in config")
+    })?;
+    if new_mode.needs_embedding() {
+        let has_config_ep = !state.config.search.embedding.endpoint.is_empty();
+        let targets = crate::settings::RegistryTargets {
+            admin: state.admin.clone(),
+            fallback: state.config.search.embedding.clone(),
+        };
+        let has_registry_ep = {
+            use crate::search::embedding::EmbedTargets;
+            targets.target_for(project_id).await.is_ok_and(|pt| {
+                pt.target.url.starts_with("http://") || pt.target.url.starts_with("https://")
+            })
+        };
+        if !has_config_ep && !has_registry_ep {
+            return Err(ToolError::invalid_argument(format!(
+                "index mode '{new_mode}' requires an embedding model in /app/models or search.embedding.endpoint"
+            )));
+        }
+    }
+
+    let old_mode = state.admin.get_index_mode(project_id).await?;
+    state.admin.set_index_mode(project_id, new_mode).await?;
+
+    let client = state.stores.client(project_id).await?;
+    let trash_dir = state.safety.config().trash_dir.clone();
+    let reindex_started =
+        crate::search::indexer::ProjectIndexer::new(backend, state.config.search.chunking())
+            .on_mode_change(project_id, old_mode, new_mode, client, &trash_dir)
+            .await?;
+
+    Ok(json!({
+        "project_id": project_id,
+        "index_mode": new_mode,
+        "previous_mode": old_mode,
+        "reindex_started": reindex_started,
+    }))
+}
+
+pub(crate) async fn set_purge_config_for(
+    state: &crate::state::AppState,
+    person: &str,
+    project_id: &str,
+    autopurge_enabled: bool,
+    use_internal_purge: bool,
+    file_retention_days: Option<i64>,
+    project_retention_days: Option<i64>,
+) -> Result<Value> {
+    state.require_owner_or_admin(project_id, person).await?;
+    if file_retention_days == Some(0) || file_retention_days.is_some_and(|d| d < 0) {
+        return Err(ToolError::invalid_argument("file_retention_days must be > 0"));
+    }
+    if project_retention_days == Some(0) || project_retention_days.is_some_and(|d| d < 0) {
+        return Err(ToolError::invalid_argument("project_retention_days must be > 0"));
+    }
+    let config = crate::storage::traits::PurgeConfig {
+        autopurge_enabled,
+        use_internal_purge,
+        file_retention_days,
+        project_retention_days,
+    };
+    state.admin.set_purge_config(project_id, config).await?;
+    Ok(json!({
+        "project_id": project_id,
+        "autopurge_enabled": config.autopurge_enabled,
+        "use_internal_purge": config.use_internal_purge,
+        "file_retention_days": config.file_retention_days,
+        "project_retention_days": config.project_retention_days,
+    }))
+}
+
 pub(crate) async fn delete_project_for(
     state: &crate::state::AppState,
     actor: &str,
@@ -670,39 +749,7 @@ async fn list_members(ctx: &ToolCtx, project_id: &str) -> Result<Value> {
 /// is searchable". Poll `search.status` to watch it fill.
 #[cfg(test)]
 async fn set_index_mode(ctx: &ToolCtx, project_id: &str, mode: &str) -> Result<Value> {
-    ctx.state.require_owner_or_admin(project_id, &ctx.person).await?;
-    let new_mode = IndexMode::from_str(mode)?;
-
-    let backend = ctx.state.search.as_ref().ok_or_else(|| {
-        ToolError::not_supported("search is not enabled; set search.enabled: true in config")
-    })?;
-    // A vector mode without an embedding endpoint would index nothing and report
-    // success, so it is refused at the gate rather than discovered in the logs.
-    if new_mode.needs_embedding() && ctx.state.config.search.embedding.endpoint.is_empty() {
-        return Err(ToolError::invalid_argument(format!(
-            "index mode '{new_mode}' requires search.embedding.endpoint to be configured"
-        )));
-    }
-
-    let old_mode = ctx.state.admin.get_index_mode(project_id).await?;
-    // Stored before the wipe: a crash between the two leaves the mode recorded
-    // and the index stale, which one more set_index_mode call repairs. The
-    // reverse would leave a wiped index that nothing ever rebuilds.
-    ctx.state.admin.set_index_mode(project_id, new_mode).await?;
-
-    let client = ctx.state.stores.client(project_id).await?;
-    let trash_dir = ctx.state.safety.config().trash_dir.clone();
-    let reindex_started =
-        crate::search::indexer::ProjectIndexer::new(backend, ctx.state.config.search.chunking())
-            .on_mode_change(project_id, old_mode, new_mode, client, &trash_dir)
-            .await?;
-
-    Ok(json!({
-        "project_id": project_id,
-        "index_mode": new_mode,
-        "previous_mode": old_mode,
-        "reindex_started": reindex_started,
-    }))
+    set_index_mode_for(&ctx.state, &ctx.person, project_id, mode).await
 }
 
 #[cfg(test)]

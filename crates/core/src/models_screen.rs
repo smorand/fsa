@@ -90,6 +90,28 @@ async fn act(
         ("model", "delete") => {
             models::delete_model(&s.app, &person, &field(&fields, "model_id")).await
         }
+        ("model", "test") => {
+            return match crate::settings::probe::probe_model(
+                &s.app,
+                &person,
+                &field(&fields, "model_id"),
+            )
+            .await
+            {
+                Ok(res) => {
+                    let banner = if res.ok {
+                        app_shell::notice(&res.message)
+                    } else {
+                        app_shell::alert(&res.message)
+                    };
+                    let st = if res.ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
+                    render(&s, &person, st, Some(banner)).await
+                }
+                Err(e) => {
+                    render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await
+                }
+            };
+        }
         ("default", "set") => {
             models::set_default_model(
                 &s.app,
@@ -106,7 +128,7 @@ async fn act(
     };
     match done {
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/models")]).into_response(),
-        Err(e) => render(&s, &person, status_of(&e), Some(&e)).await,
+        Err(e) => render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await,
     }
 }
 
@@ -215,12 +237,7 @@ async fn registry_rows(app: &AppState, person: &str) -> Result<(Vec<Value>, Vec<
 
 /// The page, or the refusal of the registry when the caller may not read it.
 /// `refused` is the text of the action that failed, shown above the forms.
-async fn render(
-    s: &Screen,
-    person: &str,
-    status: StatusCode,
-    refused: Option<&ToolError>,
-) -> Response {
+async fn render(s: &Screen, person: &str, status: StatusCode, banner: Option<String>) -> Response {
     let app = &s.app;
     let read = async {
         let (providers, models_) = registry_rows(app, person).await?;
@@ -236,9 +253,8 @@ async fn render(
             let token = s.csrf.issue(person);
             let changes: Vec<Value> = changes["changes"].as_array().cloned().unwrap_or_default();
             let viewer = Viewer::load(app, person).await;
-            let body = page(
-                &viewer, &token, refused, &providers, &models_, &defaults, &changes, &profiles,
-            );
+            let body =
+                page(&viewer, &token, banner, &providers, &models_, &defaults, &changes, &profiles);
             html(status, body)
         }
         Err(e) => refused_page(app, person, &e).await,
@@ -294,7 +310,7 @@ fn profile_section(p: &Value) -> String {
 fn page(
     viewer: &Viewer,
     token: &str,
-    refused: Option<&ToolError>,
+    banner: Option<String>,
     providers: &[Value],
     models_: &[Value],
     defaults: &Value,
@@ -391,6 +407,9 @@ fn page(
                 &format!("{csrf}<input type=\"hidden\" name=\"model_id\" value=\"{mid}\">"),
             ));
             out.push_str("</span>");
+            out.push_str(&format!(
+                "<form method=\"post\" action=\"/app/models/model/test\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"model_id\" value=\"{mid}\"><button type=\"submit\" class=\"btn sm\">Test</button></form>\n"
+            ));
             if matches!(m["kind"].as_str(), Some("text_embedding" | "reranker")) {
                 out.push_str(&format!(
                     "<form method=\"post\" action=\"/app/models/default/set\">{csrf}<input type=\"hidden\" name=\"kind\" value=\"{kind}\"><input type=\"hidden\" name=\"model_id\" value=\"{mid}\"><button type=\"submit\" class=\"btn sm\">Make default</button></form>\n"
@@ -430,6 +449,5 @@ fn page(
         ));
     }
     out.push_str("</tbody>\n</table></div></div>\n");
-    let alert = refused.map(|e| app_shell::alert(&e.to_string()));
-    app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert })
+    app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert: banner })
 }

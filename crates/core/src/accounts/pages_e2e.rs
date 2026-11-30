@@ -15,7 +15,7 @@ async fn e2e_0120_e2e001_setup_page_and_first_administrator() {
     let code = kit.state.identity.local().open_setup();
     let page = kit.get("/", &[HTML]).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Set up fsa"), "{}", page.body);
+    assert!(page.body.contains("Set up FSA"), "{}", page.body);
     for f in ["setup_code", "email", "password", "confirm_password", "csrf_token"] {
         assert!(page.body.contains(&format!("name=\"{f}\"")), "{f}");
     }
@@ -166,9 +166,7 @@ async fn e2e_0120_e2e004_cookie_flags_and_the_menu_page() {
         assert_eq!(id.len(), 43, "{line}");
         let home = kit.get("/app/home", &[("Cookie", &session_of(&a))]).await;
         assert_eq!(home.status, StatusCode::OK);
-        for need in
-            ["ann@x.io", "Home", "Sign out", "href=\"/app/account\"", "Trash", "Deleted projects"]
-        {
+        for need in ["ann@x.io", "Home", "Sign out", "href=\"/app/account\"", "Deleted projects"] {
             assert!(home.body.contains(need), "{need}: {}", home.body);
         }
         for absent in ["href=\"/app/users\"", "href=\"/app/models\""] {

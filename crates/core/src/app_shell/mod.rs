@@ -81,7 +81,7 @@ impl Screen {
             Screen::DeletedProjects => "Deleted projects",
             Screen::FileMetadata => "File metadata",
             Screen::Models => "Models",
-            Screen::Converters => "Converters",
+            Screen::Converters => "Document converters",
             Screen::Settings => "Settings",
             Screen::Home => "Home",
             Screen::Account => "Account",
@@ -155,14 +155,20 @@ impl Viewer {
         self.is_admin
     }
 
+    /// Whether the person belongs to at least one project.
+    pub fn has_projects(&self) -> bool {
+        self.member
+    }
+
     /// The screens this person can open, in sidebar order.
     pub fn screens(&self) -> Vec<Screen> {
         Screen::ALL
             .into_iter()
             .filter(|s| match s {
                 Screen::Tokens => self.git,
-                Screen::Trash | Screen::DeletedProjects => true,
-                Screen::FileMetadata => self.member,
+                Screen::DeletedProjects => true,
+                // Trash and File metadata are reached from each project page (no longer duplicated in the global menu).
+                Screen::Trash | Screen::FileMetadata => false,
                 Screen::Models | Screen::Converters | Screen::Settings => self.is_admin,
                 Screen::Home | Screen::Account | Screen::AccessTokens | Screen::Users => false,
             })
@@ -255,13 +261,13 @@ pub fn bare(title: &str, body: String, alert: Option<String>) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{title}</title>\
+         <title>{title} · FSA</title>\
          <link rel=\"stylesheet\" href=\"/app/assets/css/tokens.css\">\
          <link rel=\"stylesheet\" href=\"/app/assets/css/app.css\">\
          <script src=\"/app/assets/js/app.js\"></script>\
          <noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css\"></noscript></head>\n<body>\n\
          <div class=\"auth-center\"><div class=\"card\"><div class=\"col\">\
-         <a class=\"brand\" href=\"/\"><span data-logo></span><span class=\"t\">fsa</span></a>\
+         <a class=\"brand\" href=\"/\"><span data-logo></span><span class=\"t\">FSA</span></a>\
          <h1>{title}</h1>\n{alert}{body}</div></div></div>\n\
          <script src=\"/app/assets/js/icons-data.js\"></script>\
          <script src=\"/app/assets/js/icons.js\"></script></body>\n</html>\n"
@@ -285,14 +291,14 @@ pub fn page(v: &Viewer, p: Page<'_>) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{title}</title>\
+         <title>{title} · FSA</title>\
          <link rel=\"stylesheet\" href=\"/app/assets/css/tokens.css\">\
          <link rel=\"stylesheet\" href=\"/app/assets/css/app.css\">\
          <script src=\"/app/assets/js/app.js\"></script>\
          <noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css\"></noscript></head>\n<body>\n\
          <div class=\"shell\"><div class=\"side-backdrop\" data-sidebar-toggle></div>\
          <aside class=\"sidebar\"><div class=\"side-head\">\
-         <a class=\"brand\" href=\"/app/home\"><span data-logo></span><span class=\"t\">fsa</span></a>\
+         <a class=\"brand\" href=\"/app/home\"><span data-logo></span><span class=\"t\">FSA</span></a>\
          <button type=\"button\" class=\"side-toggle\" data-sidebar-toggle \
          aria-label=\"Collapse or expand the menu\" title=\"Collapse or expand the menu\">{open}{rail}</button></div>\
          {extra}<nav class=\"nav\">{nav}</nav></aside>\n\

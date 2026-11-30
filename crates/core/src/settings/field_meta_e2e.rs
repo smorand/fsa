@@ -414,3 +414,209 @@ fn e2e_0125_ut005_pem_list_preserves_multiline_blocks_and_diff_patch_sends_only_
     let diff = field_meta::build_diff_patch_from_form("auth", &form, &current).unwrap();
     assert_eq!(diff, json!({"require_mfa": true}), "only the changed key must be emitted");
 }
+
+#[test]
+fn e2e_0125_ut006_every_section_has_clean_label_summary_and_state_dot() {
+    let cfg = ServerConfig::default();
+    for sec in SECTIONS {
+        let meta = field_meta::section_meta(sec);
+        assert_eq!(meta.section, sec);
+        assert!(!meta.title.trim().is_empty(), "{sec} missing title");
+        assert!(meta.summary.trim().len() >= 20, "{sec} summary too short");
+        let v = section_json(&cfg, sec);
+        let st = field_meta::section_state(sec, &v, None, false, false);
+        assert!(!st.dot_class().is_empty());
+    }
+    // Disabled search -> Disabled; enabled bm25 -> Enabled; enabled rag without endpoint -> Partial.
+    let mut s = section_json(&cfg, "search");
+    assert_eq!(
+        field_meta::section_state("search", &s, None, false, false),
+        field_meta::SectionState::Disabled
+    );
+    s["enabled"] = json!(true);
+    s["mode"] = json!("bm25");
+    assert_eq!(
+        field_meta::section_state("search", &s, None, false, false),
+        field_meta::SectionState::Enabled
+    );
+    s["mode"] = json!("rag");
+    assert_eq!(
+        field_meta::section_state("search", &s, None, false, false),
+        field_meta::SectionState::Partial
+    );
+    assert_eq!(
+        field_meta::section_state("search", &s, None, true, false),
+        field_meta::SectionState::Enabled
+    );
+}
+
+#[tokio::test]
+async fn e2e_0125_e2e004_branding_fsa_settings_labels_dots_and_remote_probes() {
+    use axum::http::{Method, StatusCode};
+    use axum::routing::{get, post};
+
+    // Start a tiny local mock server answering OpenAI /embeddings, Cohere/Jina /rerank and /health.
+    let mock = axum::Router::new()
+        .route(
+            "/v1/embeddings",
+            post(|| async {
+                axum::Json(json!({"data": [{"embedding": [0.1, 0.2, 0.3, 0.4], "index": 0}]}))
+            }),
+        )
+        .route(
+            "/v1/rerank",
+            post(|| async {
+                axum::Json(json!({"results": [{"index": 0, "relevance_score": 0.95}]}))
+            }),
+        )
+        .route("/conv", get(|| async { "ok" }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    const FORM: (&str, &str) = ("Content-Type", "application/x-www-form-urlencoded");
+    let (app, state, _dir, adm, _) = setup_screen_app().await;
+
+    // 1. Settings page shows FSA branding, clean labels, dots and (i) summary next to tabs.
+    let (st, _, html) = send_http(
+        &app,
+        Method::GET,
+        "/app/settings",
+        &[("Cookie", &adm), ("Accept", "text/html")],
+        "",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("<span class=\"t\">FSA</span>"));
+    assert!(html.contains("<title>Settings · FSA</title>"));
+    assert!(html.contains("Safety &amp; Quotas"));
+    assert!(html.contains("Search &amp; Indexing"));
+    assert!(html.contains("class=\"dot"));
+    assert!(html.contains("/app/settings/test"));
+
+    // 2. Document converters screen uses new title and explains what converters are.
+    let (st, _, conv_html) = send_http(
+        &app,
+        Method::GET,
+        "/app/converters",
+        &[("Cookie", &adm), ("Accept", "text/html")],
+        "",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(conv_html.contains("<title>Document converters · FSA</title>"));
+    assert!(conv_html.contains("turn binary files"));
+
+    // 3. Register provider + embedding model (dim=4) + reranker model -> test both via /app/models/model/test.
+    let reg = crate::settings::Registry::of(state.admin.as_ref(), 4).unwrap();
+    let prov = reg
+        .create_provider(
+            "adm@x.io",
+            crate::settings::ProviderInput {
+                name: "local-mock".into(),
+                endpoint: format!("http://{mock_addr}/v1"),
+                auth_scheme: "none".into(),
+                secret: crate::settings::SecretText::new(""),
+            },
+        )
+        .await
+        .unwrap();
+    let emb = reg
+        .create_model(
+            "adm@x.io",
+            crate::settings::ModelInput {
+                provider_id: prov.provider_id.clone(),
+                name: "mock-embed".into(),
+                kind: "text_embedding".into(),
+                dimension: Some(4),
+                max_input_tokens: Some(8192),
+            },
+        )
+        .await
+        .unwrap();
+    let rrk = reg
+        .create_model(
+            "adm@x.io",
+            crate::settings::ModelInput {
+                provider_id: prov.provider_id.clone(),
+                name: "mock-rerank".into(),
+                kind: "reranker".into(),
+                dimension: None,
+                max_input_tokens: Some(4096),
+            },
+        )
+        .await
+        .unwrap();
+
+    let (_, _, m_html) = send_http(
+        &app,
+        Method::GET,
+        "/app/models",
+        &[("Cookie", &adm), ("Accept", "text/html")],
+        "",
+    )
+    .await;
+    let csrf = csrf_of(&m_html);
+    let (st, _, out) = send_http(
+        &app,
+        Method::POST,
+        "/app/models/model/test",
+        &[("Cookie", &adm), FORM, ("Accept", "text/html")],
+        &format!("model_id={}&csrf_token={csrf}", emb.model_id),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{out}");
+    assert!(out.contains("Embedding OK") && out.contains("4 dimensional vector"), "{out}");
+
+    let csrf2 = csrf_of(&out);
+    let (st, _, out2) = send_http(
+        &app,
+        Method::POST,
+        "/app/models/model/test",
+        &[("Cookie", &adm), FORM, ("Accept", "text/html")],
+        &format!("model_id={}&csrf_token={csrf2}", rrk.model_id),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{out2}");
+    assert!(out2.contains("Rerank OK") && out2.contains("1 scored result"), "{out2}");
+
+    // 4. Register an HTTP converter and test it via /app/converters/converter/test.
+    let conv = reg
+        .create_converter(
+            "adm@x.io",
+            crate::settings::ConverterInput {
+                name: Some(json!("mock-conv")),
+                form: Some(json!("http")),
+                url: Some(json!(format!("http://{mock_addr}/conv"))),
+                auth_header: Some(json!("Authorization")),
+                file_field: Some(json!("file")),
+                extensions: Some(json!(["pdf"])),
+                max_input_bytes: Some(json!(1024 * 1024)),
+                timeout_seconds: Some(json!(30)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let (_, _, c_html) = send_http(
+        &app,
+        Method::GET,
+        "/app/converters",
+        &[("Cookie", &adm), ("Accept", "text/html")],
+        "",
+    )
+    .await;
+    let c_csrf = csrf_of(&c_html);
+    let (st, _, c_out) = send_http(
+        &app,
+        Method::POST,
+        "/app/converters/converter/test",
+        &[("Cookie", &adm), FORM, ("Accept", "text/html")],
+        &format!("converter_id={}&csrf_token={c_csrf}", conv.converter_id),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{c_out}");
+    assert!(c_out.contains("reachable: HTTP 200"), "{c_out}");
+}

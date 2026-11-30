@@ -89,7 +89,7 @@ fn e2e_0118_004_title_and_heading_name_the_screen() {
             ("/app/deleted-projects", "Deleted projects"),
             ("/app/file-metadata", "File metadata"),
             ("/app/models", "Models"),
-            ("/app/converters", "Converters"),
+            ("/app/converters", "Document converters"),
             ("/app/settings", "Settings"),
         ] {
             let a = k.get(u, Some("root@t.c"), false).await;
@@ -168,10 +168,7 @@ fn e2e_0118_011_member_sees_four_links() {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "bob@t.c", &["mem@t.c"]).await;
         let a = k.get("/app/trash", Some("mem@t.c"), false).await;
-        assert_eq!(
-            links(&a.body),
-            ["/app/tokens", "/app/trash", "/app/deleted-projects", "/app/file-metadata"]
-        );
+        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
     });
 }
 
@@ -185,9 +182,7 @@ fn e2e_0118_012_platform_admin_sees_every_screen() {
             links(&a.body),
             [
                 "/app/tokens",
-                "/app/trash",
                 "/app/deleted-projects",
-                "/app/file-metadata",
                 "/app/models",
                 "/app/converters",
                 "/app/settings"
@@ -202,10 +197,7 @@ fn e2e_0118_013_owner_who_is_not_admin_sees_the_member_list() {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "own@t.c", &[]).await;
         let a = k.get("/app/trash", Some("own@t.c"), false).await;
-        assert_eq!(
-            links(&a.body),
-            ["/app/tokens", "/app/trash", "/app/deleted-projects", "/app/file-metadata"]
-        );
+        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
     });
 }
 
@@ -228,7 +220,7 @@ fn e2e_0118_015_person_with_no_project_has_no_file_metadata_link() {
     run(async {
         let k = Kit::new("root@t.c", true).await;
         let a = k.get("/app/trash", Some("x@t.c"), false).await;
-        assert_eq!(links(&a.body), ["/app/tokens", "/app/trash", "/app/deleted-projects"]);
+        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
     });
 }
 
@@ -248,7 +240,13 @@ fn e2e_0118_019_020_one_current_marker_on_the_screen_shown() {
     run(async {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "root@t.c", &[]).await;
-        for u in ALL {
+        for u in [
+            "/app/tokens",
+            "/app/deleted-projects",
+            "/app/models",
+            "/app/converters",
+            "/app/settings",
+        ] {
             let a = k.get(u, Some("root@t.c"), false).await;
             let nav =
                 a.body.split("<nav class=\"nav\"").nth(1).unwrap().split("</nav>").next().unwrap();
