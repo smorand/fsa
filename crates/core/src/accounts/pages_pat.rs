@@ -166,10 +166,10 @@ async fn render_page(
     let mut body = String::new();
     if let Some(c) = created {
         body.push_str(&format!(
-            "<div class=\"card\"><div class=\"col\">\
-             <h2>New token created: {}</h2>\
+            "<div class=\"card\"><div class=\"card-h\"><h2>New token created: {}</h2></div>\
+             <div class=\"card-b col\">\
              <p>Copy this token now. For your security it will never be shown again.</p>\
-             <pre><code>{}</code></pre>\
+             <pre class=\"code\"><code>{}</code></pre>\
              <p class=\"muted\">Use as <code>Authorization: Bearer &lt;token&gt;</code> on MCP, REST and Git, or as password with Git HTTP Basic auth.</p>\
              </div></div>",
             escape_html(&c.view.name),
@@ -178,19 +178,20 @@ async fn render_page(
     }
 
     body.push_str(&format!(
-        "<div class=\"card\"><div class=\"col\"><h2>Create a personal access token</h2>\
+        "<div class=\"card\"><div class=\"card-h\"><h2>Create a personal access token</h2></div>\
+         <div class=\"card-b col\">\
          <form method=\"post\" action=\"/app/access-tokens/create\" class=\"col\">{}\
          <div class=\"field\"><label for=\"pat-name\">Name</label>\
-         <input id=\"pat-name\" name=\"name\" type=\"text\" maxlength=\"100\" required placeholder=\"e.g. Claude CLI or CI script\"></div>\
+         <input id=\"pat-name\" class=\"input\" name=\"name\" type=\"text\" maxlength=\"100\" required placeholder=\"e.g. Claude CLI or CI script\"></div>\
          <div class=\"row\">\
          <div class=\"field\"><label for=\"pat-days\">Lifetime</label>\
-         <select id=\"pat-days\" name=\"days\">\
+         <select id=\"pat-days\" class=\"select\" name=\"days\">\
          <option value=\"30\">30 days</option>\
          <option value=\"90\" selected>90 days (default)</option>\
          <option value=\"365\">365 days (maximum)</option>\
          </select></div>\
          <div class=\"field\"><label for=\"pat-date\">Or custom expiry date (optional)</label>\
-         <input id=\"pat-date\" name=\"expires_date\" type=\"date\"></div>\
+         <input id=\"pat-date\" class=\"input\" name=\"expires_date\" type=\"date\"></div>\
          </div>\
          <div><button type=\"submit\" class=\"btn primary\">Create token</button></div>\
          </form></div></div>",
@@ -205,7 +206,7 @@ async fn render_page(
             format!(
                 "<form method=\"get\" action=\"/app/access-tokens\" class=\"row\">\
                  <input type=\"hidden\" name=\"scope\" value=\"all\">\
-                 <input type=\"text\" name=\"owner\" value=\"{}\" placeholder=\"Filter by owner email\">\
+                 <input class=\"input\" type=\"text\" name=\"owner\" value=\"{}\" placeholder=\"Filter by owner email\">\
                  <button type=\"submit\" class=\"btn sm\">Filter</button></form>",
                 escape_html(filter_val)
             )
@@ -221,7 +222,7 @@ async fn render_page(
 
     let heading = if admin_scope { "All users' tokens" } else { "Your tokens" };
     body.push_str(&format!(
-        "<div class=\"card\"><div class=\"col\"><h2>{heading}</h2>{}</div></div>",
+        "<div class=\"card\"><div class=\"card-h\"><h2>{heading}</h2></div><div class=\"card-b col\">{}</div></div>",
         render_table(&tokens, &csrf, admin_scope, admin_scope.then_some("all"), owner_filter, now),
     ));
 
