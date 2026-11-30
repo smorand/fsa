@@ -20,6 +20,8 @@ pub enum FieldKind {
     OptText,
     Choice(&'static [&'static str]),
     TextList,
+    /// Multi line PEM blocks separated by blank lines (e.g. `auth.jwt.public_keys`).
+    PemList,
     FreeMap,
     Secret,
 }
@@ -749,9 +751,9 @@ pub const FIELDS: &[FieldSpec] = &[
         section: "auth",
         path: "jwt.public_keys",
         label: "Inline JWT public keys (PEM)",
-        kind: FieldKind::TextList,
+        kind: FieldKind::PemList,
         unit: None,
-        helper: "Additional PEM public keys checked before the file key for seamless key rotation. Malformed PEM blocks are refused.",
+        helper: "Additional PEM public keys (one PEM block per entry, separated by a blank line) checked before the file key for seamless key rotation. Malformed PEM blocks are refused.",
     },
     FieldSpec {
         section: "auth",
@@ -1073,6 +1075,12 @@ pub fn build_patch_from_form(section: &str, form: &HashMap<String, String>) -> R
                     .collect();
                 insert_path(&mut out, spec.path, Value::Array(items));
             }
+            FieldKind::PemList => {
+                let raw = form.get(&fk).map(String::as_str).unwrap_or("");
+                let items: Vec<Value> =
+                    split_pem_blocks(raw).into_iter().map(Value::String).collect();
+                insert_path(&mut out, spec.path, Value::Array(items));
+            }
             FieldKind::FreeMap => {
                 let raw = form.get(&fk).map(|s| s.trim()).unwrap_or("");
                 let text = if raw.is_empty() { "{}" } else { raw };
@@ -1108,6 +1116,56 @@ pub fn build_patch_from_form(section: &str, form: &HashMap<String, String>) -> R
         }
     }
     Ok(Value::Object(out))
+}
+
+/// Splits a textarea into multi line PEM blocks (or non empty blank line separated entries),
+/// preserving internal newlines of each `-----BEGIN ...-----` block.
+pub fn split_pem_blocks(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut blocks = Vec::new();
+    let mut cur = Vec::new();
+    for line in raw.lines() {
+        let l = line.trim_end_matches('\r');
+        if l.trim().is_empty() {
+            if !cur.is_empty() {
+                blocks.push(cur.join("\n"));
+                cur.clear();
+            }
+            continue;
+        }
+        cur.push(l);
+        if l.trim().starts_with("-----END ") && l.trim().ends_with("-----") {
+            blocks.push(cur.join("\n"));
+            cur.clear();
+        }
+    }
+    if !cur.is_empty() {
+        blocks.push(cur.join("\n"));
+    }
+    blocks
+}
+
+/// Builds a minimal patch containing ONLY the fields whose value differs from `current`
+/// (plus any explicitly submitted or cleared secret), so saving one setting never trips
+/// validation rules on untouched keys or pollutes the `setting_change` audit log.
+pub fn build_diff_patch_from_form(
+    section: &str,
+    form: &HashMap<String, String>,
+    current: &Value,
+) -> Result<Value> {
+    let full = build_patch_from_form(section, form)?;
+    let mut diff = Map::new();
+    for spec in for_section(section) {
+        if let Some(new_v) = get_path(&full, spec.path)
+            && (spec.kind == FieldKind::Secret || get_path(current, spec.path) != Some(new_v))
+        {
+            insert_path(&mut diff, spec.path, new_v.clone());
+        }
+    }
+    Ok(Value::Object(diff))
 }
 
 /// Collects every leaf dotted path from a serialized section value (treating `git.hosts` as one

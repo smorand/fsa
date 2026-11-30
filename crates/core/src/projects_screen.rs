@@ -358,6 +358,14 @@ async fn render_project(
     let norm = normalize_email(person);
     let is_owner = project.owner == norm;
     let can_manage = is_owner || is_admin;
+    let is_soft_deleted = s
+        .app
+        .admin
+        .list_soft_deleted_projects()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .any(|(id, _)| id == mount_id);
     let used = usage_for(&s.app, mount_id).await;
     let quota_str = project.quota_bytes.map(fmt_bytes).unwrap_or_else(|| "Unlimited".to_string());
     let members = s.app.admin.list_members(mount_id).await.unwrap_or_default();
@@ -384,8 +392,14 @@ async fn render_project(
         escape_html(&project.created_at),
     ));
 
-    // Files section (mounted for members; platform admin non members are reminded of separation)
-    if is_member {
+    // Files section (mounted for live projects and members; soft deleted shows restore notice)
+    if is_soft_deleted {
+        body.push_str(
+            "<div class=\"card\"><div class=\"col\"><h2>Files</h2>\
+             <p class=\"muted\">This project is soft deleted. Restore it from <a href=\"/app/deleted-projects\">Deleted projects</a> before browsing files.</p>\
+             </div></div>",
+        );
+    } else if is_member {
         let search_on = s.app.config.search.enabled;
         let search_opt =
             if search_on { "<option value=\"search\">Indexed search</option>" } else { "" };

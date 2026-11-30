@@ -352,3 +352,22 @@ async fn e2e_0123_e2e003_allow_project_creation_toggle_and_admin_scope() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn e2e_0123_e2e004_soft_deleted_project_page_shows_restore_notice() {
+    use axum::http::{Method, StatusCode};
+
+    let (app, state, _dir) = test_app(&["root@x.io"]).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    admin::create_own_project(&state, "ann@x.io", "oldproj").await.unwrap();
+    state.admin.soft_delete_project("oldproj").await.unwrap();
+
+    let (st, _, body) =
+        send_req(&app, Method::GET, "/app/projects/oldproj", &[("Cookie", &ann), HTML], "").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body.contains("/app/deleted-projects"));
+    assert!(
+        !body.contains("/app/assets/js/explorer.js"),
+        "explorer must not mount for soft deleted project"
+    );
+}

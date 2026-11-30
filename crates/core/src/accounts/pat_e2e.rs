@@ -549,3 +549,31 @@ async fn e2e_0122_it004_migrate_copies_personal_access_tokens() {
         PatOutcome::Ok("ann@x.io".into())
     );
 }
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn e2e_0122_pg001_pat_lifecycle_on_postgres() {
+    use crate::storage::rel::{PoolSettings, PostgresRelationalDb, Query, RelationalDb};
+    let Some(dsn) = std::env::var("MCPFS_TEST_PG_DSN").ok().filter(|v| !v.trim().is_empty()) else {
+        eprintln!("MCPFS_TEST_PG_DSN not set: skipping PostgreSQL PAT test");
+        return;
+    };
+    let id = uuid::Uuid::new_v4().to_string().replace('-', "");
+    let schema = format!("fsa_p122_{}", &id[..12]);
+    let db = Arc::new(
+        PostgresRelationalDb::connect(&dsn, &schema, PoolSettings::default()).await.unwrap(),
+    );
+    let admin = RelationalAdminStore::new(db.clone());
+    admin.connect().await.unwrap();
+    let local = Arc::new(LocalAuth::default());
+    let acc = Accounts::new(AccountStore::new(db.clone()).with_key(Some([3u8; 32])), local, true);
+    acc.create_user("pguser@x.io", false).await.unwrap();
+    let pat = acc.create_pat("pguser@x.io", "pg-key", Some(30), None).await.unwrap();
+    assert_eq!(
+        acc.verify_pat(&pat.token, "10.0.0.1").await.unwrap(),
+        PatOutcome::Ok("pguser@x.io".into())
+    );
+    acc.revoke_pat(&pat.view.token_id, Some("pguser@x.io")).await.unwrap();
+    assert_eq!(acc.verify_pat(&pat.token, "10.0.0.1").await.unwrap(), PatOutcome::Invalid);
+    let _ = db.execute(&Query::new(format!("DROP SCHEMA \"{schema}\" CASCADE"))).await;
+}

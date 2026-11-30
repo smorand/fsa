@@ -389,3 +389,28 @@ async fn e2e_0125_e2e003_models_and_converters_screens_render_helpers() {
         assert!(html.contains("<summary>(i)</summary>"), "{path} missing (i) helpers");
     }
 }
+
+#[test]
+fn e2e_0125_ut005_pem_list_preserves_multiline_blocks_and_diff_patch_sends_only_changes() {
+    let pem1 = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkq\nAQAB\n-----END PUBLIC KEY-----";
+    let pem2 = "-----BEGIN PUBLIC KEY-----\nMIIBIjANSecond\nAQAB\n-----END PUBLIC KEY-----";
+    let blocks = field_meta::split_pem_blocks(&format!("{pem1}\n\n{pem2}\n"));
+    assert_eq!(blocks, vec![pem1.to_string(), pem2.to_string()]);
+
+    let cfg = ServerConfig::default();
+    let current = section_json(&cfg, "auth");
+    let mut form = HashMap::new();
+    form.insert("f.admins".into(), "".into());
+    form.insert("f.require_mfa".into(), "1".into());
+    form.insert("f.allow_project_creation".into(), "1".into());
+    form.insert("f.jwt.public_key_path".into(), "".into());
+    form.insert("f.jwt.public_keys".into(), "".into());
+    form.insert("f.jwt.header".into(), "X-Forwarded-Authorization".into());
+    form.insert("f.jwt.algorithms".into(), "RS256".into());
+    form.insert("f.jwt.audience".into(), "".into());
+    form.insert("f.jwt.issuer".into(), "web-a2a".into());
+    form.insert("f.jwt.username_claim".into(), "email".into());
+
+    let diff = field_meta::build_diff_patch_from_form("auth", &form, &current).unwrap();
+    assert_eq!(diff, json!({"require_mfa": true}), "only the changed key must be emitted");
+}

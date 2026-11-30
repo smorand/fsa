@@ -80,7 +80,15 @@ async fn set(
     let has_typed =
         fields.keys().any(|k| k.starts_with("f.") || k.starts_with("s.") || k.starts_with("c."));
     let patch_res = if has_typed || !fields.contains_key("value") {
-        field_meta::build_patch_from_form(&section, &fields)
+        let current = settings::get_setting(&s.app, &person, &section)
+            .await
+            .map(|v| v["value"].clone())
+            .unwrap_or(Value::Null);
+        if current.is_object() {
+            field_meta::build_diff_patch_from_form(&section, &fields, &current)
+        } else {
+            field_meta::build_patch_from_form(&section, &fields)
+        }
     } else {
         let raw = fields.get("value").map(|v| v.trim().to_string()).unwrap_or_default();
         serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw })
@@ -274,6 +282,17 @@ fn render_field(
                 "<textarea id=\"{id}\" class=\"textarea\" name=\"f.{}\" rows=\"3\" placeholder=\"One entry per line\">{}</textarea>",
                 escape_html(spec.path),
                 escape_html(&lines.join("\n")),
+            )
+        }
+        FieldKind::PemList => {
+            let blocks: Vec<&str> = cur
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            format!(
+                "<textarea id=\"{id}\" class=\"textarea\" name=\"f.{}\" rows=\"5\" placeholder=\"Paste PEM public key blocks separated by a blank line\">{}</textarea>",
+                escape_html(spec.path),
+                escape_html(&blocks.join("\n\n")),
             )
         }
         FieldKind::FreeMap => {
