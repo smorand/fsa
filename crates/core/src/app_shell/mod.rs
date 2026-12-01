@@ -37,11 +37,10 @@ pub enum Screen {
 }
 
 impl Screen {
-    const ALL: [Screen; 7] = [
-        Screen::Tokens,
-        Screen::Trash,
+    /// The Administration block of the sidebar, in the order it is shown.
+    const ALL: [Screen; 5] = [
+        Screen::Users,
         Screen::DeletedProjects,
-        Screen::FileMetadata,
         Screen::Models,
         Screen::Converters,
         Screen::Settings,
@@ -105,17 +104,6 @@ impl Screen {
             Screen::Users => "users",
         }
     }
-
-    /// Sidebar group label.
-    fn group(self) -> &'static str {
-        match self {
-            Screen::Tokens | Screen::Trash | Screen::DeletedProjects | Screen::FileMetadata => {
-                "Workspace"
-            }
-            Screen::Home | Screen::Account | Screen::AccessTokens => "Workspace",
-            _ => "Administration",
-        }
-    }
 }
 
 /// What the sidebar needs to know about the person: computed once from the server state,
@@ -165,12 +153,12 @@ impl Viewer {
         Screen::ALL
             .into_iter()
             .filter(|s| match s {
-                Screen::Tokens => self.git,
                 Screen::DeletedProjects => true,
-                // Trash and File metadata are reached from each project page (no longer duplicated in the global menu).
-                Screen::Trash | Screen::FileMetadata => false,
-                Screen::Models | Screen::Converters | Screen::Settings => self.is_admin,
-                Screen::Home | Screen::Account | Screen::AccessTokens | Screen::Users => false,
+                Screen::Users | Screen::Models | Screen::Converters | Screen::Settings => {
+                    self.is_admin
+                }
+                // Reached from a project page or from the person menu of the top bar.
+                _ => false,
             })
             .collect()
     }
@@ -197,60 +185,71 @@ fn initials(person: &str) -> String {
     if s.is_empty() { "?".to_string() } else { s.to_uppercase() }
 }
 
+fn nav_link(s: Screen, current: Screen) -> String {
+    let mark = if s == current { " class=\"active\" aria-current=\"page\"" } else { "" };
+    format!(
+        "<a href=\"{}\" title=\"{}\"{mark}>{}<span class=\"t\">{}</span></a>",
+        s.href(),
+        s.label(),
+        icon(s.icon()),
+        s.label()
+    )
+}
+
+/// The Administration block: Users, Deleted projects, Models, Document converters, Settings.
 fn sidebar(v: &Viewer, current: Screen) -> String {
-    let mut out = String::new();
-    let mut group = "";
-    for s in v.screens() {
-        if s.group() != group {
-            group = s.group();
-            out.push_str(&format!("<div class=\"nav-label\">{group}</div>"));
-        }
-        let mark = if s == current { " class=\"active\" aria-current=\"page\"" } else { "" };
-        out.push_str(&format!(
-            "<a href=\"{}\" title=\"{}\"{mark}>{}<span class=\"t\">{}</span></a>",
-            s.href(),
-            s.label(),
-            icon(s.icon()),
-            s.label()
+    let links: String = v.screens().into_iter().map(|s| nav_link(s, current)).collect();
+    if links.is_empty() {
+        return String::new();
+    }
+    format!("<div class=\"nav-label\">Administration</div>{links}")
+}
+
+/// The block above it: Projects, the one page every person has.
+fn extra_nav(_v: &Viewer, current: Screen) -> String {
+    format!("<nav class=\"nav extra-nav\">{}</nav>", nav_link(Screen::Home, current))
+}
+
+/// The person menu of the top bar: access tokens, change password, MFA, log out. The first
+/// three open in a modal (`usermenu.js`) and are plain links without script.
+fn person_menu(v: &Viewer) -> String {
+    let who = escape_html(&v.person);
+    let init = escape_html(&initials(&v.person));
+    let mut items = String::new();
+    let item = |href: &str, ico: &str, label: &str, pick: &str| {
+        format!(
+            "<a href=\"{href}\" data-modal=\"{label}\" data-pick=\"{pick}\" role=\"menuitem\">{}<span>{label}</span></a>",
+            icon(ico)
+        )
+    };
+    items.push_str(&item("/app/access-tokens", "key", "Access tokens", ""));
+    if v.git {
+        items.push_str(&item("/app/tokens", "git-branch", "Git tokens", ""));
+    }
+    if v.sign_out.is_some() {
+        items.push_str(&item("/app/account", "lock", "Change password", "account-password"));
+        items.push_str(&item("/app/account", "shield-check", "Add MFA", "account-mfa"));
+    }
+    if let Some(token) = &v.sign_out {
+        items.push_str(&format!(
+            "<div class=\"sep\"></div><form method=\"post\" action=\"/logout\">\
+             <input type=\"hidden\" name=\"csrf_token\" value=\"{}\">\
+             <button type=\"submit\" class=\"danger\" role=\"menuitem\">{}<span>Log out</span></button></form>",
+            escape_html(token),
+            icon("logout")
         ));
     }
-    out
-}
-
-/// The block of the sidebar for the pages of the local accounts: Home, and Users for an
-/// administrator. A block of its own so the seven screens keep their list.
-fn extra_nav(v: &Viewer, current: Screen) -> String {
-    let mut items = vec![Screen::Home, Screen::AccessTokens, Screen::Account];
-    if v.is_admin {
-        items.push(Screen::Users);
-    }
-    let links: String = items
-        .into_iter()
-        .map(|s| {
-            let mark = if s == current { " class=\"active\" aria-current=\"page\"" } else { "" };
-            format!(
-                "<a href=\"{}\" title=\"{}\"{mark}>{}<span class=\"t\">{}</span></a>",
-                s.href(),
-                s.label(),
-                icon(s.icon()),
-                s.label()
-            )
-        })
-        .collect();
-    format!("<nav class=\"nav extra-nav\">{links}</nav>")
-}
-
-/// The sign out form of the top bar, only for a person with a local account.
-fn sign_out(v: &Viewer) -> String {
-    match &v.sign_out {
-        Some(token) => format!(
-            "<form class=\"row\" method=\"post\" action=\"/logout\">\
-             <input type=\"hidden\" name=\"csrf_token\" value=\"{}\">\
-             <button type=\"submit\" class=\"btn sm\">Sign out</button></form>",
-            escape_html(token)
-        ),
-        None => String::new(),
-    }
+    format!(
+        "<div class=\"dd\"><button type=\"button\" class=\"btn ghost\" data-dd aria-haspopup=\"menu\">\
+         <span class=\"avatar sm\">{init}</span><span class=\"small\">{who}</span>{}</button>\
+         <div class=\"menu right\" role=\"menu\">{items}</div></div>\
+         <div class=\"overlay\" id=\"user-modal\"><div class=\"modal lg\">\
+         <div class=\"modal-h\"><h3 id=\"user-modal-title\"></h3>\
+         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">{}</button></div>\
+         <div class=\"modal-b\" id=\"user-modal-body\"></div></div></div>",
+        icon("chevron-down"),
+        icon("x")
+    )
 }
 
 /// A page with no sidebar, for the pages a visitor sees (setup, login): the same head, the
@@ -285,7 +284,6 @@ pub fn notice(message: &str) -> String {
 
 /// The whole document of a screen.
 pub fn page(v: &Viewer, p: Page<'_>) -> String {
-    let who = escape_html(&v.person);
     let title = escape_html(p.title);
     let alert = p.alert.unwrap_or_default();
     format!(
@@ -305,18 +303,18 @@ pub fn page(v: &Viewer, p: Page<'_>) -> String {
          <div class=\"main\"><header class=\"topbar\">\
          <button type=\"button\" class=\"btn icon ghost only-mobile\" data-sidebar-toggle aria-label=\"Open the menu\">{menu}</button>\
          <div class=\"grow\"></div>\
-         <span class=\"row\"><span class=\"avatar sm\">{init}</span><span class=\"small\">{who}</span></span>{sign_out}</header>\n\
+         {person}</header>\n\
          <main class=\"content\"><div class=\"page-head\"><div><h1>{title}</h1></div></div>\n\
          {alert}{body}</main></div></div>\n\
          <script src=\"/app/assets/js/icons-data.js\"></script>\
-         <script src=\"/app/assets/js/icons.js\"></script></body>\n</html>\n",
+         <script src=\"/app/assets/js/icons.js\"></script>\
+         <script src=\"/app/assets/js/usermenu.js\" defer></script></body>\n</html>\n",
         open = "<svg class=\"ico if-open\" aria-hidden=\"true\"><use href=\"#i-panel-left-close\"/></svg>",
         rail = "<svg class=\"ico if-rail\" aria-hidden=\"true\"><use href=\"#i-panel-left-open\"/></svg>",
         menu = icon("menu"),
         nav = sidebar(v, p.screen),
         extra = extra_nav(v, p.screen),
-        sign_out = sign_out(v),
-        init = escape_html(&initials(&v.person)),
+        person = person_menu(v),
         body = p.body,
     )
 }

@@ -457,10 +457,10 @@ pub(super) fn account_html(
         ""
     };
     let body = format!(
-        "{notice}<div class=\"card\"><form method=\"post\" action=\"/app/account\">\
+        "{notice}<div class=\"card\" id=\"account-password\"><form method=\"post\" action=\"/app/account\">\
          <div class=\"card-b col\">{}{}{}{}</div>\
          <div class=\"card-f\"><button type=\"submit\" class=\"btn primary\">Change password</button></div>\
-         </form></div>{mfa}",
+         </form></div><div id=\"account-mfa\">{mfa}</div>",
         hidden("csrf_token", token),
         field(
             "Current password",

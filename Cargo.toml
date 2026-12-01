@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fsa", "crates/core", "crates/agent"]
 
 [workspace.package]
-version = "0.31.3"
+version = "0.32.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
@@ -90,7 +90,7 @@ liblzma = "0.4.9"
 # `.7z` decompression. `sevenz-rust2`, not `sevenz-rust` (DEC-007: the latter has
 # an unmaintained advisory and its repository was deleted). Pinned under 0.21 to
 # stay within this workspace's MSRV (0.21+ requires a newer rustc than 1.94.1).
-sevenz-rust2 = { version = "0.20", features = ["util", "aes256"] }
+sevenz-rust2 = { version = "0.21", features = ["util", "aes256"] }
 # `.rar` decompression (SPEC-0080). A wrapper of RARLAB's UnRAR, whose source licence is
 # non free: it forbids recreating the RAR compression algorithm. Opt in feature only.
 unrar = "0.5.8"

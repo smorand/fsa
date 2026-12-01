@@ -168,7 +168,7 @@ fn e2e_0118_011_member_sees_four_links() {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "bob@t.c", &["mem@t.c"]).await;
         let a = k.get("/app/trash", Some("mem@t.c"), false).await;
-        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
+        assert_eq!(links(&a.body), ["/app/deleted-projects"]);
     });
 }
 
@@ -181,7 +181,7 @@ fn e2e_0118_012_platform_admin_sees_every_screen() {
         assert_eq!(
             links(&a.body),
             [
-                "/app/tokens",
+                "/app/users",
                 "/app/deleted-projects",
                 "/app/models",
                 "/app/converters",
@@ -197,7 +197,7 @@ fn e2e_0118_013_owner_who_is_not_admin_sees_the_member_list() {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "own@t.c", &[]).await;
         let a = k.get("/app/trash", Some("own@t.c"), false).await;
-        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
+        assert_eq!(links(&a.body), ["/app/deleted-projects"]);
     });
 }
 
@@ -220,7 +220,7 @@ fn e2e_0118_015_person_with_no_project_has_no_file_metadata_link() {
     run(async {
         let k = Kit::new("root@t.c", true).await;
         let a = k.get("/app/trash", Some("x@t.c"), false).await;
-        assert_eq!(links(&a.body), ["/app/tokens", "/app/deleted-projects"]);
+        assert_eq!(links(&a.body), ["/app/deleted-projects"]);
     });
 }
 
@@ -241,7 +241,7 @@ fn e2e_0118_019_020_one_current_marker_on_the_screen_shown() {
         let k = Kit::new("root@t.c", true).await;
         k.project("p1", "root@t.c", &[]).await;
         for u in [
-            "/app/tokens",
+            "/app/users",
             "/app/deleted-projects",
             "/app/models",
             "/app/converters",

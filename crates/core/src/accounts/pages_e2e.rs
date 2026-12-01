@@ -166,8 +166,7 @@ async fn e2e_0120_e2e004_cookie_flags_and_the_menu_page() {
         assert_eq!(id.len(), 43, "{line}");
         let home = kit.get("/app/home", &[("Cookie", &session_of(&a))]).await;
         assert_eq!(home.status, StatusCode::OK);
-        for need in
-            ["ann@x.io", "Projects", "Sign out", "href=\"/app/account\"", "Deleted projects"]
+        for need in ["ann@x.io", "Projects", "Log out", "href=\"/app/account\"", "Deleted projects"]
         {
             assert!(home.body.contains(need), "{need}: {}", home.body);
         }
@@ -563,10 +562,10 @@ async fn e2e_0120_e2e015_root_menu_and_sign_out_button() {
     let token = format!("Bearer {}", kit.token("gate@x.io"));
     let home = kit.get("/app/home", &[("Authorization", &token)]).await;
     assert_eq!(home.status, StatusCode::OK, "{}", home.body);
-    assert!(!home.body.contains("Sign out"), "{}", home.body);
+    assert!(!home.body.contains("Log out"), "{}", home.body);
     // A local session shows it on a screen too.
     let trash = kit.get("/app/trash", &[("Cookie", &ann)]).await;
-    assert!(trash.body.contains("Sign out"));
+    assert!(trash.body.contains("Log out"));
 }
 
 /// E2E-016: five wrong current passwords lock the password change.
