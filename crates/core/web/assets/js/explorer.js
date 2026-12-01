@@ -154,6 +154,19 @@
     }
   }
 
+  /* Icon only buttons: the native tooltip (title) appears after about one second of hover. */
+  function ico(name) {
+    return "<svg class=\"ico\" aria-hidden=\"true\"><use href=\"#i-" + name + "\"/></svg>";
+  }
+  function iconLink(href, icon, label) {
+    return "<a class=\"btn icon sm ghost\" href=\"" + escapeHtml(href) + "\" title=\"" + escapeHtml(label) +
+      "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</a>";
+  }
+  function iconBtn(attr, value, icon, label, extra) {
+    return "<button type=\"button\" class=\"btn icon sm" + (extra ? "" : " ghost") + (extra || "") + "\" " + attr + "=\"" + escapeHtml(value) +
+      "\" title=\"" + escapeHtml(label) + "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</button>";
+  }
+
   function renderEntries(entries) {
     if (!tbodyEl) return;
     if (!entries.length) {
@@ -174,21 +187,18 @@
       var downloadHref = isDir
         ? apiUrl("download-zip", "path=" + encFull)
         : apiUrl("download", "path=" + encFull);
-      var metaLink = isDir
-        ? ""
-        : " <a class=\"btn sm\" href=\"/app/file-metadata?mount_id=" + encMount + "&path=" + encFull + "\">Metadata</a>";
       rows += "<tr>" +
         "<td>" + openBtn + "</td>" +
         "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
-        "<td>" +
-          "<a class=\"btn sm\" href=\"" + escapeHtml(downloadHref) + "\">Download</a>" +
-          metaLink +
-          " <button type=\"button\" class=\"btn sm\" data-rename=\"" + escapeHtml(full) + "\">Rename</button>" +
-          " <button type=\"button\" class=\"btn sm\" data-move=\"" + escapeHtml(full) + "\">Move</button>" +
-          " <button type=\"button\" class=\"btn sm\" data-copy=\"" + escapeHtml(full) + "\">Copy</button>" +
-          " <button type=\"button\" class=\"btn sm danger\" data-delete=\"" + escapeHtml(full) + "\" data-dir=\"" + (isDir ? "1" : "0") + "\">Delete</button>" +
-        "</td></tr>";
+        "<td><div class=\"row\">" +
+          iconLink(downloadHref, "download", "Download") +
+          (isDir ? "" : iconLink("/app/file-metadata?mount_id=" + encMount + "&path=" + encFull, "file-text", "File metadata")) +
+          iconBtn("data-rename", full, "edit", "Rename") +
+          iconBtn("data-move", full, "arrow-right", "Move") +
+          iconBtn("data-copy", full, "copy", "Copy") +
+          iconBtn("data-delete", full, "trash", "Delete (to trash)", " danger\" data-dir=\"" + (isDir ? "1" : "0")) +
+        "</div></td></tr>";
     }
     tbodyEl.innerHTML = rows;
   }
@@ -259,8 +269,10 @@
   }
 
   panel.addEventListener("click", async function (ev) {
-    var t = ev.target;
-    if (!t || !t.getAttribute) return;
+    var t = ev.target && ev.target.closest
+      ? ev.target.closest("[data-nav],[data-preview],[data-rename],[data-move],[data-copy],[data-delete]")
+      : null;
+    if (!t) return;
     if (t.hasAttribute("data-nav")) {
       await loadDir(t.getAttribute("data-nav"));
     } else if (t.hasAttribute("data-preview")) {
