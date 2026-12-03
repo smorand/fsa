@@ -84,18 +84,27 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
             escape_html(u.created_at.get(..10).unwrap_or(&u.created_at)),
         ));
     }
-    let body = format!(
-        "<div class=\"card\"><form method=\"post\" action=\"/app/users/create\">\
-         <div class=\"card-b col\">{}\
+    let form = format!(
+        "<form method=\"post\" action=\"/app/users/create\" class=\"col\">{}\
          <div class=\"field\"><label for=\"email\">Email</label>\
-         <input class=\"input\" id=\"email\" name=\"email\" type=\"text\" required></div>\
-         <label><input type=\"checkbox\" name=\"is_admin\"> Administrator</label></div>\
-         <div class=\"card-f\"><button type=\"submit\" class=\"btn primary\">Create user</button></div>\
-         </form></div>\
-         <div class=\"card\"><table class=\"table\"><thead><tr><th>Email</th><th>Role</th>\
-         <th>State</th><th>Password change pending</th><th>Two factor</th><th>Created</th><th></th></tr></thead>\
-         <tbody>{rows}</tbody></table></div>",
+         <input class=\"input\" id=\"email\" name=\"email\" type=\"text\" required>\
+         <span class=\"muted\">The sign in name. A one time password is shown once after creation.</span></div>\
+         <label class=\"check\"><input type=\"checkbox\" name=\"is_admin\"> Administrator</label>\
+         <div><button type=\"submit\" class=\"btn primary\">Create user</button></div></form>",
         hidden("csrf_token", token),
+    );
+    let body = format!(
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Users</h2>{}</div>\
+         <div class=\"card-b\"><table class=\"table\"><thead><tr><th>Email</th><th>Role</th>\
+         <th>State</th><th>Password change pending</th><th>Two factor</th><th>Created</th><th></th></tr></thead>\
+         <tbody>{rows}</tbody></table></div></div>{}",
+        app_shell::modal_trigger(
+            "m-new-user",
+            &format!("{} New user", app_shell::icon("user-plus")),
+            "btn primary",
+            "Create a user"
+        ),
+        app_shell::modal_box("m-new-user", "New user", &form),
     );
     app_shell::page(viewer, Page { screen: Screen::Users, title: "Users", body, alert })
 }
