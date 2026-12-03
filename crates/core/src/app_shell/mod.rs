@@ -269,7 +269,8 @@ pub fn bare(title: &str, body: String, alert: Option<String>) -> String {
          <a class=\"brand\" href=\"/\"><span data-logo></span><span class=\"t\">FSA</span></a>\
          <h1>{title}</h1>\n{alert}{body}</div></div></div>\n\
          <script src=\"/app/assets/js/icons-data.js\"></script>\
-         <script src=\"/app/assets/js/icons.js\"></script></body>\n</html>\n"
+         <script src=\"/app/assets/js/icons.js\"></script>\
+         <script src=\"/app/assets/js/usermenu.js\" defer></script></body>\n</html>\n"
     )
 }
 
