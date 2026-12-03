@@ -292,15 +292,10 @@ fn render_field(
     let def_val = field_meta::get_path(defaults, spec.path);
     let def_text =
         if spec.kind == FieldKind::Secret { "unset".to_string() } else { fmt_default(def_val) };
-    let helper = format!(
-        "<details class=\"helper\"><summary>(i)</summary><p class=\"muted\">{}</p></details>",
-        escape_html(spec.helper)
-    );
+    let helper = app_shell::tip(&format!("{} Setting: {}.", spec.helper, spec.path));
     let label_html = format!(
-        "<div class=\"row\"><label for=\"{id}\"><strong>{}</strong>{unit} \
-         <span class=\"muted\">({})</span></label>{helper}</div>",
+        "<div class=\"label-row\"><label for=\"{id}\"><strong>{}</strong>{unit}</label>{helper}</div>",
         escape_html(spec.label),
-        escape_html(spec.path),
     );
     let control = match spec.kind {
         FieldKind::Bool => {
@@ -459,16 +454,14 @@ fn page(
             ("applied", "<span class=\"badge success\">applied</span>")
         };
         tabs.push_str(&format!(
-            "<div class=\"row\">\
-             <button type=\"button\" class=\"tab{active}\" data-tab=\"s-{name}\" title=\"{state_label}\">\
-             <span class=\"{dot}\" title=\"{state_label}\" aria-label=\"{state_label}\"></span>\
-             <span>{title}</span></button>\
-             <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">{summary}</p></details>\
-             </div>",
-            dot = state.dot_class(),
-            state_label = state.label(),
+            "<div class=\"tab-row\">\
+             <button type=\"button\" class=\"tab{active}\" data-tab=\"s-{name}\">\
+             <svg class=\"ico {state_class}\" aria-hidden=\"true\"><use href=\"#i-{ico}\"/></svg>\
+             <span>{title}</span></button>{tip}</div>",
+            state_class = state.icon_class(),
+            ico = meta.icon,
             title = escape_html(meta.title),
-            summary = escape_html(meta.summary),
+            tip = app_shell::tip(&format!("{} Status: {}.", meta.summary, state.label())),
         ));
         let defaults = section_json(&default_cfg, raw_name);
         let secrets_map = sec["secrets"].as_object();
@@ -487,7 +480,7 @@ fn page(
         };
         let panel = format!(
             "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
-             <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2><span class=\"muted\">({name})</span>{restart_badge}</div>\
+             <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2>{restart_badge}</div>\
              <div class=\"card-b col\">\n\
              <p class=\"muted\">{}</p>\n\
              <p class=\"muted\">Source: {} ({restart_text})</p>\n\

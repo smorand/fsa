@@ -381,15 +381,18 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         )
     };
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h row\"><h2>Converters</h2>\
-         <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {{document}} in its command; an HTTP service receives the file by POST and its secret is stored encrypted.</p></details>{}</div><div class=\"card-b\">{list}</div></div>\n{boxes}{}",
-        app_shell::modal_trigger(
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Converters</h2>{tip}{trigger}</div>\
+         <div class=\"card-b\">{list}</div></div>\n{boxes}{modal}",
+        tip = app_shell::tip(
+            "One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {document} in its command; an HTTP service receives the file by POST and its secret is stored encrypted."
+        ),
+        trigger = app_shell::modal_trigger(
             "m-new-converter",
             &format!("{} New converter", app_shell::icon("plus")),
             "btn primary",
             "Add a document converter"
         ),
-        app_shell::modal_box("m-new-converter", "New converter", &new_form(&csrf)),
+        modal = app_shell::modal_box("m-new-converter", "New converter", &new_form(&csrf)),
     ));
 
     // The projects that have their own converter.

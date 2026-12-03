@@ -251,7 +251,7 @@ async fn e2e_0125_e2e001_settings_screen_renders_typed_forms_helpers_defaults_an
     assert_eq!(st, StatusCode::OK, "{html}");
     for needle in [
         "First run setup guide",
-        "<summary>(i)</summary>",
+        "class=\"tip\"",
         "name=\"f.max_read_lines\"",
         "name=\"f.read_guard\"",
         "name=\"f.safe_search\"",
@@ -386,7 +386,7 @@ async fn e2e_0125_e2e003_models_and_converters_screens_render_helpers() {
             send_http(&app, Method::GET, path, &[("Cookie", &adm), ("Accept", "text/html")], "")
                 .await;
         assert_eq!(st, StatusCode::OK, "{path}: {html}");
-        assert!(html.contains("<summary>(i)</summary>"), "{path} missing (i) helpers");
+        assert!(html.contains("class=\"tip\""), "{path} missing (i) helpers");
     }
 }
 
@@ -491,9 +491,9 @@ async fn e2e_0125_e2e004_branding_fsa_settings_labels_dots_and_remote_probes() {
     assert_eq!(st, StatusCode::OK);
     assert!(html.contains("<span class=\"t\">FSA</span>"));
     assert!(html.contains("<title>Settings · FSA</title>"));
-    assert!(html.contains("Safety &amp; Quotas"));
-    assert!(html.contains("Search &amp; Indexing"));
-    assert!(html.contains("class=\"dot"));
+    assert!(html.contains(">Safety<"));
+    assert!(html.contains(">Search<"));
+    assert!(html.contains("st-on"));
     assert!(html.contains("/app/settings/test"));
 
     // 2. Document converters screen uses new title and explains what converters are.

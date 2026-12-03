@@ -322,9 +322,13 @@ fn page(
     let mut out = String::new();
     let mut n = 0usize;
     // Defaults.
-    out.push_str("<div class=\"card\"><div class=\"card-h\"><h2>Defaults</h2>\
-                  <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">Platform default text embedding and reranker models used by search and indexing unless a project sets its own indexing profile. Changing dimensions requires recalculating vectors.</p></details></div>\
-                  <div class=\"table-wrap\"><table><tbody>\n");
+    out.push_str(&format!(
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Defaults</h2>{}</div>\
+         <div class=\"table-wrap\"><table><tbody>\n",
+        app_shell::tip(
+            "Platform default text embedding and reranker models used by search and indexing unless a project sets its own indexing profile. Changing dimensions requires recalculating vectors."
+        )
+    ));
     for kind in ["text_embedding", "reranker"] {
         let d = &defaults[kind];
         let who = if d.is_null() { "none".to_string() } else { text(d, "name") };

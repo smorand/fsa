@@ -27,6 +27,15 @@ impl SectionState {
         }
     }
 
+    /// The CSS class that tints the section icon: green, orange or grey.
+    pub fn icon_class(self) -> &'static str {
+        match self {
+            Self::Enabled => "st-on",
+            Self::Partial => "st-part",
+            Self::Disabled => "st-off",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Enabled => "Enabled",
@@ -40,6 +49,8 @@ impl SectionState {
 pub struct SectionMeta {
     pub section: &'static str,
     pub title: &'static str,
+    /// The icon of the section (an id of the sprite), tinted by its state.
+    pub icon: &'static str,
     pub summary: &'static str,
     pub testable: bool,
 }
@@ -47,85 +58,99 @@ pub struct SectionMeta {
 pub const SECTIONS_META: &[SectionMeta] = &[
     SectionMeta {
         section: "safety",
-        title: "Safety & Quotas",
+        title: "Safety",
+        icon: "shield-check",
         summary: "Session write limits, trash folder, read before edit guard, hard delete policy, auto purge schedule and diff size caps.",
         testable: false,
     },
     SectionMeta {
         section: "api",
         title: "REST API",
+        icon: "globe",
         summary: "Enable or disable the /api/fs REST data plane, OpenAPI spec and browser file explorer backend.",
         testable: false,
     },
     SectionMeta {
         section: "extract",
-        title: "Text & OCR Extraction",
+        title: "OCR",
+        icon: "eye",
         summary: "Configure the vision OCR provider, endpoint, model and prompt used to transcribe scanned images.",
         testable: true,
     },
     SectionMeta {
         section: "doc",
-        title: "Document Export (Pandoc)",
+        title: "Pandoc",
+        icon: "file-text",
         summary: "Enable optional DOCX/PPTX generation tools and configure the Pandoc executable path and timeout.",
         testable: false,
     },
     SectionMeta {
         section: "sqlite",
-        title: "SQLite Query Tools",
+        title: "SQLite",
+        icon: "database",
         summary: "Enable optional read only SQL query tools over SQLite files inside projects, row caps and timeouts.",
         testable: false,
     },
     SectionMeta {
         section: "db",
-        title: "Tabular Data Tools",
+        title: "Tabular data",
+        icon: "table",
         summary: "Enable optional SQL query tools over CSV, Parquet and JSON files, row limits and max file size.",
         testable: false,
     },
     SectionMeta {
         section: "doc_service",
-        title: "Document Service (Legacy)",
+        title: "Doc service",
+        icon: "layers",
         summary: "Fallback CLI or HTTP converter used only when no Document converter is configured in /app/converters.",
         testable: true,
     },
     SectionMeta {
         section: "search",
-        title: "Search & Indexing",
+        title: "Search",
+        icon: "search",
         summary: "Enable BM25/RAG search, default mode, embeddings fallback, Cohere/Jina reranking toggle, settle delay and chunking defaults.",
         testable: true,
     },
     SectionMeta {
         section: "git",
-        title: "Git Server & Remotes",
+        title: "Git",
+        icon: "git-branch",
         summary: "Enable Git over HTTP and git.* MCP tools, pack size limits, OAuth clients and declared Git remote hosts.",
         testable: false,
     },
     SectionMeta {
         section: "web",
-        title: "Web Search & Fetch",
+        title: "Web",
+        icon: "network",
         summary: "Enable web search and fetch tools, safe search level, timeouts and SSRF allow/block host lists.",
         testable: false,
     },
     SectionMeta {
         section: "context7",
-        title: "Context7 Docs",
+        title: "Context7",
+        icon: "book",
         summary: "Enable Context7 library documentation lookup tools, API base URL and request timeout.",
         testable: true,
     },
     SectionMeta {
         section: "server",
-        title: "HTTP Server & MCP",
+        title: "Server",
+        icon: "server",
         summary: "Bind host, listen port, MCP mount path and public base URL used for cookies and export links.",
         testable: false,
     },
     SectionMeta {
         section: "auth",
-        title: "Authentication & Access",
+        title: "Access",
+        icon: "key",
         summary: "Static administrators, mandatory MFA policy, self service project creation toggle and external JWT verification keys.",
         testable: false,
     },
     SectionMeta {
         section: "infra",
-        title: "Storage Backends",
+        title: "Storage",
+        icon: "cloud",
         summary: "Metadata, blob (local/S3/MinIO), Git index and OAuth store backends, connection pools and encrypted DSNs.",
         testable: false,
     },
@@ -135,6 +160,7 @@ pub fn section_meta(section: &str) -> SectionMeta {
     SECTIONS_META.iter().copied().find(|m| m.section == section).unwrap_or(SectionMeta {
         section: "",
         title: "Settings",
+        icon: "settings",
         summary: "Server configuration section.",
         testable: false,
     })

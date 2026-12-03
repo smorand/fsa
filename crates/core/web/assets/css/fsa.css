@@ -1,0 +1,16 @@
+/* FSA additions to the design: information bubbles, settings navigation. Ours, not synced. */
+.tip{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--primary-soft);color:var(--primary-text);cursor:help;flex:none;margin-left:6px;vertical-align:middle}
+.tip .ico{width:14px;height:14px}
+.tip:focus-visible{outline:2px solid var(--primary-text);outline-offset:2px}
+.tip-bubble{position:fixed;z-index:400;max-width:320px;padding:12px 16px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow-3);font:15px/1.4 var(--font);pointer-events:none;text-align:left;white-space:normal}
+.label-row{display:flex;align-items:center;justify-content:flex-start;text-align:left}
+.label-row label{margin:0}
+.vtabs .tabs{align-items:stretch}
+.tab-row{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.tab-row .tab{flex:1;justify-content:flex-start;text-align:left;width:100%}
+.vtabs .tab-row .tab{padding:10px 12px}
+.tab .ico{width:18px;height:18px;flex:none}
+.ico.st-on{color:var(--success)}
+.ico.st-part{color:var(--warning)}
+.ico.st-off{color:var(--text-faint)}
+.tab.active .ico.st-on{color:var(--success)}

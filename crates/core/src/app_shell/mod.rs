@@ -263,6 +263,7 @@ pub fn bare(title: &str, body: String, alert: Option<String>) -> String {
          <title>{title} · FSA</title>\
          <link rel=\"stylesheet\" href=\"/app/assets/css/tokens.css\">\
          <link rel=\"stylesheet\" href=\"/app/assets/css/app.css\">\
+         <link rel=\"stylesheet\" href=\"/app/assets/css/fsa.css\">\
          <script src=\"/app/assets/js/app.js\"></script>\
          <noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css\"></noscript></head>\n<body>\n\
          <div class=\"auth-center\"><div class=\"card\"><div class=\"col\">\
@@ -270,7 +271,8 @@ pub fn bare(title: &str, body: String, alert: Option<String>) -> String {
          <h1>{title}</h1>\n{alert}{body}</div></div></div>\n\
          <script src=\"/app/assets/js/icons-data.js\"></script>\
          <script src=\"/app/assets/js/icons.js\"></script>\
-         <script src=\"/app/assets/js/usermenu.js\" defer></script></body>\n</html>\n"
+         <script src=\"/app/assets/js/usermenu.js\" defer></script>\
+         <script src=\"/app/assets/js/tips.js\" defer></script></body>\n</html>\n"
     )
 }
 
@@ -293,6 +295,7 @@ pub fn page(v: &Viewer, p: Page<'_>) -> String {
          <title>{title} · FSA</title>\
          <link rel=\"stylesheet\" href=\"/app/assets/css/tokens.css\">\
          <link rel=\"stylesheet\" href=\"/app/assets/css/app.css\">\
+         <link rel=\"stylesheet\" href=\"/app/assets/css/fsa.css\">\
          <script src=\"/app/assets/js/app.js\"></script>\
          <noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css\"></noscript></head>\n<body>\n\
          <div class=\"shell\"><div class=\"side-backdrop\" data-sidebar-toggle></div>\
@@ -309,7 +312,8 @@ pub fn page(v: &Viewer, p: Page<'_>) -> String {
          {alert}{body}</main></div></div>\n\
          <script src=\"/app/assets/js/icons-data.js\"></script>\
          <script src=\"/app/assets/js/icons.js\"></script>\
-         <script src=\"/app/assets/js/usermenu.js\" defer></script></body>\n</html>\n",
+         <script src=\"/app/assets/js/usermenu.js\" defer></script>\
+         <script src=\"/app/assets/js/tips.js\" defer></script></body>\n</html>\n",
         open = "<svg class=\"ico if-open\" aria-hidden=\"true\"><use href=\"#i-panel-left-close\"/></svg>",
         rail = "<svg class=\"ico if-rail\" aria-hidden=\"true\"><use href=\"#i-panel-left-open\"/></svg>",
         menu = icon("menu"),
@@ -323,6 +327,15 @@ pub fn page(v: &Viewer, p: Page<'_>) -> String {
 /// A page answer with a status.
 pub fn html(status: StatusCode, body: String) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+}
+
+/// An information icon: after a second of hover (or focus) a bubble shows `text` (`tips.js`).
+pub fn tip(text: &str) -> String {
+    let t = escape_html(text);
+    format!(
+        "<span class=\"tip\" tabindex=\"0\" role=\"img\" data-tip=\"{t}\" aria-label=\"{t}\">{}</span>",
+        icon("info")
+    )
 }
 
 /// A button that opens the modal `id` (see [`modal_box`]). `label` is HTML built by the caller,
