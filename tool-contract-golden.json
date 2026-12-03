@@ -3161,6 +3161,33 @@
       }
     },
     {
+      "name": "fs.trash_delete",
+      "description": "Permanently delete a trashed file or directory subtree (needs safety.allow_hard_delete).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mount_id": {
+            "description": "Project/volume id the operation targets.",
+            "type": "string"
+          },
+          "trash_path": {
+            "description": "The trashed entry's current path (as returned by `fs.trash_list`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mount_id",
+          "trash_path"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "fs.trash_list",
       "description": "List trashed files, paginated and filterable by original path prefix.",
       "inputSchema": {

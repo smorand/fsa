@@ -524,8 +524,9 @@ pub(crate) async fn nothing_left(f: &Fixture, doc: &str, companion_before: Optio
     let c = f.state.stores.client(MOUNT).await.unwrap();
     match companion_before {
         None => {
-            let listing =
-                crate::core::fs_ops::list_dir(&c, "/docs", true, "name", false).await.unwrap();
+            let listing = crate::core::fs_ops::list_dir(&c, "/docs", true, "name", false, None)
+                .await
+                .unwrap();
             let name = |p: &str| format!("\"{}\"", p.rsplit('/').next().unwrap());
             assert!(listing.to_string().contains(&name(doc)), "{listing}");
             assert!(!listing.to_string().contains(&name(&md)), "{listing}");

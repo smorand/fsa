@@ -285,15 +285,18 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{}\">", escape_html(token));
     let mut out = String::from(
         "<div class=\"card\"><div class=\"card-b\"><p class=\"muted\">\
-         Document converters turn binary files (PDF, Word, PowerPoint, audio, video) into structured Markdown \
-         with extracted images, OCR text, tables and headings. Configure a local CLI program (such as \
-         <code>doc-convert</code>) or an HTTP conversion API, then set a platform default or per project override.\
+         A document converter turns a binary file (PDF, Word, PowerPoint, audio, video) into Markdown \
+         with its images, OCR text, tables and headings, so it can be read and searched. \
+         A converter is either a <strong>program</strong> run on this machine (such as <code>doc-convert</code>) \
+         or an <strong>HTTP service</strong>. The <strong>default</strong> converter is used by every project \
+         that does not choose its own, in its Settings tab or when it is created.\
          </p></div></div>\n",
     );
+    let default_id = rows.default["converter_id"].as_str().unwrap_or_default().to_string();
     let who = if rows.default.is_null() { "none".to_string() } else { text(&rows.default, "name") };
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>Default</h2></div><div class=\"card-b row\"><span data-default=\"converter\">{who}</span>{}</div></div>\n\
-         <h2>Converters</h2>\n",
+        "<div class=\"card\"><div class=\"card-h\"><h2>Default converter</h2></div><div class=\"card-b row\">\
+         <span data-default=\"converter\">{who}</span>{}</div></div>\n",
         app_shell::confirm(
             "m-default-clear",
             "Clear",
@@ -303,27 +306,94 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
             &csrf
         )
     ));
-    if rows.converters.is_empty() {
-        out.push_str(&app_shell::empty_state(
-            "layers",
-            "No converter",
-            "Create a converter below to convert documents.",
+
+    // The list: one line per converter, the actions as icons with a tooltip.
+    let mut boxes = String::new();
+    let mut table = String::new();
+    for c in &rows.converters {
+        let id = text(c, "converter_id");
+        let http = c["form"] == "http";
+        let kind = if http { "HTTP service" } else { "Program" };
+        let target = if http {
+            text(c, "url")
+        } else {
+            escape_html(&list_of(c, "command").first().cloned().unwrap_or_default())
+        };
+        let secret = if http {
+            if c["has_secret"].as_bool() == Some(true) { " Secret stored" } else { " No secret" }
+        } else {
+            ""
+        };
+        let is_default = c["converter_id"].as_str() == Some(default_id.as_str());
+        let default_cell = if is_default {
+            "<span class=\"badge success\">default</span>".to_string()
+        } else {
+            format!(
+                "<form method=\"post\" action=\"/app/converters/default/set\" class=\"inline\">{csrf}\
+                 <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">\
+                 <button type=\"submit\" class=\"btn sm\">Make default</button></form>"
+            )
+        };
+        let edit_id = format!("m-edit-{id}");
+        let test_form = format!(
+            "<form method=\"post\" action=\"/app/converters/converter/test\" class=\"inline\">{csrf}\
+             <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">\
+             <button type=\"submit\" class=\"btn icon sm ghost\" title=\"Test this converter\" aria-label=\"Test this converter\">{}</button></form>",
+            app_shell::icon("play")
+        );
+        let edit_button = app_shell::modal_trigger(
+            &edit_id,
+            &app_shell::icon("edit"),
+            "btn icon sm ghost",
+            "Edit this converter",
+        );
+        let delete_button = app_shell::confirm(
+            &format!("m-converter-{id}"),
+            "Delete",
+            "Delete this converter?",
+            &format!("The converter {} is deleted.", c["name"].as_str().unwrap_or_default()),
+            "/app/converters/converter/delete",
+            &format!("{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\">"),
+        );
+        table.push_str(&format!(
+            "<tr data-converter=\"{id}\"><td><strong>{}</strong></td><td>{kind}</td>\
+             <td><code>{target}</code><span class=\"muted\">{secret}</span></td>\
+             <td>{}</td><td>{default_cell}</td><td><div class=\"row\">{test_form}{edit_button}{delete_button}</div></td></tr>\n",
+            text(c, "name"),
+            escape_html(&list_of(c, "extensions").join(", ")),
+        ));
+        boxes.push_str(&app_shell::modal_box(
+            &edit_id,
+            &format!("Edit {}", c["name"].as_str().unwrap_or_default()),
+            &edit_form(&csrf, c),
         ));
     }
-    for c in &rows.converters {
-        converter_section(&mut out, &csrf, c);
-    }
+    let list = if rows.converters.is_empty() {
+        app_shell::empty_state(
+            "layers",
+            "No converter yet",
+            "Add one with the button above, then make it the default.",
+        )
+    } else {
+        format!(
+            "<div class=\"table-wrap\"><table><thead><tr><th>Name</th><th>Type</th><th>Command or URL</th>\
+             <th>Extensions</th><th>Default</th><th>Actions</th></tr></thead><tbody>{table}</tbody></table></div>"
+        )
+    };
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>New converter</h2>\
-         <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">Register a CLI program (with {{document}} and optional {{outdir}}) or an HTTP endpoint converting Office/PDF files to Markdown. Secrets are stored encrypted and never displayed again; HTTP converters never follow redirects.</p></details></div>\
-         <div class=\"card-b\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
-         <input class=\"input\" name=\"name\"><select class=\"select\" name=\"form\"><option>program</option><option>http</option></select>\
-         <textarea class=\"textarea\" name=\"command\"></textarea><input class=\"input\" name=\"url\"><input class=\"input\" name=\"auth_header\">\
-         <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">\
-         <input class=\"input\" name=\"file_field\"><input class=\"input\" name=\"response_field\"><input class=\"input\" name=\"extensions\">\
-         <input class=\"input\" name=\"max_input_bytes\"><input class=\"input\" name=\"timeout_seconds\">\
-         <button type=\"submit\" class=\"btn primary\">Create converter</button></form></div></div>\n<h2>Projects</h2>\n<ul>\n"
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Converters</h2>\
+         <details class=\"helper\"><summary>(i)</summary><p class=\"muted\">One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {{document}} in its command; an HTTP service receives the file by POST and its secret is stored encrypted.</p></details>{}</div><div class=\"card-b\">{list}</div></div>\n{boxes}{}",
+        app_shell::modal_trigger(
+            "m-new-converter",
+            &format!("{} New converter", app_shell::icon("plus")),
+            "btn primary",
+            "Add a document converter"
+        ),
+        app_shell::modal_box("m-new-converter", "New converter", &new_form(&csrf)),
     ));
+
+    // The projects that have their own converter.
+    out.push_str("<div class=\"card\"><div class=\"card-h\"><h2>Projects with their own converter</h2></div><div class=\"card-b col\"><ul>\n");
     for (id, c) in &rows.projects {
         let pid = escape_html(id);
         out.push_str(&format!(
@@ -340,8 +410,8 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         ));
     }
     out.push_str(&format!(
-        "</ul>\n<form method=\"post\" action=\"/app/converters/project/set\">{csrf}\
-         <input class=\"input\" name=\"project_id\"><select class=\"select\" name=\"converter_id\">"
+        "</ul>\n<form method=\"post\" action=\"/app/converters/project/set\" class=\"row\">{csrf}\
+         <input class=\"input\" name=\"project_id\" placeholder=\"project id\"><select class=\"select\" name=\"converter_id\">"
     ));
     for c in &rows.converters {
         out.push_str(&format!(
@@ -351,7 +421,7 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         ));
     }
     out.push_str(
-        "</select><button type=\"submit\" class=\"btn\">Set project converter</button></form>\n",
+        "</select><button type=\"submit\" class=\"btn\">Set project converter</button></form></div></div>\n",
     );
     out.push_str("<div class=\"card\"><div class=\"card-h\"><h2>Latest changes</h2></div><div class=\"table-wrap\"><table>\n<tbody>\n");
     for c in &rows.changes {
@@ -372,58 +442,174 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
     )
 }
 
-/// One converter: its summary, its edit form (the fields of its own form
-/// only), delete and make default.
-fn converter_section(out: &mut String, csrf: &str, c: &Value) {
+/// A labelled field of the converter forms.
+fn lab(label: &str, hint: &str, control: &str) -> String {
+    format!(
+        "<div class=\"field\"><label>{}</label>{control}<span class=\"muted\">{}</span></div>",
+        escape_html(label),
+        escape_html(hint)
+    )
+}
+
+/// The fields the two kinds share.
+fn common_fields(ext: &str, max: &str, timeout: &str) -> String {
+    format!(
+        "{}{}{}",
+        lab(
+            "File extensions",
+            "Only these file types are converted, separated by commas (empty: the converter decides).",
+            &format!(
+                "<input class=\"input\" name=\"extensions\" value=\"{}\" placeholder=\"pdf, docx, pptx\">",
+                escape_html(ext)
+            ),
+        ),
+        lab(
+            "Size limit (bytes)",
+            "Largest file sent and largest answer accepted.",
+            &format!(
+                "<input class=\"input\" name=\"max_input_bytes\" value=\"{}\" placeholder=\"536870912\">",
+                escape_html(max)
+            ),
+        ),
+        lab(
+            "Timeout (seconds)",
+            "A conversion running longer is stopped.",
+            &format!(
+                "<input class=\"input\" name=\"timeout_seconds\" value=\"{}\" placeholder=\"900\">",
+                escape_html(timeout)
+            ),
+        ),
+    )
+}
+
+fn program_fields(name: &str, command: &str) -> String {
+    format!(
+        "{}{}",
+        lab(
+            "Name",
+            "How the converter is called in lists.",
+            &format!(
+                "<input class=\"input\" name=\"name\" value=\"{}\" required placeholder=\"Docling local\">",
+                escape_html(name)
+            ),
+        ),
+        lab(
+            "Command, one word per line",
+            "Use {document} for the file and, if the program writes files, {outdir} for the output folder.",
+            &format!(
+                "<textarea class=\"textarea\" name=\"command\" rows=\"5\" placeholder=\"doc-convert\n--quiet\n-o\n{{outdir}}\n{{document}}\">{}</textarea>",
+                escape_html(command)
+            ),
+        ),
+    )
+}
+
+fn http_fields(
+    name: &str,
+    url: &str,
+    header: &str,
+    file_field: &str,
+    response_field: &str,
+    edit: bool,
+) -> String {
+    format!(
+        "{}{}{}{}{}{}",
+        lab(
+            "Name",
+            "How the converter is called in lists.",
+            &format!(
+                "<input class=\"input\" name=\"name\" value=\"{}\" required placeholder=\"Docling service\">",
+                escape_html(name)
+            ),
+        ),
+        lab(
+            "URL",
+            "The service that receives the file (POST, multipart). Redirects are never followed.",
+            &format!(
+                "<input class=\"input\" name=\"url\" value=\"{}\" placeholder=\"https://convert.example.com/v1/convert\">",
+                escape_html(url)
+            ),
+        ),
+        lab(
+            "Authentication header",
+            "Header that carries the secret, usually Authorization.",
+            &format!(
+                "<input class=\"input\" name=\"auth_header\" value=\"{}\" placeholder=\"Authorization\">",
+                escape_html(header)
+            ),
+        ),
+        lab(
+            "Secret",
+            "Stored encrypted and never shown again. Leave empty to keep the stored one.",
+            "<input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">",
+        ) + &if edit {
+            "<label class=\"check\"><input type=\"checkbox\" name=\"clear_secret\"> Clear the stored secret</label>".to_string()
+        } else {
+            String::new()
+        },
+        lab(
+            "Name of the file field",
+            "Form field that carries the file (default file).",
+            &format!(
+                "<input class=\"input\" name=\"file_field\" value=\"{}\" placeholder=\"file\">",
+                escape_html(file_field)
+            ),
+        ),
+        lab(
+            "JSON field with the Markdown",
+            "Only when the service answers JSON that is not the standard bundle.",
+            &format!(
+                "<input class=\"input\" name=\"response_field\" value=\"{}\">",
+                escape_html(response_field)
+            ),
+        ),
+    )
+}
+
+/// The new converter form: one tab per kind, each its own form.
+fn new_form(csrf: &str) -> String {
+    format!(
+        "<div class=\"tabs\" data-tabs=\"nc\">\
+         <button type=\"button\" class=\"tab active\" data-tab=\"nc-program\">Program</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"nc-http\">HTTP service</button></div>\
+         <div id=\"nc\">\
+         <section class=\"panel active\" id=\"nc-program\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
+         <input type=\"hidden\" name=\"form\" value=\"program\">{}{}\
+         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section>\
+         <section class=\"panel\" id=\"nc-http\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
+         <input type=\"hidden\" name=\"form\" value=\"http\">{}{}\
+         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section></div>",
+        program_fields("", ""),
+        common_fields("", "", ""),
+        http_fields("", "", "", "", "", false),
+        common_fields("", "", ""),
+    )
+}
+
+/// The edit form of one converter: the fields of its own kind.
+fn edit_form(csrf: &str, c: &Value) -> String {
     let id = text(c, "converter_id");
     let http = c["form"] == "http";
-    let secret = if http {
-        if c["has_secret"].as_bool() == Some(true) { " Secret stored" } else { " No secret" }
+    let kind_fields = if http {
+        http_fields(
+            c["name"].as_str().unwrap_or_default(),
+            c["url"].as_str().unwrap_or_default(),
+            c["auth_header"].as_str().unwrap_or_default(),
+            c["file_field"].as_str().unwrap_or_default(),
+            c["response_field"].as_str().unwrap_or_default(),
+            true,
+        )
     } else {
-        ""
+        program_fields(c["name"].as_str().unwrap_or_default(), &list_of(c, "command").join("\n"))
     };
-    out.push_str(&format!(
-        "<section class=\"card\" data-converter=\"{id}\">\n<div class=\"card-h\"><h3>{}</h3></div><div class=\"card-b col\"><p class=\"muted\">{}{secret}</p>\n\
-         <form class=\"col\" method=\"post\" action=\"/app/converters/converter/update\">{csrf}\
-         <input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><input class=\"input\" name=\"name\" value=\"{}\">",
-        text(c, "name"),
-        text(c, "form"),
-        text(c, "name"),
-    ));
-    if http {
-        out.push_str(&format!(
-            "<input class=\"input\" name=\"url\" value=\"{}\"><input class=\"input\" name=\"auth_header\" value=\"{}\">\
-             <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">\
-             <label><input type=\"checkbox\" name=\"clear_secret\">Clear the secret</label>\
-             <input class=\"input\" name=\"file_field\" value=\"{}\"><input class=\"input\" name=\"response_field\" value=\"{}\">",
-            text(c, "url"),
-            text(c, "auth_header"),
-            text(c, "file_field"),
-            text(c, "response_field"),
-        ));
-    } else {
-        out.push_str(&format!(
-            "<textarea class=\"textarea\" name=\"command\">{}</textarea>",
-            escape_html(&list_of(c, "command").join("\n"))
-        ));
-    }
-    out.push_str(&format!(
-        "<input class=\"input\" name=\"extensions\" value=\"{}\"><input class=\"input\" name=\"max_input_bytes\" value=\"{}\">\
-         <input class=\"input\" name=\"timeout_seconds\" value=\"{}\"><div class=\"row\"><button type=\"submit\" class=\"btn\">Save</button></div></form>\n\
-         <div class=\"row\">\
-         <form method=\"post\" action=\"/app/converters/converter/test\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><button type=\"submit\" class=\"btn sm\">Test</button></form>\
-         <form method=\"post\" action=\"/app/converters/default/set\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\"><button type=\"submit\" class=\"btn sm\">Make default</button></form>\
-         {delete}</div>\n</div></section>\n",
-        escape_html(&list_of(c, "extensions").join(", ")),
-        c["max_input_bytes"],
-        c["timeout_seconds"],
-        delete = app_shell::confirm(
-            &format!("m-converter-{id}"),
-            "Delete converter",
-            "Delete this converter?",
-            &format!("The converter {} is deleted.", c["name"].as_str().unwrap_or_default()),
-            "/app/converters/converter/delete",
-            &format!("{csrf}<input type=\"hidden\" name=\"converter_id\" value=\"{id}\">"),
+    format!(
+        "<form class=\"col\" method=\"post\" action=\"/app/converters/converter/update\">{csrf}\
+         <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">{kind_fields}{}\
+         <div><button type=\"submit\" class=\"btn primary\">Save</button></div></form>",
+        common_fields(
+            &list_of(c, "extensions").join(", "),
+            &c["max_input_bytes"].to_string(),
+            &c["timeout_seconds"].to_string(),
         ),
-    ));
+    )
 }

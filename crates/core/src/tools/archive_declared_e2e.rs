@@ -43,7 +43,7 @@ async fn e2e_0085_sec_001_size_of_2_63_against_the_storage_lim() {
     let noa = add_second_member(&f).await;
     f.state.authorize(MOUNT, noa).await.unwrap();
     let c = f.state.stores.client(MOUNT).await.unwrap();
-    let listing = fs_ops::list_dir(&c, "/uploads", true, "name", false).await.unwrap();
+    let listing = fs_ops::list_dir(&c, "/uploads", true, "name", false, None).await.unwrap();
     assert!(!listing.to_string().contains("\"free\""), "{listing}");
     assert!(!exists(&f, "/uploads/free/free.bin").await);
 }

@@ -825,11 +825,11 @@ async fn e2e_0105_023_reading_the_old_path_after_a_trash() {
     ] {
         assert!(err.contains(&format!("ERR_NOT_FOUND: not a file: {DOC}")), "{err}");
     }
-    // Readable only after the restore: at the trash location it is refused.
-    assert_no_artifacts(&server, &t).await;
+    // Readable only after the restore: the trash location is reserved, so it is refused
+    // (declared change of E2E-023: it used to answer "document not extracted").
     let a = ListTablesArgs { mount_id: MOUNT.into(), path: t.clone(), marker: None };
     let err = err_text(server.fs_list_tables(Parameters(a)).await);
-    assert!(err.contains("ERR_NOT_FOUND: No artifacts: document not extracted"), "{err}");
+    assert!(err.contains("reserved for the trash"), "{err}");
 }
 
 #[tokio::test]
@@ -993,6 +993,11 @@ async fn hard_delete(
     path: &str,
     recursive: bool,
 ) -> Result<CallToolResult, rmcp::ErrorData> {
+    // A trashed entry leaves the reserved trash folder through its own tool.
+    if path.starts_with("/.mcp_trash/") {
+        let a = TrashRestoreArgs { mount_id: MOUNT.into(), trash_path: path.into() };
+        return server.fs_trash_delete(Parameters(a)).await;
+    }
     let a = DeleteArgs { mount_id: MOUNT.into(), path: path.into(), recursive, trash: false };
     server.fs_delete(Parameters(a)).await
 }

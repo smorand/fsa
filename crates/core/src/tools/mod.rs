@@ -485,6 +485,7 @@ mod tests {
         "fs.write_docx",
         "fs.documentize",
         "fs.trash_list",
+        "fs.trash_delete",
         "fs.trash_restore",
         "fs.export_zip",
         "fs.extract_archive",
@@ -513,7 +514,7 @@ mod tests {
         // SPEC-0100 fs.recalculate, 50 with SPEC-0101 fs.list_chunk_sets,
         // fs.list_chunks and fs.get_chunk, 52 with fs.create_chunk_set and
         // fs.delete_chunk_set, 53 with SPEC-0104 fs.get_document_structure, 54 with SPEC-0108 fs.get_vectors.
-        assert_eq!(reg.len(), 54);
+        assert_eq!(reg.len(), 55);
         assert_eq!(reg.names(), FS_TOOLS);
     }
 
@@ -593,7 +594,8 @@ mod tests {
             // 46 with SPEC-0100 fs.list_derived_jobs; 47 with fs.recalculate;
             // 50 with SPEC-0101 fs.list_chunk_sets, fs.list_chunks, fs.get_chunk;
             // 52 with fs.create_chunk_set and fs.delete_chunk_set; 53 with SPEC-0104 fs.get_document_structure.
-            54,
+            // 55 with fs.trash_delete.
+            55,
             "fs.* tools",
         );
     }

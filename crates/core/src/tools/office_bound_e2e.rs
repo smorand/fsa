@@ -796,7 +796,8 @@ async fn e2e_0088_018_nested_archive_is_not_opened() {
     assert_eq!(v["preview"], "Outer", "{v}");
     assert!(!exists(&f, "/docs/nested").await);
     let c = f.state.stores.client(MOUNT).await.unwrap();
-    let listing = crate::core::fs_ops::list_dir(&c, "/docs", true, "name", false).await.unwrap();
+    let listing =
+        crate::core::fs_ops::list_dir(&c, "/docs", true, "name", false, None).await.unwrap();
     assert!(!listing.to_string().contains("\"nested\""), "{listing}");
     let held = parts_held("/docs/nested.docx");
     assert!(held <= 65_536, "the extraction held {held} decoded bytes");

@@ -2,7 +2,7 @@
 
 ## Overview
 A **streamable-HTTP MCP server** exposing a **simulated
-multi-project filesystem** (164 tools: 54 `fs.*`, 56 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
+multi-project filesystem** (165 tools: 55 `fs.*`, 56 `admin.*`, 44 `git.*`, 4 `git.auth*`, 6 `git.pr_*`;
 + 7 `search.*` when search enabled),
 a REST data plane at `/api/fs` with OpenAPI at `/api/swagger.json` and Swagger UI at
 `/api/docs`, and an optional Git HTTP smart server at `/git/{mount_id}/` with push,
@@ -291,7 +291,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   `mcp.rs` (stateless JSON-RPC, fuzzy tool name resolution), `llm.rs` (OpenAI compatible
   streaming with tool calling), `input.rs` (wrap aware line editor), `ui.rs` (markdown to
   ANSI), `spinner.rs`, `session.rs`. Config: `config/agent_test.yaml`.
-- `TOOL_CONTRACT.txt` : the 164 tool schemas and return shapes, human readable. **This is
+- `TOOL_CONTRACT.txt` : the 165 tool schemas and return shapes, human readable. **This is
   the authoritative contract.**
 - `tool-contract-golden.json` : the same contract, machine checked. Three tests compare
   every name, description and `inputSchema` against it, serialized, so a reordered schema
@@ -373,7 +373,10 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 `projects_screen.rs`, `tools/admin.rs`, `storage/admin.rs`, `config.rs`: `/app/home` (reached from `/`) lists the caller's projects (role, storage vs quota, creation time), provides self service project creation governed by `auth.allow_project_creation` (default `true`, live DB override read by `AppState::allow_project_creation`), and offers an admin "All projects" scope. `/app/projects/{mount_id}` manages members (add, remove, `transfer_project_ownership`), quota and deletion while preserving platform admin separation from project files. Tests: `cargo test -p fsa-core --lib -- e2e_0123_`.
 
 ## Browser file explorer (SPEC-0124)
-`crates/core/web/assets/js/explorer.js`, `projects_screen.rs`, `api/dataplane.rs`, `api/openapi.rs`: project members get an embedded vanilla JS file explorer on `/app/projects/{mount_id}` calling only `/api/fs/{mount_id}/*` (list, multi file multipart upload with drag and drop, download, download-zip, mkdir, move, copy, delete, read, glob, grep, plus `GET /api/fs/{mount_id}/preview` with `Content-Security-Policy: sandbox` for raster images and PDFs and forced attachment for SVG/HTML, and `GET /api/fs/{mount_id}/search` over `tools::search_semantic::query`). Deep links to `/app/trash` and `/app/file-metadata`. Tests: `cargo test -p fsa-core --lib -- e2e_0124_`.
+`crates/core/web/assets/js/explorer.js`, `projects_screen.rs`, `api/dataplane.rs`, `api/openapi.rs`: project members get an embedded vanilla JS file explorer on `/app/projects/{mount_id}` calling only `/api/fs/{mount_id}/*` (list, multi file multipart upload with drag and drop, download, download-zip, mkdir, move, copy, delete, read, glob, grep, plus `GET /api/fs/{mount_id}/preview` with `Content-Security-Policy: sandbox` for raster images and PDFs and forced attachment for SVG/HTML, and `GET /api/fs/{mount_id}/search` over `tools::search_semantic::query`). Deep links to `/app/trash` and `/app/file-metadata`; a click on a file opens a modal (Download, File metadata, Preview). Tests: `cargo test -p fsa-core --lib -- e2e_0124_`.
+
+## Reserved trash, project list and converters (SPEC-0126)
+The trash folder (`safety.trash_dir`, `/.mcp_trash`) is reserved: `SafetyManager::normalize_path` refuses it for every path argument (MCP and REST), listings, trees and zips skip it, and it has its own calls: `fs.trash_list`, `fs.trash_restore`, `fs.trash_delete` (needs `safety.allow_hard_delete`) and REST `GET trash-list`, `POST trash-restore`, `POST trash-delete` under `/api/fs/{mount_id}/`. `/app/home` is a table (owner, members, files, size, trash shortcut, delete with the project name typed) and a New project modal with tabs (general, search, indexing, converter, quota and purge) applied by `apply_creation_options`. `/app/converters` lists converters in a table with a New converter modal (Program or HTTP tab), edit modals and a default choice. Tests: `cargo test -p fsa-core --lib -- e2e_0126_ e2e_0106_`.
 
 ## Settings forms and `(i)` helpers (SPEC-0125)
 `settings/field_meta.rs`, `settings/probe.rs`, `settings_screen.rs`, `models_screen.rs`, `converters_screen.rs`, `tools/settings.rs`: `/app/settings` renders all 14 configuration sections with readable labels, enabled/partial/disabled status dots, inline `(i)` section summaries, typed form controls (switch, number with unit, select choice, text, multiline list, PEM block list, structured JSON map for `git.hosts`, write only secret preserving existing value when blank), defaults, source, restart badge, per section reset (`POST /app/settings/reset`), a live First run setup guide, and remote connection tests (`POST /app/settings/test`, `/app/models/model/test`, `/app/converters/converter/test`). `/app/projects/{mount_id}` also exposes a Project settings card (search mode, vector recalculation, indexing profile, document converter, auto purge) and `set_index_mode_for` accepts registry embedding models. Tests: `cargo test -p fsa-core --lib -- e2e_0125_ e2e_0123_`.
@@ -381,7 +384,7 @@ The backlog is the `backlog/` directory: one `BL-NNNN_slug.md` file per item.
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.
-- `.agent_docs/tools.md` : the 164 tool reference (families, parameters, authorization).
+- `.agent_docs/tools.md` : the 165 tool reference (families, parameters, authorization).
 - `.agent_docs/api.md` : the `/api/fs` REST plane and the OpenAPI single source of truth.
 - `.agent_docs/git.md` : git objects in the blob store, HTTP smart protocol, the
   `git.hosts` host map, OAuth/PAT tokens (per person+host), the remote pipeline

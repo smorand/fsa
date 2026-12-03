@@ -53,6 +53,25 @@ struct HomeQuery {
 struct CreateProjectForm {
     #[serde(default)]
     project_id: String,
+    /// Search and indexing mode: none, bm25, rag or both.
+    #[serde(default)]
+    index_mode: String,
+    #[serde(default)]
+    chunk_strategy: String,
+    #[serde(default)]
+    text_model_id: String,
+    #[serde(default)]
+    image_model_id: String,
+    #[serde(default)]
+    converter_id: String,
+    #[serde(default)]
+    quota_mb: String,
+    #[serde(default)]
+    autopurge_enabled: Option<String>,
+    #[serde(default)]
+    file_retention_days: String,
+    #[serde(default)]
+    project_retention_days: String,
     #[serde(default)]
     csrf_token: Option<String>,
 }
@@ -83,6 +102,9 @@ struct QuotaForm {
 
 #[derive(Deserialize)]
 struct DeleteProjectForm {
+    /// The project id typed again: deleting a project and all its files is confirmed by name.
+    #[serde(default)]
+    confirm_name: String,
     #[serde(default)]
     csrf_token: Option<String>,
 }
@@ -171,6 +193,35 @@ async fn usage_for(state: &AppState, project_id: &str) -> i64 {
     }
 }
 
+/// The deletion of a project and all its files: a modal that asks for the project name.
+fn delete_modal_form(project: &str, csrf: &str) -> String {
+    let p = escape_html(project);
+    let id = format!("del-{p}");
+    format!(
+        "<form method=\"post\" action=\"/app/projects/{p}/delete\" class=\"col\">{}\
+         <p>This deletes the project <strong>{p}</strong> and <strong>all its files</strong>. \
+         Deleted projects can be restored for a while from Deleted projects.</p>\
+         <div class=\"field\"><label for=\"{id}-name\">Type <code>{p}</code> to confirm</label>\
+         <input id=\"{id}-name\" class=\"input\" name=\"confirm_name\" autocomplete=\"off\" required></div>\
+         <div class=\"row\"><button type=\"submit\" class=\"btn danger\">Delete the project and its files</button>\
+         <button type=\"button\" class=\"btn\" data-close>Cancel</button></div></form>",
+        hidden("csrf_token", csrf)
+    )
+}
+
+fn delete_modal(id: &str, project: &str, csrf: &str) -> String {
+    format!(
+        "{}{}",
+        app_shell::modal_trigger(
+            id,
+            &format!("{} Delete project", app_shell::icon("trash")),
+            "btn danger",
+            "Delete the project and all its files"
+        ),
+        app_shell::modal_box(id, "Delete project", &delete_modal_form(project, csrf))
+    )
+}
+
 /// The project dropdown: nothing to pick when the list is empty; choosing a project opens it.
 fn project_picker(
     live: &[crate::storage::traits::Project],
@@ -235,6 +286,145 @@ struct OpenQuery {
     project: String,
 }
 
+/// The options of a `<select>`: `(value, label)` pairs after the empty choice.
+fn select_options(empty_label: &str, items: &[(String, String)]) -> String {
+    let mut out = format!("<option value=\"\" selected>{}</option>", escape_html(empty_label));
+    for (v, l) in items {
+        out.push_str(&format!("<option value=\"{}\">{}</option>", escape_html(v), escape_html(l)));
+    }
+    out
+}
+
+fn labelled(label: &str, hint: &str, control: &str) -> String {
+    format!(
+        "<div class=\"field\"><label>{}</label>{control}<span class=\"muted\">{}</span></div>",
+        escape_html(label),
+        escape_html(hint)
+    )
+}
+
+/// The New project form: one tab per family of settings, each with its default value.
+async fn new_project_form(app: &AppState, person: &str, is_admin: bool, csrf: &str) -> String {
+    let mut text_models = Vec::new();
+    let mut image_models = Vec::new();
+    if let Ok(reg) =
+        crate::settings::Registry::of(app.admin.as_ref(), app.config.search.embedding.dimensions)
+    {
+        if let Ok(page) = reg.list_models("", "text_embedding", "").await {
+            text_models = page.items.into_iter().map(|m| (m.model_id, m.name)).collect();
+        }
+        if let Ok(page) = reg.list_models("", "image_embedding", "").await {
+            image_models = page.items.into_iter().map(|m| (m.model_id, m.name)).collect();
+        }
+    }
+    let converters: Vec<(String, String)> = if is_admin {
+        crate::tools::converters::list_converters(app, person, None)
+            .await
+            .ok()
+            .and_then(|v| v["converters"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .map(|c| {
+                (
+                    c["converter_id"].as_str().unwrap_or_default().to_string(),
+                    c["name"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let search_on = app.config.search.enabled;
+    let mode = if search_on {
+        labelled(
+            "Search and indexing",
+            "none: files are not indexed. bm25: keyword search. rag: vector search (needs an embedding model). both: keyword and vector.",
+            "<select class=\"select\" name=\"index_mode\"><option value=\"none\" selected>none (default)</option>\
+             <option value=\"bm25\">bm25</option><option value=\"rag\">rag</option><option value=\"both\">both</option></select>",
+        )
+    } else {
+        "<p class=\"muted\">Search is switched off for the whole server. A platform administrator can enable it in Settings, Search and Indexing.</p>".to_string()
+    };
+    let converter = if is_admin {
+        labelled(
+            "Document converter",
+            "Turns PDF, Word and PowerPoint files into Markdown. Default: the platform default converter.",
+            &format!(
+                "<select class=\"select\" name=\"converter_id\">{}</select>",
+                select_options("Platform default", &converters)
+            ),
+        )
+    } else {
+        "<p class=\"muted\">The project uses the platform default converter. A platform administrator can give it its own.</p>".to_string()
+    };
+    let general = labelled(
+        "Project name",
+        "Lowercase letters, digits and hyphens. It cannot be changed later.",
+        "<input class=\"input\" type=\"text\" name=\"project_id\" required maxlength=\"64\" placeholder=\"medical-1\">",
+    );
+    let indexing = format!(
+        "{}{}{}",
+        labelled(
+            "Chunking",
+            "How documents are cut for search. Default: the platform setting.",
+            "<select class=\"select\" name=\"chunk_strategy\"><option value=\"\" selected>Platform default</option>\
+                 <option value=\"fixed\">Fixed token window</option><option value=\"structural\">Structural (headings and sections)</option></select>",
+        ),
+        labelled(
+            "Text embedding model",
+            "Used by rag and both. Default: the default text embedding model of Models.",
+            &format!(
+                "<select class=\"select\" name=\"text_model_id\">{}</select>",
+                select_options("Platform default", &text_models)
+            ),
+        ),
+        labelled(
+            "Image embedding model",
+            "Optional: indexes the images found in documents.",
+            &format!(
+                "<select class=\"select\" name=\"image_model_id\">{}</select>",
+                select_options("None", &image_models)
+            ),
+        ),
+    );
+    let retention = format!(
+        "{}{}{}{}",
+        labelled(
+            "Storage quota (MiB)",
+            "Empty means unlimited.",
+            "<input class=\"input\" type=\"number\" min=\"1\" name=\"quota_mb\">",
+        ),
+        "<label class=\"check\"><input type=\"checkbox\" name=\"autopurge_enabled\" value=\"1\"> Purge old files automatically (off by default)</label>",
+        labelled(
+            "Keep deleted files for (days)",
+            "Files in the trash older than this are removed.",
+            "<input class=\"input\" type=\"number\" min=\"1\" name=\"file_retention_days\">",
+        ),
+        labelled(
+            "Keep a deleted project for (days)",
+            "A deleted project can be restored during this time.",
+            "<input class=\"input\" type=\"number\" min=\"1\" name=\"project_retention_days\">",
+        ),
+    );
+    format!(
+        "<form method=\"post\" action=\"/app/projects/create\" class=\"col\">{csrf_input}\
+         <div class=\"tabs\" data-tabs=\"np\">\
+         <button type=\"button\" class=\"tab active\" data-tab=\"np-general\">General</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"np-search\">Search</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"np-indexing\">Indexing</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"np-converter\">Converter</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"np-retention\">Quota and purge</button></div>\
+         <div id=\"np\">\
+         <section class=\"panel active\" id=\"np-general\">{general}</section>\
+         <section class=\"panel\" id=\"np-search\">{mode}</section>\
+         <section class=\"panel\" id=\"np-indexing\">{indexing}</section>\
+         <section class=\"panel\" id=\"np-converter\">{converter}</section>\
+         <section class=\"panel\" id=\"np-retention\">{retention}</section></div>\
+         <div><button type=\"submit\" class=\"btn primary\">Create project</button></div></form>",
+        csrf_input = hidden("csrf_token", csrf),
+    )
+}
+
 async fn render_home(
     s: &ScreenState,
     person: &str,
@@ -277,22 +467,85 @@ async fn render_home(
         ));
     }
 
-    if can_create {
-        body.push_str(&format!(
-            "<div class=\"card\"><div class=\"card-h\"><h2>Create a project</h2></div><div class=\"card-b\">\
-             <form method=\"post\" action=\"/app/projects/create\" class=\"row\">{}\
-             <input class=\"input\" type=\"text\" name=\"project_id\" required maxlength=\"64\" \
-             placeholder=\"project-slug (lowercase letters, digits, hyphens)\">\
-             <button type=\"submit\" class=\"btn primary\">Create project</button></form>\
-             </div></div>",
-            hidden("csrf_token", &csrf)
-        ));
-    }
+    let heading = if admin_scope { "All projects" } else { "Your projects" };
+    let new_button = if can_create {
+        format!(
+            "{}{}",
+            app_shell::modal_trigger(
+                "m-new-project",
+                &format!("{} New project", app_shell::icon("plus")),
+                "btn primary",
+                "Create a project"
+            ),
+            app_shell::modal_box(
+                "m-new-project",
+                "New project",
+                &new_project_form(&s.app, person, is_admin, &csrf).await
+            )
+        )
+    } else {
+        String::new()
+    };
 
+    let list = if live.is_empty() {
+        let hint = if can_create {
+            "Create your first project with the New project button."
+        } else {
+            "You are not a member of any project yet."
+        };
+        app_shell::empty_state("folder", "No project yet", hint)
+    } else {
+        let trash_dir = s.app.safety.config().trash_dir.clone();
+        let mut rows = String::new();
+        let mut boxes = String::new();
+        for p in &live {
+            let (files, bytes) = match s.app.stores.client(&p.id).await {
+                Ok(c) => crate::quota::disk_usage(&c, 1, &trash_dir)
+                    .await
+                    .map(|u| (u.file_count, u.used_bytes))
+                    .unwrap_or((0, 0)),
+                Err(_) => (0, 0),
+            };
+            let members = s.app.admin.list_members(&p.id).await.map(|m| m.len()).unwrap_or(0);
+            let id = escape_html(&p.id);
+            let can_delete = is_admin || p.owner == norm;
+            let del_id = format!("m-del-{}", p.id);
+            let delete = if can_delete {
+                boxes.push_str(&app_shell::modal_box(
+                    &del_id,
+                    "Delete project",
+                    &delete_modal_form(&p.id, &csrf),
+                ));
+                app_shell::modal_trigger(
+                    &del_id,
+                    &app_shell::icon("trash"),
+                    "btn icon sm danger",
+                    "Delete the project and all its files",
+                )
+            } else {
+                String::new()
+            };
+            rows.push_str(&format!(
+                "<tr><td><a href=\"/app/projects/{id}\"><strong>{id}</strong></a></td>\
+                 <td>{}</td><td>{members}</td><td>{files}</td><td>{}</td>\
+                 <td><div class=\"row\">\
+                 <a class=\"btn icon sm ghost\" href=\"/app/projects/{id}\" title=\"Open the project\" aria-label=\"Open the project\">{}</a>\
+                 <a class=\"btn icon sm ghost\" href=\"/app/trash?mount_id={id}\" title=\"Trash of the project\" aria-label=\"Trash of the project\">{}</a>\
+                 {delete}</div></td></tr>",
+                escape_html(&p.owner),
+                escape_html(&fmt_bytes(bytes)),
+                app_shell::icon("arrow-right"),
+                app_shell::icon("folder"),
+            ));
+        }
+        format!(
+            "<div class=\"table-wrap\"><table><thead><tr><th>Project</th><th>Owner</th><th>Members</th>\
+             <th>Files</th><th>Size</th><th>Actions</th></tr></thead><tbody>{rows}</tbody></table></div>{boxes}"
+        )
+    };
     body.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>{}</h2></div><div class=\"card-b\">{}</div></div>",
-        if admin_scope { "All projects" } else { "Your projects" },
-        project_picker(&live, "", &norm, admin_scope, can_create),
+        "<div class=\"card\"><div class=\"card-h row\"><h2>{heading}</h2>{new_button}</div>\
+         <div class=\"card-b\">{list}</div></div>"
     ));
     body.push_str("<script src=\"/app/assets/js/projects.js\" defer></script>");
 
@@ -328,12 +581,101 @@ async fn create_project(
     }
     let id = f.project_id.trim();
     match admin::create_own_project(&s.app, &person, id).await {
-        Ok(p) => redirect(&format!("/app/projects/{}", p.id)),
+        Ok(p) => {
+            let warnings = apply_creation_options(&s.app, &person, &p.id, &f).await;
+            if warnings.is_empty() {
+                redirect(&format!("/app/projects/{}", p.id))
+            } else {
+                let list = warnings.join(" ");
+                render_project_tab(
+                    &s,
+                    &person,
+                    &p.id,
+                    StatusCode::OK,
+                    Some(app_shell::alert(&format!(
+                        "The project was created, but some options were not applied: {list}"
+                    ))),
+                    "settings",
+                )
+                .await
+            }
+        }
         Err(e) => {
             let st = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::BAD_REQUEST);
             render_home(&s, &person, st, Some(app_shell::alert(&e.message)), false).await
         }
     }
+}
+
+/// The settings chosen in the New project form, applied one by one to the project just
+/// created. A refusal never undoes the creation: it comes back as a sentence.
+async fn apply_creation_options(
+    app: &AppState,
+    person: &str,
+    id: &str,
+    f: &CreateProjectForm,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut note = |what: &str, e: ToolError| warnings.push(format!("{what}: {}.", e.message));
+    let blank = |v: &str| v.trim().is_empty();
+    if !blank(&f.quota_mb) {
+        match f.quota_mb.trim().parse::<u32>() {
+            Ok(n) if n > 0 => {
+                if let Err(e) = admin::set_quota_for(app, person, id, Some(n)).await {
+                    note("quota", e);
+                }
+            }
+            _ => note("quota", ToolError::invalid_argument("must be a positive whole number")),
+        }
+    }
+    let mode = f.index_mode.trim();
+    if !mode.is_empty()
+        && mode != "none"
+        && let Err(e) = admin::set_index_mode_for(app, person, id, mode).await
+    {
+        note("search mode", e);
+    }
+    if !blank(&f.chunk_strategy) || !blank(&f.text_model_id) || !blank(&f.image_model_id) {
+        let some = |v: &str| (!v.trim().is_empty()).then(|| serde_json::json!(v.trim()));
+        if let Err(e) = crate::tools::profile::set_indexing_profile(
+            app,
+            person,
+            id,
+            some(&f.chunk_strategy),
+            None,
+            some(&f.text_model_id),
+            some(&f.image_model_id),
+        )
+        .await
+        {
+            note("indexing profile", e);
+        }
+    }
+    if !blank(&f.converter_id)
+        && let Err(e) =
+            crate::tools::converters::set_project_converter(app, person, id, f.converter_id.trim())
+                .await
+    {
+        note("document converter", e);
+    }
+    let purge_on = f.autopurge_enabled.as_deref().is_some_and(|v| matches!(v, "1" | "true" | "on"));
+    if purge_on || !blank(&f.file_retention_days) || !blank(&f.project_retention_days) {
+        let days = |v: &str| v.trim().parse::<i64>().ok();
+        if let Err(e) = admin::set_purge_config_for(
+            app,
+            person,
+            id,
+            purge_on,
+            purge_on,
+            days(&f.file_retention_days),
+            days(&f.project_retention_days),
+        )
+        .await
+        {
+            note("auto purge", e);
+        }
+    }
+    warnings
 }
 
 async fn render_project(
@@ -483,7 +825,6 @@ async fn render_project_tab(
              <div class=\"table-wrap\"><table><thead><tr>\
              <th>Name</th><th>Size</th><th>Modified</th><th>Actions</th>\
              </tr></thead><tbody id=\"exp-tbody\"></tbody></table></div>\
-             <div id=\"exp-preview\" class=\"col\"></div>\
              </div></div>\
              <script src=\"/app/assets/js/explorer.js\" defer></script>"
         ));
@@ -554,14 +895,7 @@ async fn render_project_tab(
     if can_manage {
         let current_mb =
             project.quota_bytes.map(|b| (b / (1024 * 1024)).to_string()).unwrap_or_default();
-        let delete_confirm = app_shell::confirm(
-            "delete-project-modal",
-            "Delete project",
-            "Delete this project?",
-            "All files and metadata in this project will be removed.",
-            &format!("/app/projects/{mid_esc}/delete"),
-            &hidden("csrf_token", &csrf),
-        );
+        let delete_confirm = delete_modal("delete-project-modal", mount_id, &csrf);
         body.push_str(&format!(
             "<div class=\"card\"><div class=\"card-h\"><h2>Quota and deletion</h2></div><div class=\"card-b col\">\
              <form method=\"post\" action=\"/app/projects/{mid_esc}/quota\" class=\"row\">{}\
@@ -827,6 +1161,17 @@ async fn delete_project(
     };
     if let Some(resp) = check_csrf(&s.csrf, source, &person, f.csrf_token.as_deref()) {
         return resp;
+    }
+    if f.confirm_name.trim() != mount_id {
+        return render_project_tab(
+            &s,
+            &person,
+            &mount_id,
+            StatusCode::BAD_REQUEST,
+            Some(app_shell::alert("Type the project name to confirm the deletion.")),
+            "quota",
+        )
+        .await;
     }
     match admin::delete_project_for(&s.app, &person, &mount_id).await {
         Ok(()) => redirect("/app/home"),

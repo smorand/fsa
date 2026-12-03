@@ -450,8 +450,13 @@ pub async fn tree(
     max_depth: i64,
     exclude_patterns: &[String],
     with_sizes: bool,
+    reserved: Option<&str>,
 ) -> Result<Value> {
     let mut excludes: HashSet<String> = TREE_EXCLUDES.iter().map(|s| s.to_string()).collect();
+    // The reserved trash folder sits at the root of the volume and is never listed.
+    if let Some(r) = reserved.filter(|_| root.trim_end_matches('/').is_empty()) {
+        excludes.insert(r.trim_matches('/').to_string());
+    }
     for e in exclude_patterns {
         excludes.insert(e.clone());
     }
@@ -528,11 +533,17 @@ pub async fn list_dir(
     include_hidden: bool,
     sort_by: &str,
     with_sizes: bool,
+    reserved: Option<&str>,
 ) -> Result<Value> {
     let raw = client.list_dir(path).await?;
+    let at_root = path.trim_end_matches('/').is_empty();
+    let reserved_name = reserved.map(|r| r.trim_matches('/'));
     let mut entries: Vec<(String, i64, Value)> = Vec::new();
     for e in raw {
         if !include_hidden && e.name.starts_with('.') {
+            continue;
+        }
+        if at_root && reserved_name == Some(e.name.as_str()) {
             continue;
         }
         let mut entry = Map::new();
@@ -2918,7 +2929,7 @@ mod tests {
         f.v.write_text_atomic("/d/b.txt", "22").await.unwrap();
         f.v.write_text_atomic("/d/a.txt", "1").await.unwrap();
         f.v.write_text_atomic("/d/.hidden", "x").await.unwrap();
-        let r = list_dir(&f.v, "/d", false, "name", false).await.unwrap();
+        let r = list_dir(&f.v, "/d", false, "name", false, None).await.unwrap();
         let names: Vec<&str> =
             r["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert_eq!(names, vec!["a.txt", "b.txt"]);
@@ -2926,7 +2937,7 @@ mod tests {
         assert_eq!(s(&r, "path"), "/d");
         assert!(r["entries"][0].get("size").is_none());
 
-        let with_hidden = list_dir(&f.v, "/d", true, "name", false).await.unwrap();
+        let with_hidden = list_dir(&f.v, "/d", true, "name", false, None).await.unwrap();
         assert_eq!(with_hidden["total"], 3);
     }
 
@@ -2935,7 +2946,7 @@ mod tests {
         let f = fixture().await;
         f.v.write_text_atomic("/d/big.txt", "aaaaa").await.unwrap();
         f.v.write_text_atomic("/d/small.txt", "a").await.unwrap();
-        let r = list_dir(&f.v, "/d", false, "size", true).await.unwrap();
+        let r = list_dir(&f.v, "/d", false, "size", true, None).await.unwrap();
         let e = r["entries"].as_array().unwrap();
         assert_eq!(e[0]["name"], "small.txt");
         assert_eq!(e[0]["size"], 1);
@@ -2948,7 +2959,7 @@ mod tests {
     async fn list_dir_on_a_file_is_invalid_argument() {
         let f = fixture().await;
         f.v.write_text_atomic("/a.txt", "x").await.unwrap();
-        let e = list_dir(&f.v, "/a.txt", false, "name", false).await.unwrap_err();
+        let e = list_dir(&f.v, "/a.txt", false, "name", false, None).await.unwrap_err();
         assert_eq!(e.code, code::INVALID_ARGUMENT);
     }
 
@@ -2958,7 +2969,7 @@ mod tests {
         f.v.write_text_atomic("/a.txt", "1").await.unwrap();
         f.v.write_text_atomic("/sub/b.txt", "22").await.unwrap();
         f.v.write_text_atomic("/node_modules/junk.js", "x").await.unwrap();
-        let r = tree(&f.v, "/", 3, &[], true).await.unwrap();
+        let r = tree(&f.v, "/", 3, &[], true, None).await.unwrap();
         assert_eq!(s(&r, "path"), "/");
         assert_eq!(r["truncated"], false);
         let nodes = r["tree"].as_array().unwrap();
@@ -2973,7 +2984,7 @@ mod tests {
     async fn tree_depth_zero_lists_only_the_top_level() {
         let f = fixture().await;
         f.v.write_text_atomic("/sub/deep/x.txt", "1").await.unwrap();
-        let r = tree(&f.v, "/", 0, &[], false).await.unwrap();
+        let r = tree(&f.v, "/", 0, &[], false, None).await.unwrap();
         let nodes = r["tree"].as_array().unwrap();
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0]["name"], "sub");
@@ -2985,7 +2996,7 @@ mod tests {
         let f = fixture().await;
         f.v.write_text_atomic("/keep.txt", "1").await.unwrap();
         f.v.mkdir("/skipme").await.unwrap();
-        let r = tree(&f.v, "/", 2, &["skipme".to_string()], false).await.unwrap();
+        let r = tree(&f.v, "/", 2, &["skipme".to_string()], false, None).await.unwrap();
         let names: Vec<&str> =
             r["tree"].as_array().unwrap().iter().map(|n| n["name"].as_str().unwrap()).collect();
         assert_eq!(names, vec!["keep.txt"]);
@@ -2997,7 +3008,7 @@ mod tests {
         for i in 0..(TREE_CAP + 10) {
             f.v.write_text_atomic(&format!("/f{i}.txt"), "x").await.unwrap();
         }
-        let r = tree(&f.v, "/", 1, &[], false).await.unwrap();
+        let r = tree(&f.v, "/", 1, &[], false, None).await.unwrap();
         assert_eq!(r["truncated"], true);
         // Exactly TREE_CAP nodes are emitted, not TREE_CAP - 1: the reference checked
         // the cap after incrementing and silently dropped the last one.
@@ -3012,7 +3023,7 @@ mod tests {
         for i in 0..TREE_CAP {
             f.v.write_text_atomic(&format!("/f{i}.txt"), "x").await.unwrap();
         }
-        let r = tree(&f.v, "/", 1, &[], false).await.unwrap();
+        let r = tree(&f.v, "/", 1, &[], false, None).await.unwrap();
         assert_eq!(r["tree"].as_array().unwrap().len(), TREE_CAP);
         assert_eq!(r["truncated"], false, "a tree that fits must not be flagged");
     }
@@ -4935,7 +4946,7 @@ mod tests {
         // The tree engine calls list_dir on the root path. When the root is a file,
         // list_dir returns ERR_INVALID_ARGUMENT because files are not directories.
         // This is the actual behavior: the engine does not special-case a file root.
-        let e = tree(&f.v, "/solo.txt", 3, &[], false).await.unwrap_err();
+        let e = tree(&f.v, "/solo.txt", 3, &[], false, None).await.unwrap_err();
         assert_eq!(e.code, code::INVALID_ARGUMENT);
     }
 
@@ -5046,8 +5057,8 @@ mod tests {
 
         stat_info(&f.v, "/a.txt").await.unwrap();
         glob_files(&f.v, "/", "*.txt", &[]).await.unwrap();
-        list_dir(&f.v, "/", true, "name", false).await.unwrap();
-        tree(&f.v, "/", 3, &[], false).await.unwrap();
+        list_dir(&f.v, "/", true, "name", false, None).await.unwrap();
+        tree(&f.v, "/", 3, &[], false, None).await.unwrap();
 
         // Polled for 2s to rule out a delayed async bump rather than asserting
         // the instant after the call, which a detached task could still beat.

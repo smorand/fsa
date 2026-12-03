@@ -1,4 +1,4 @@
-# Tool reference (164 tools)
+# Tool reference (165 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -131,7 +131,7 @@ caller is not a member of. REST twin: `GET /api/fs/diff`
 `uid`/`gid` are the synthetic constants 1000/1000: a volume has no real POSIX
 owner.
 
-## fs lifecycle (10)
+## fs lifecycle (11)
 
 | Tool | Purpose | Parameters | Returns | Annotations | Auth |
 |---|---|---|---|---|---|
@@ -143,6 +143,7 @@ owner.
 | `fs.audit_log` | mutations recorded this session | `since:number=null`, `limit:int=20` | `entries[{timestamp, op, path, detail}]` | RO,I,!OW | member |
 | `fs.trash_list` | list trashed files, paginated | `path_prefix:string=""`, `limit:int=200`, `offset:int=0` | `entries[{trash_path, original_path, size, kind, deleted_at, deleted_by, purge_in_days}]`, `total` | RO,I,!OW | member |
 | `fs.trash_restore` | restore a trashed entry to its original path | `trash_path` | `restored_path`, `trash_path` | !D,!RO,!I,!OW | member |
+| `fs.trash_delete` | delete a trashed entry for good (needs `safety.allow_hard_delete`) | `trash_path` | `deleted`, `trash_path` | D,!RO,!I,!OW | member |
 | `fs.list_derived_jobs` | rebuild jobs of derived data (SPEC-0100), 100 per page | `path:string=""`, `marker:string=""` | `jobs[{job_id, path, kind, state, cause, created_at, seconds_left?, ended_at?, reason?}]`, `marker?` | RO,I,!OW | member |
 | `fs.recalculate` | rebuild the search entries (`search_index`, SPEC-0100), one chunk set (`chunks`, SPEC-0101) or the conversion (`conversion`, SPEC-0113: the companion `.md`, images and tables of a converted source, always converting, never over a manual companion) of one file now; a waiting rebuild of the kind is replaced, a running one ends `superseded` | `path`, `kind` (`search_index`, `chunks` or `conversion`), `set_id:string=""` (kind `chunks` only) | the job: `job_id, path, kind, state, cause, created_at, set_id? (chunks), seconds_left?, ended_at?, reason?` | !D,!RO,!I,!OW | member |
 

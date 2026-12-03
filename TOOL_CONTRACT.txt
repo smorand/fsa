@@ -526,6 +526,11 @@ fs.trash_restore
   params: mount_id:string, trash_path:string
   required: ['mount_id', 'trash_path']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
+fs.trash_delete
+  desc: Permanently delete a trashed file or directory subtree (needs safety.allow_hard_delete).
+  params: mount_id:string, trash_path:string
+  required: ['mount_id', 'trash_path']
+  annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 fs.tree
   desc: Recursive JSON tree to a maximum depth.
   params: mount_id:string, path:string="/", max_depth:integer=3, exclude_patterns:<untyped>=null, with_sizes:boolean=false

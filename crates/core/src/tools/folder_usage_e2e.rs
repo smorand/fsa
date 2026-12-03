@@ -450,6 +450,11 @@ async fn spec_0049_us_0071_an_empty_folder_value_is_refused_and_the_cap_goes_thr
 
 impl World {
     async fn delete(&self, person: &str, path: &str, trash: bool) -> Value {
+        // The trash folder is reserved: a trashed entry is removed with fs.trash_delete.
+        if !trash && path.starts_with("/.mcp_trash/") {
+            let args = TrashRestoreArgs { mount_id: ATLAS.into(), trash_path: path.into() };
+            return ok_json(self.as_(person).fs_trash_delete(Parameters(args)).await);
+        }
         let args =
             DeleteArgs { mount_id: ATLAS.into(), path: path.into(), recursive: false, trash };
         ok_json(self.as_(person).fs_delete(Parameters(args)).await)

@@ -107,7 +107,20 @@ impl SafetyManager {
         f(s)
     }
 
-    /// Normalize an in-volume path. Rejects NUL bytes and anything escaping the root.
+    /// The root of the trash folder of every project, e.g. `/.mcp_trash`.
+    pub fn trash_root(&self) -> String {
+        format!("/{}", self.config.trash_dir.trim_matches('/'))
+    }
+
+    /// Whether `norm` (an already normalized path) is the trash folder or lies under it.
+    /// The trash is reserved: only the trash tools and the REST trash calls reach it.
+    pub fn is_reserved(&self, norm: &str) -> bool {
+        let root = self.trash_root();
+        norm == root || norm.strip_prefix(&root).is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    /// Normalize an in-volume path. Rejects NUL bytes and anything escaping the root, and the
+    /// reserved trash folder (use `fs.trash_list` and `fs.trash_restore`).
     pub fn normalize_path(&self, path: &str) -> Result<String> {
         if path.contains('\0') {
             return Err(ToolError::path_out_of_bounds("path contains a NUL byte"));
@@ -117,6 +130,12 @@ impl SafetyManager {
         if !normalized.starts_with('/') || normalized.starts_with("/..") {
             return Err(ToolError::path_out_of_bounds(format!(
                 "path escapes the volume root: {path}"
+            )));
+        }
+        if self.is_reserved(&normalized) {
+            return Err(ToolError::invalid_argument(format!(
+                "'{}' is reserved for the trash: use fs.trash_list and fs.trash_restore",
+                self.trash_root()
             )));
         }
         Ok(normalized)

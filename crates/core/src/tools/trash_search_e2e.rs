@@ -98,16 +98,22 @@ impl Fixture {
         ok_json(self.server().fs_delete(a).await);
     }
 
-    async fn mv(&self, source: &str, destination: &str) {
-        let a = args(json!({"mount_id": ATLAS, "source": source, "destination": destination}));
-        ok_json(self.server().fs_move(a).await);
-    }
-
     async fn set_mode(&self, mode: &str) {
         let a = args(json!({"project_id": ATLAS, "mode": mode}));
         ok_json(self.server().admin_set_index_mode(a).await);
     }
 
+    async fn index_refused(&self, path: &str) -> String {
+        let a = args(json!({"mount_id": ATLAS, "path": path, "recursive": false}));
+        tool_json(self.server().search_index(a).await).expect_err("the trash is reserved")
+    }
+
+    async fn mv_refused(&self, source: &str, destination: &str) -> String {
+        let a = args(json!({"mount_id": ATLAS, "source": source, "destination": destination}));
+        tool_json(self.server().fs_move(a).await).expect_err("the trash is reserved")
+    }
+
+    #[allow(dead_code)]
     async fn index(&self, path: &str, recursive: bool) -> Value {
         let a = args(json!({"mount_id": ATLAS, "path": path, "recursive": recursive}));
         ok_json(self.server().search_index(a).await)
@@ -306,12 +312,15 @@ async fn spec_0025_bt_011_explicit_index_of_one_trash_file_still_works() {
     f.delete("/memo.txt").await;
     f.await_bm25_docs(0).await;
 
+    // The trash is reserved: it cannot be indexed on purpose either (declared change of
+    // SPEC-0025/BT-011, the trash folder has its own tools).
     let trash_path = f.trash_path_of("/memo.txt").await;
-    f.index(&trash_path, false).await;
-    f.await_bm25_docs(1).await;
+    let refusal = f.index_refused(&trash_path).await;
+    assert!(refusal.contains("reserved for the trash"), "{refusal}");
+    f.await_bm25_docs(0).await;
 
     let found = f.query("forecast").await;
-    assert_eq!(results_of(&found), vec![trash_path.clone()], "got: {found}");
+    assert_eq!(results_of(&found), Vec::<String>::new(), "got: {found}");
 }
 
 /// SPEC-0025/BT-012: a move into the trash folder removes the source's chunks
@@ -323,11 +332,14 @@ async fn spec_0025_bt_012_move_into_the_trash_folder() {
     f.write("/plan.txt", "merger with Borealis").await;
     f.await_bm25_docs(1).await;
 
-    f.mv("/plan.txt", "/.mcp_trash/manual.txt").await;
-    f.await_bm25_docs(0).await;
+    // The trash is reserved (declared change of SPEC-0025/BT-012): nothing moves into it by
+    // hand, so the source stays indexed.
+    let refusal = f.mv_refused("/plan.txt", "/.mcp_trash/manual.txt").await;
+    assert!(refusal.contains("reserved for the trash"), "{refusal}");
+    f.await_bm25_docs(1).await;
 
     let found = f.query("Borealis").await;
-    assert_eq!(results_of(&found), Vec::<String>::new(), "got: {found}");
+    assert_eq!(results_of(&found), vec!["/plan.txt".to_string()], "got: {found}");
 }
 
 /// SPEC-0025/BT-015: a custom trash folder is skipped the same way.

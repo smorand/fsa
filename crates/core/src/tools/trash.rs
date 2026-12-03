@@ -51,6 +51,24 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
 
     reg.add(
         ToolSchema::new(
+            "fs.trash_delete",
+            "Permanently delete a trashed file or directory subtree (needs safety.allow_hard_delete).",
+        )
+        .req_str("mount_id", "Project/volume id the operation targets.")
+        .req_str("trash_path", "The trashed entry's current path (as returned by `fs.trash_list`).")
+        .read_only(false)
+        .destructive(true)
+        .idempotent(false)
+        .open_world(false),
+        handler(|ctx, a| async move {
+            let mount = authorize_only(&ctx, &a).await?;
+            let trash_path = a.str("trash_path")?;
+            trash_delete(&ctx.state, &ctx.person, &mount, &trash_path).await
+        }),
+    );
+
+    reg.add(
+        ToolSchema::new(
             "fs.trash_restore",
             "Restore a trashed file or directory subtree back to its original path, renaming to `_restoredN` on collision.",
         )
@@ -219,6 +237,43 @@ pub(crate) async fn trash_restore(
 
     tracing::info!(trash_path, restored_path = %restored_path, "fs.trash_restore");
     Ok(json!({"restored_path": restored_path, "trash_path": trash_path}))
+}
+
+/// `fs.trash_delete(mount_id, trash_path)`: removes a trashed entry for good, with the same
+/// bookkeeping as a hard delete (index, artifacts, audit) and the same gate, so it needs
+/// `safety.allow_hard_delete`. The trash folder is reserved: this is its only way out besides
+/// `fs.trash_restore` and the purge sweep.
+pub(crate) async fn trash_delete(
+    state: &AppState,
+    person: &str,
+    mount_id: &str,
+    trash_path: &str,
+) -> Result<Value> {
+    let norm = crate::util::PosixPath::normpath(trash_path);
+    let root = state.safety.trash_root();
+    if norm == root || !state.safety.is_reserved(&norm) {
+        return Err(ToolError::invalid_argument(format!(
+            "'{trash_path}' is not an entry of the trash"
+        )));
+    }
+    let client = state.stores.client(mount_id).await?;
+    backfill_trash_entries(&client, &state.safety.config().trash_dir).await?;
+    let indexed = crate::search::indexer::paths_under(state, mount_id, &norm, &client).await;
+    let out = crate::core::fs_ops::delete_path(
+        &client,
+        &state.safety,
+        person,
+        mount_id,
+        &norm,
+        true,
+        false,
+    )
+    .await?;
+    if let Some(store) = client.trash.as_ref() {
+        store.delete_trash_entry(&norm).await?;
+    }
+    crate::search::indexer::after_delete_many(state, mount_id, &indexed).await;
+    Ok(json!({"deleted": true, "trash_path": out["path"]}))
 }
 
 /// Rename `src` back to `dst`, retrying at `dst_restored`, `dst_restored2`,

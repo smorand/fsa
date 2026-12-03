@@ -325,6 +325,29 @@ pub fn html(status: StatusCode, body: String) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
+/// A button that opens the modal `id` (see [`modal_box`]). `label` is HTML built by the caller,
+/// `tip` the tooltip shown after a second of hover and the accessible name.
+pub fn modal_trigger(id: &str, label: &str, class: &str, tip: &str) -> String {
+    let id = escape_html(id);
+    let tip = escape_html(tip);
+    format!(
+        "<button type=\"button\" class=\"{class}\" data-open=\"{id}\" title=\"{tip}\" aria-label=\"{tip}\">{label}</button>"
+    )
+}
+
+/// A modal with a title bar and a close button; `body` is HTML built by the caller.
+pub fn modal_box(id: &str, title: &str, body: &str) -> String {
+    format!(
+        "<div class=\"overlay\" id=\"{}\"><div class=\"modal lg\">\
+         <div class=\"modal-h\"><h3>{}</h3>\
+         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">{}</button></div>\
+         <div class=\"modal-b\">{body}</div></div></div>",
+        escape_html(id),
+        escape_html(title),
+        icon("x"),
+    )
+}
+
 /// A danger alert; `message` is escaped here.
 pub fn alert(message: &str) -> String {
     format!(

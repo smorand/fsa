@@ -31,6 +31,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 a.bool_or("include_hidden", false),
                 &a.str_or("sort_by", "name"),
                 a.bool_or("with_sizes", false),
+                Some(&ctx.state.safety.config().trash_dir),
             )
             .await
         }),
@@ -58,6 +59,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 a.int_or("max_depth", 3),
                 &a.str_array("exclude_patterns"),
                 a.bool_or("with_sizes", false),
+                Some(&ctx.state.safety.config().trash_dir),
             )
             .await
         }),

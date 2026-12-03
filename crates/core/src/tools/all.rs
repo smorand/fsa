@@ -118,7 +118,7 @@ mod tests {
         // 53 fs (SPEC-0104 adds fs.get_document_structure; SPEC-0019 adds fs.list_tables, fs.get_table, fs.list_images, fs.get_image,
         // fs.get_document_view, SPEC-0045 fs.diff_files, SPEC-0100 fs.list_derived_jobs, fs.recalculate, SPEC-0101 fs.list_chunk_sets, fs.list_chunks,
         // fs.get_chunk, fs.create_chunk_set, fs.delete_chunk_set) + 44 admin (SPEC-0108 adds three, SPEC-0020, SPEC-0047, SPEC-0049, SPEC-0102, SPEC-0106) + 5 web + 2 context7 = 99
-        assert_eq!(reg.len(), 117);
+        assert_eq!(reg.len(), 118);
         assert!(reg.resolve("web.search").is_some());
         assert!(reg.resolve("context7.resolve_library_id").is_some());
     }
@@ -142,7 +142,7 @@ mod tests {
         // + 2 doc.to_docx / doc.to_pptx if pandoc is in PATH, 0 otherwise
         // + 3 doc.open_editor / doc.close_editor / doc.list_editors always
         let doc_count = if which::which("pandoc").is_ok() { 2 } else { 0 };
-        assert_eq!(reg.len(), 184 + doc_count + 3);
+        assert_eq!(reg.len(), 185 + doc_count + 3);
     }
 
     #[test]
@@ -161,7 +161,7 @@ mod tests {
         super::register_all(&mut reg, &features, &config);
         let doc_count = if which::which("pandoc").is_ok() { 2 } else { 0 };
         // Base 166 (SPEC-0101 adds five fs.* tools, SPEC-0102 nine admin.*, SPEC-0106 ten) + doc + 3 editor + 4 search.*
-        assert_eq!(reg.len(), 184 + doc_count + 3 + 4);
+        assert_eq!(reg.len(), 185 + doc_count + 3 + 4);
         assert!(reg.resolve("search.index").is_some());
         assert!(reg.resolve("search.query").is_some());
         assert!(reg.resolve("search.delete").is_some());

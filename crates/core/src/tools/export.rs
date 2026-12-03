@@ -75,7 +75,7 @@ pub(crate) async fn export_zip(
     }
 
     let client = state.stores.client(mount_id).await?;
-    let files = resolve_files(&client, &normalized).await?;
+    let files = resolve_files(&client, &normalized, &state.safety).await?;
 
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::<u8>::new()));
     let options = zip::write::SimpleFileOptions::default()
@@ -140,6 +140,7 @@ fn ensure_no_escape(raw: &str) -> Result<()> {
 async fn resolve_files(
     client: &crate::storage::VolumeClient,
     selection: &[(&str, String)],
+    safety: &crate::safety::SafetyManager,
 ) -> Result<Vec<String>> {
     let mut seen = std::collections::HashSet::new();
     let mut files = Vec::new();
@@ -156,6 +157,9 @@ async fn resolve_files(
             continue;
         }
         for (dirpath, _, names) in client.walk(norm).await? {
+            if safety.is_reserved(&dirpath) {
+                continue;
+            }
             for name in names {
                 let full = format!("{}/{}", dirpath.trim_end_matches('/'), name);
                 if seen.insert(full.clone()) {

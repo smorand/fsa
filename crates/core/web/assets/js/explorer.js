@@ -11,7 +11,6 @@
   var alertBox = document.getElementById("exp-alert");
   var breadcrumbEl = document.getElementById("exp-breadcrumb");
   var tbodyEl = document.getElementById("exp-tbody");
-  var previewEl = document.getElementById("exp-preview");
   var uploadInput = document.getElementById("exp-upload-input");
   var dropZone = document.getElementById("exp-drop-zone");
   var mkdirForm = document.getElementById("exp-mkdir-form");
@@ -193,7 +192,7 @@
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
         "<td><div class=\"row\">" +
           iconLink(downloadHref, "download", "Download") +
-          (isDir ? "" : iconLink("/app/file-metadata?mount_id=" + encMount + "&path=" + encFull, "file-text", "File metadata")) +
+          (isDir ? "" : iconBtn("data-meta", full, "file-text", "File metadata")) +
           iconBtn("data-rename", full, "edit", "Rename") +
           iconBtn("data-move", full, "arrow-right", "Move") +
           iconBtn("data-copy", full, "copy", "Copy") +
@@ -203,26 +202,74 @@
     tbodyEl.innerHTML = rows;
   }
 
-  async function openPreview(path, size) {
-    if (!previewEl) return;
+  /* The file modal: choose Download, File metadata or Preview. */
+  var fileModal = null;
+  var fileBody = null;
+  var fileTitle = null;
+  var fileActions = null;
+  function ensureModal() {
+    if (fileModal) return;
+    fileModal = document.createElement("div");
+    fileModal.className = "overlay";
+    fileModal.id = "exp-modal";
+    fileModal.innerHTML =
+      "<div class=\"modal lg\"><div class=\"modal-h\"><h3 id=\"exp-modal-title\"></h3>" +
+      "<button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">" + ico("x") + "</button></div>" +
+      "<div class=\"modal-b col\"><div class=\"row\" id=\"exp-modal-actions\"></div><div id=\"exp-modal-body\"></div></div></div>";
+    document.body.appendChild(fileModal);
+    fileBody = document.getElementById("exp-modal-body");
+    fileTitle = document.getElementById("exp-modal-title");
+    fileActions = document.getElementById("exp-modal-actions");
+  }
+
+  function openFile(path, size, view) {
+    ensureModal();
+    var encPath = encodeURIComponent(path);
+    fileTitle.textContent = path;
+    fileActions.innerHTML =
+      "<a class=\"btn primary\" href=\"" + escapeHtml(apiUrl("download", "path=" + encPath)) + "\">" + ico("download") + " Download</a>" +
+      "<button type=\"button\" class=\"btn\" data-act=\"meta\">" + ico("file-text") + " File metadata</button>" +
+      "<button type=\"button\" class=\"btn\" data-act=\"preview\">" + ico("eye") + " Preview</button>";
+    fileActions.onclick = function (ev) {
+      var b = ev.target.closest ? ev.target.closest("[data-act]") : null;
+      if (!b) return;
+      if (b.getAttribute("data-act") === "meta") showMetadata(path);
+      else showPreview(path, size);
+    };
+    fileBody.innerHTML = "<p class=\"muted\">Choose what to do with this file.</p>";
+    fileModal.classList.add("open");
+    if (view === "meta") showMetadata(path);
+  }
+
+  async function showMetadata(path) {
+    var url = "/app/file-metadata?mount_id=" + encodeURIComponent(mount) + "&path=" + encodeURIComponent(path);
+    fileBody.innerHTML = "<p class=\"muted\">Loading...</p>";
+    try {
+      var resp = await fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+      var src = doc.querySelector("main.content");
+      if (!src) throw new Error("no content");
+      var head = src.querySelector(".page-head");
+      if (head) head.remove();
+      fileBody.innerHTML = src.innerHTML;
+    } catch (e) {
+      fileBody.innerHTML = "<p class=\"muted\">File metadata unavailable: " + escapeHtml(e.message) + "</p>";
+    }
+  }
+
+  async function showPreview(path, size) {
     var ext = extOf(path);
     var encPath = encodeURIComponent(path);
-    var dlHref = apiUrl("download", "path=" + encPath);
     var pvHref = apiUrl("preview", "path=" + encPath);
-    var metaHref = "/app/file-metadata?mount_id=" + encodeURIComponent(mount) + "&path=" + encPath;
-    var header = "<div class=\"row\"><strong>" + escapeHtml(path) + "</strong>" +
-      "<a class=\"btn sm\" href=\"" + escapeHtml(dlHref) + "\">Download</a>" +
-      "<a class=\"btn sm\" href=\"" + escapeHtml(metaHref) + "\">File metadata</a></div>";
-
     var raster = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
     var textExts = ["txt", "md", "markdown", "json", "yaml", "yml", "toml", "rs", "py", "js", "ts", "css", "csv", "log", "sh", "sql", "xml", "html", "svg", "ini", "cfg"];
-
     if (raster.indexOf(ext) >= 0) {
-      previewEl.innerHTML = header + "<div><img src=\"" + escapeHtml(pvHref) + "\" alt=\"" + escapeHtml(path) + "\"></div>";
+      fileBody.innerHTML = "<div><img src=\"" + escapeHtml(pvHref) + "\" alt=\"" + escapeHtml(path) + "\"></div>";
       return;
     }
     if (ext === "pdf") {
-      previewEl.innerHTML = header + "<iframe sandbox src=\"" + escapeHtml(pvHref) + "\" title=\"" + escapeHtml(path) + "\"></iframe>";
+      fileBody.innerHTML = "<iframe sandbox src=\"" + escapeHtml(pvHref) + "\" title=\"" + escapeHtml(path) + "\"></iframe>";
       return;
     }
     if (textExts.indexOf(ext) >= 0 && (!size || size <= 524288)) {
@@ -230,19 +277,19 @@
         var data = await apiJson("GET", "read", "path=" + encPath);
         var content = (data && data.content) || "";
         if (ext === "md" || ext === "markdown") {
-          previewEl.innerHTML = header + "<div class=\"md-preview\">" + renderMarkdownSafe(content) + "</div>";
+          fileBody.innerHTML = "<div class=\"md-preview\">" + renderMarkdownSafe(content) + "</div>";
         } else {
-          previewEl.innerHTML = header;
+          fileBody.innerHTML = "";
           var pre = document.createElement("pre");
           pre.textContent = content;
-          previewEl.appendChild(pre);
+          fileBody.appendChild(pre);
         }
       } catch (e) {
-        previewEl.innerHTML = header + "<p class=\"muted\">Preview unavailable: " + escapeHtml(e.message) + "</p>";
+        fileBody.innerHTML = "<p class=\"muted\">Preview unavailable: " + escapeHtml(e.message) + "</p>";
       }
       return;
     }
-    previewEl.innerHTML = header + "<p class=\"muted\">Binary or large file. Use Download to inspect it locally.</p>";
+    fileBody.innerHTML = "<p class=\"muted\">Binary or large file: use Download to open it.</p>";
   }
 
   async function uploadFiles(fileList) {
@@ -270,13 +317,15 @@
 
   panel.addEventListener("click", async function (ev) {
     var t = ev.target && ev.target.closest
-      ? ev.target.closest("[data-nav],[data-preview],[data-rename],[data-move],[data-copy],[data-delete]")
+      ? ev.target.closest("[data-nav],[data-preview],[data-meta],[data-rename],[data-move],[data-copy],[data-delete]")
       : null;
     if (!t) return;
     if (t.hasAttribute("data-nav")) {
       await loadDir(t.getAttribute("data-nav"));
     } else if (t.hasAttribute("data-preview")) {
-      await openPreview(t.getAttribute("data-preview"), Number(t.getAttribute("data-size") || "0"));
+      openFile(t.getAttribute("data-preview"), Number(t.getAttribute("data-size") || "0"));
+    } else if (t.hasAttribute("data-meta")) {
+      openFile(t.getAttribute("data-meta"), 0, "meta");
     } else if (t.hasAttribute("data-rename")) {
       var src = t.getAttribute("data-rename");
       var base = src.split("/").pop();

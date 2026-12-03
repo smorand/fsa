@@ -507,7 +507,7 @@ async fn e2e_0125_e2e004_branding_fsa_settings_labels_dots_and_remote_probes() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(conv_html.contains("<title>Document converters · FSA</title>"));
-    assert!(conv_html.contains("turn binary files"));
+    assert!(conv_html.contains("turns a binary file"));
 
     // 3. Register provider + embedding model (dim=4) + reranker model -> test both via /app/models/model/test.
     let reg = crate::settings::Registry::of(state.admin.as_ref(), 4).unwrap();

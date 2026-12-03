@@ -2249,8 +2249,9 @@ pub(crate) mod tests {
             "archive entry 'mismatch.txt' decompressed to more bytes than declared 1"
         );
         let c = f.state.stores.client(MOUNT).await.unwrap();
-        let listing =
-            crate::core::fs_ops::list_dir(&c, "/uploads", false, "name", false).await.unwrap();
+        let listing = crate::core::fs_ops::list_dir(&c, "/uploads", false, "name", false, None)
+            .await
+            .unwrap();
         let names: Vec<&str> = listing["entries"]
             .as_array()
             .unwrap()
@@ -2550,8 +2551,8 @@ pub(crate) mod tests {
         // fs.list_images and fs.get_image, 43, then fs.get_document_view, 44;
         // SPEC-0045 adds fs.diff_files, 45; SPEC-0100 adds fs.list_derived_jobs,
         // 46, then fs.recalculate, 47; SPEC-0101 adds the three chunk read tools, 50,
-        // then fs.create_chunk_set and fs.delete_chunk_set, 52, SPEC-0104 fs.get_document_structure, 53, SPEC-0108 fs.get_vectors, 54.
-        assert_eq!(names.iter().filter(|n| n.starts_with("fs.")).count(), 54);
+        // then fs.create_chunk_set and fs.delete_chunk_set, 52, SPEC-0104 fs.get_document_structure, 53, SPEC-0108 fs.get_vectors, 54, fs.trash_delete, 55.
+        assert_eq!(names.iter().filter(|n| n.starts_with("fs.")).count(), 55);
     }
 
     // ── converge round 1 (US-0013..US-0015) ─────────────────────────────────
@@ -2982,7 +2983,8 @@ pub(crate) mod tests {
 
     async fn root_has_out(f: &Fixture) -> bool {
         let c = f.state.stores.client(MOUNT).await.unwrap();
-        let listing = crate::core::fs_ops::list_dir(&c, "/", false, "name", false).await.unwrap();
+        let listing =
+            crate::core::fs_ops::list_dir(&c, "/", false, "name", false, None).await.unwrap();
         listing["entries"].as_array().unwrap().iter().any(|e| e["name"] == "out")
     }
 

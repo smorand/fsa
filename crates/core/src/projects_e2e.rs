@@ -215,8 +215,18 @@ async fn e2e_0123_e2e001_home_lists_projects_and_role_filtered_nav() {
     let (st, _, body) =
         send_req(&app, Method::GET, "/app/home", &[("Cookie", &ann), HTML], "").await;
     assert_eq!(st, StatusCode::OK);
-    assert!(body.contains("<option value=\"alpha\">alpha (owner)</option>"), "{body}");
-    assert!(body.contains("/app/home/open"));
+    // The list: name, owner, members, files, size and the actions.
+    assert!(body.contains("href=\"/app/projects/alpha\""), "{body}");
+    assert!(body.contains("ann@x.io"));
+    assert!(body.contains("/app/trash?mount_id=alpha"), "trash shortcut");
+    assert!(
+        body.contains("m-del-alpha") && body.contains("name=\"confirm_name\""),
+        "typed deletion"
+    );
+    assert!(
+        body.contains("id=\"m-new-project\"") && body.contains("data-tab=\"np-search\""),
+        "new project modal"
+    );
     // Choosing it opens the project, files tab first, then the other tabs.
     let (st, hm, _) =
         send_req(&app, Method::GET, "/app/home/open?project=alpha", &[("Cookie", &ann)], "").await;
@@ -318,7 +328,7 @@ async fn e2e_0123_e2e002_project_page_members_transfer_quota_and_delete() {
         Method::POST,
         "/app/projects/alpha/delete",
         &[("Cookie", &bob), FORM, HTML],
-        &format!("csrf_token={bob_csrf}"),
+        &format!("confirm_name=alpha&csrf_token={bob_csrf}"),
     )
     .await;
     assert_eq!(st, StatusCode::SEE_OTHER, "{body}");
@@ -456,4 +466,150 @@ async fn e2e_0123_e2e005_project_settings_search_mode_profile_and_purge() {
     assert!(purge.autopurge_enabled);
     assert_eq!(purge.file_retention_days, Some(30));
     assert_eq!(purge.project_retention_days, Some(90));
+}
+
+// ── SPEC-0126: the reserved trash, the project list and the New project modal ──────────────
+
+#[tokio::test]
+async fn e2e_0126_e2e001_the_trash_folder_is_reserved_and_has_its_own_calls() {
+    use axum::http::{Method, StatusCode};
+    const JSON_H: (&str, &str) = ("Content-Type", "application/json");
+
+    let (app, state, _dir) = test_app(&["root@x.io"]).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    let vol = state.stores.client("docs").await.unwrap();
+    vol.write_bytes_atomic("/keep.txt", b"kept").await.unwrap();
+    vol.write_bytes_atomic("/gone.txt", b"gone").await.unwrap();
+
+    // A delete goes to the trash.
+    let (st, _, b) = send_req(
+        &app,
+        Method::POST,
+        "/api/fs/docs/delete",
+        &[("Cookie", &ann), JSON_H],
+        r#"{"path":"/gone.txt"}"#,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{b}");
+
+    // The folder is not listed: not in the root listing, not in the tree, not in the zip.
+    let (_, _, list) =
+        send_req(&app, Method::GET, "/api/fs/docs/list?path=/", &[("Cookie", &ann)], "").await;
+    assert!(list.contains("keep.txt") && !list.contains(".mcp_trash"), "{list}");
+    let (_, _, tree) =
+        send_req(&app, Method::GET, "/api/fs/docs/tree?path=/", &[("Cookie", &ann)], "").await;
+    assert!(!tree.contains(".mcp_trash"), "{tree}");
+    let (st, _, zip) =
+        send_req(&app, Method::GET, "/api/fs/docs/download-zip?path=/", &[("Cookie", &ann)], "")
+            .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!zip.contains("gone.txt"), "the trash is not in the zip");
+
+    // No path reaches it: read, list, stat, move.
+    for uri in [
+        "/api/fs/docs/list?path=/.mcp_trash",
+        "/api/fs/docs/exists?path=/.mcp_trash",
+        "/api/fs/docs/read?path=/.mcp_trash/x",
+    ] {
+        let (st, _, body) = send_req(&app, Method::GET, uri, &[("Cookie", &ann)], "").await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{uri}: {body}");
+        assert!(body.contains("reserved for the trash"), "{body}");
+    }
+
+    // Its own calls: list, restore.
+    let (st, _, tl) =
+        send_req(&app, Method::GET, "/api/fs/docs/trash-list", &[("Cookie", &ann)], "").await;
+    assert_eq!(st, StatusCode::OK, "{tl}");
+    let v: serde_json::Value = serde_json::from_str(&tl).unwrap();
+    let trash_path = v["entries"][0]["trash_path"].as_str().unwrap().to_string();
+    assert_eq!(v["entries"][0]["original_path"], "/gone.txt");
+
+    // Deleting for good needs allow_hard_delete, off by default.
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/api/fs/docs/trash-delete",
+        &[("Cookie", &ann), JSON_H],
+        &format!(r#"{{"trash_path":"{trash_path}"}}"#),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_IMPLEMENTED, "{body}");
+
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/api/fs/docs/trash-restore",
+        &[("Cookie", &ann), JSON_H],
+        &format!(r#"{{"trash_path":"{trash_path}"}}"#),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let (_, _, list) =
+        send_req(&app, Method::GET, "/api/fs/docs/list?path=/", &[("Cookie", &ann)], "").await;
+    assert!(list.contains("gone.txt"), "restored: {list}");
+
+    // A non member cannot use the trash calls.
+    let bob = sign_in_cookie(&state, "bob@x.io", false).await;
+    let (st, _, _) =
+        send_req(&app, Method::GET, "/api/fs/docs/trash-list", &[("Cookie", &bob)], "").await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn e2e_0126_e2e002_new_project_modal_options_and_typed_deletion() {
+    use axum::http::{Method, StatusCode};
+
+    let (app, state, _dir) = test_app(&["root@x.io"]).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    let (_, _, home) =
+        send_req(&app, Method::GET, "/app/home", &[("Cookie", &ann), HTML], "").await;
+    // The form has one tab per family, each with its default, and no admin only converter.
+    for t in ["np-general", "np-search", "np-indexing", "np-converter", "np-retention"] {
+        assert!(home.contains(&format!("data-tab=\"{t}\"")), "{t}");
+    }
+    assert!(home.contains("name=\"quota_mb\"") && home.contains("Platform default"));
+    assert!(!home.contains("name=\"converter_id\""), "a converter is chosen by an administrator");
+    let csrf = field_last(&home, "csrf_token");
+
+    // Created with a quota and an auto purge from the form; search is off, so the mode is
+    // reported without undoing the creation.
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/create",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!(
+            "project_id=lab&index_mode=bm25&quota_mb=5&autopurge_enabled=1&file_retention_days=7&csrf_token={csrf}"
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body.contains("The project was created") && body.contains("search mode"), "{body}");
+    assert_eq!(state.admin.get_quota("lab").await.unwrap(), Some(5 * 1024 * 1024));
+    let purge = state.admin.get_purge_config("lab").await.unwrap();
+    assert!(purge.autopurge_enabled && purge.file_retention_days == Some(7));
+
+    // The deletion asks for the project name.
+    let csrf = field_last(&body, "csrf_token");
+    let (st, _, body) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/lab/delete",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!("confirm_name=other&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert!(state.admin.get_project("lab").await.unwrap().is_some());
+    let csrf = field_last(&body, "csrf_token");
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/app/projects/lab/delete",
+        &[("Cookie", &ann), FORM, HTML],
+        &format!("confirm_name=lab&csrf_token={csrf}"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
 }

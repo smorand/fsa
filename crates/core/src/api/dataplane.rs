@@ -54,6 +54,10 @@ pub const REST_ROUTES: &[(&str, &str)] = &[
     ("GET", "download-zip"),
     ("GET", "preview"),
     ("GET", "search"),
+    // the reserved trash folder has its own calls (it is never listed as a folder)
+    ("GET", "trash-list"),
+    ("POST", "trash-restore"),
+    ("POST", "trash-delete"),
     // tool parity, read side
     ("GET", "read"),
     ("GET", "read-bytes"),
@@ -167,6 +171,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/fs/{mount_id}/download-zip", get(download_zip))
         .route("/api/fs/{mount_id}/preview", get(preview))
         .route("/api/fs/{mount_id}/search", get(search))
+        .route("/api/fs/{mount_id}/trash-list", get(trash_list_route))
+        .route("/api/fs/{mount_id}/trash-restore", post(trash_restore_route))
+        .route("/api/fs/{mount_id}/trash-delete", post(trash_delete_route))
         // tool parity, read side
         .route("/api/fs/{mount_id}/read", get(read))
         .route("/api/fs/{mount_id}/read-bytes", get(read_bytes))
@@ -524,6 +531,11 @@ async fn list(
     guarded_json(state, headers, mount, |r| async move {
         let norm = r.norm(q.str_or("path", "/"))?;
         let mut rows = r.client.list_dir(&norm).await?;
+        // The reserved trash folder is not a folder of the project: never listed.
+        let trash_name = r.state.safety.config().trash_dir.trim_matches('/').to_string();
+        if norm.trim_end_matches('/').is_empty() {
+            rows.retain(|e| e.name != trash_name);
+        }
         rows.sort_by(|a, b| {
             (!a.is_dir(), a.name.to_lowercase()).cmp(&(!b.is_dir(), b.name.to_lowercase()))
         });
@@ -827,6 +839,56 @@ async fn preview(
     .await
 }
 
+/// The trashed entries of a project (the REST face of `fs.trash_list`).
+async fn trash_list_route(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded_json(state, headers, mount, |r| async move {
+        crate::tools::trash::trash_list(
+            &r.state,
+            &r.mount,
+            q.str_or("path_prefix", ""),
+            q.int_or("limit", 100)?,
+            q.int_or("offset", 0)?,
+        )
+        .await
+    })
+    .await
+}
+
+/// Puts a trashed entry back (the REST face of `fs.trash_restore`).
+async fn trash_restore_route(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    guarded_json(state, headers, mount, |r| async move {
+        let a = body_args(&body)?;
+        crate::tools::trash::trash_restore(&r.state, &r.mount, &a.str("trash_path")?).await
+    })
+    .await
+}
+
+/// Permanently deletes a trashed entry (the REST face of `fs.trash_delete`).
+async fn trash_delete_route(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    guarded_json(state, headers, mount, |r| async move {
+        let a = body_args(&body)?;
+        crate::tools::trash::trash_delete(&r.state, &r.person, &r.mount, &a.str("trash_path")?)
+            .await
+    })
+    .await
+}
+
 /// Thin REST wrapper over `tools::search_semantic::query` (SPEC-0124 FR-NEW-002).
 async fn search(
     State(state): State<Arc<AppState>>,
@@ -862,6 +924,9 @@ async fn download_zip(
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
         for (dirpath, _, filenames) in r.client.walk(&root).await? {
+            if r.state.safety.is_reserved(&dirpath) {
+                continue;
+            }
             for name in filenames {
                 let full = format!("{}/{}", dirpath.trim_end_matches('/'), name);
                 let mut arcname = full[root.len().min(full.len())..].trim_start_matches('/');
@@ -1341,6 +1406,7 @@ async fn tree(
             q.int_or("max_depth", 3)?,
             &q.all("exclude_patterns"),
             q.bool_or("with_sizes", false)?,
+            Some(&r.state.safety.config().trash_dir),
         )
         .await
     })
@@ -2490,8 +2556,12 @@ mod tests {
 
         let (_, v) = h.get(&u("exists?path=/moved.txt")).await;
         assert_eq!(v["exists"], false, "gone from its original path");
-        let (_, v) = h.get(&format!("{}?path={}", u("exists"), trashed)).await;
-        assert_eq!(v["exists"], true, "recoverable from the trash");
+        // The trash folder is reserved: it is reached by its own call, not by a path.
+        let (st, _) = h.get(&format!("{}?path={}", u("exists"), trashed)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "the trash is not a path of the project");
+        let (st, v) = h.get(&u("trash-list")).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert!(v.to_string().contains(&trashed), "recoverable from the trash: {v}");
     }
 
     /// Delete and move go through the engine, so a missing path is the standard
@@ -2944,7 +3014,7 @@ mod tests {
         // added images and image, 45 since US-0008 added document-view, 46 since
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
-        assert_eq!(REST_ROUTES.len(), 75);
+        assert_eq!(REST_ROUTES.len(), 78);
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));
         assert!(REST_ROUTES.contains(&("GET", "disk-usage")));
         assert!(REST_ROUTES.contains(&("GET", "diff")));

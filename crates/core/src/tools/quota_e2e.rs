@@ -358,9 +358,8 @@ async fn spec_0020_us_0015_trash_counts_and_purge_releases() {
         .expect("the trashed file")
         .path;
     assert_ne!(trashed, "/two.bin");
-    let purge =
-        DeleteArgs { mount_id: ATLAS.into(), path: trashed, recursive: false, trash: false };
-    ok_json(w.as_(MIA).fs_delete(Parameters(purge)).await);
+    let purge = TrashRestoreArgs { mount_id: ATLAS.into(), trash_path: trashed };
+    ok_json(w.as_(MIA).fs_trash_delete(Parameters(purge)).await);
 
     assert_eq!(w.used().await, 4_000);
     assert_eq!(w.independent_sum().await, 4_000);
@@ -1871,9 +1870,8 @@ async fn spec_0020_e2e_023_a_purge_frees_room() {
     ok_json(w.delete_to_trash(OLIVIA, "/old.txt").await);
     let trashed = w.trashed("old.txt").await;
 
-    let purge =
-        DeleteArgs { mount_id: ATLAS.into(), path: trashed, recursive: false, trash: false };
-    ok_json(w.as_(OLIVIA).fs_delete(Parameters(purge)).await);
+    let purge = TrashRestoreArgs { mount_id: ATLAS.into(), trash_path: trashed };
+    ok_json(w.as_(OLIVIA).fs_trash_delete(Parameters(purge)).await);
     assert_eq!(w.used().await, 900_000);
 
     w.write(MIA, "/new.bin", 148_576).await;

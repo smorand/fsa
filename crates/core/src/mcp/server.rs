@@ -2583,7 +2583,15 @@ impl McpServer {
         let out = async {
             let client = self.volume(&a.mount_id).await?;
             let path = self.norm(&a.path)?;
-            fs_ops::list_dir(&client, &path, a.include_hidden, &a.sort_by, a.with_sizes).await
+            fs_ops::list_dir(
+                &client,
+                &path,
+                a.include_hidden,
+                &a.sort_by,
+                a.with_sizes,
+                Some(&self.state.safety.config().trash_dir),
+            )
+            .await
         }
         .await;
         to_call_result("fs.list_dir", out)
@@ -2597,7 +2605,15 @@ impl McpServer {
         let out = async {
             let client = self.volume(&a.mount_id).await?;
             let path = self.norm(&a.path)?;
-            fs_ops::tree(&client, &path, a.max_depth, &a.exclude_patterns.0, a.with_sizes).await
+            fs_ops::tree(
+                &client,
+                &path,
+                a.max_depth,
+                &a.exclude_patterns.0,
+                a.with_sizes,
+                Some(&self.state.safety.config().trash_dir),
+            )
+            .await
         }
         .await;
         to_call_result("fs.tree", out)
@@ -3017,6 +3033,23 @@ impl McpServer {
         }
         .await;
         to_call_result("fs.trash_restore", out)
+    }
+
+    #[tool(
+        name = "fs.trash_delete",
+        description = "Permanently delete a trashed file or directory subtree (needs safety.allow_hard_delete)."
+    )]
+    pub(crate) async fn fs_trash_delete(
+        &self,
+        Parameters(a): Parameters<TrashRestoreArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out = async {
+            self.authorize_only(&a.mount_id).await?;
+            crate::tools::trash::trash_delete(&self.state, &self.person, &a.mount_id, &a.trash_path)
+                .await
+        }
+        .await;
+        to_call_result("fs.trash_delete", out)
     }
 
     #[tool(
@@ -5306,8 +5339,8 @@ mod tests {
         // then fs.list_images and fs.get_image, 43, then fs.get_document_view, 44;
         // SPEC-0045 adds fs.diff_files, 45; SPEC-0100 adds fs.list_derived_jobs, 46,
         // and fs.recalculate, 47; SPEC-0101 adds fs.list_chunk_sets, fs.list_chunks and
-        // fs.get_chunk, 50; fs.create_chunk_set and fs.delete_chunk_set, 52; SPEC-0104 adds fs.get_document_structure, 53; SPEC-0108 adds fs.get_vectors, 54.
-        assert_eq!(names.len(), 54, "got: {names:?}");
+        // fs.get_chunk, 50; fs.create_chunk_set and fs.delete_chunk_set, 52; SPEC-0104 adds fs.get_document_structure, 53; SPEC-0108 adds fs.get_vectors, 54; fs.trash_delete, 55.
+        assert_eq!(names.len(), 55, "got: {names:?}");
     }
 
     #[test]
@@ -5338,11 +5371,11 @@ mod tests {
         // four model tools: admin 26, total 136; US-0285 adds three default tools: admin 29, total 139. SPEC-0104 adds fs.get_document_structure: fs 53, total 140.
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
-        assert_eq!(fs_count, 54, "got: {names:?}");
+        assert_eq!(fs_count, 55, "got: {names:?}");
         assert_eq!(admin_count, 56, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 171, "got: {names:?}");
+        assert_eq!(names.len(), 172, "got: {names:?}");
     }
 
     #[test]
@@ -5679,7 +5712,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 164, "the frozen contract covers 164 non-search tools");
+        assert_eq!(checked, 165, "the frozen contract covers 165 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5700,8 +5733,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 164, "got: {names:?}");
-        assert_eq!(expected.len(), 164, "the golden contract itself must hold 164 names");
+        assert_eq!(names.len(), 165, "got: {names:?}");
+        assert_eq!(expected.len(), 165, "the golden contract itself must hold 165 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(
