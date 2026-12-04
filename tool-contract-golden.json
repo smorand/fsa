@@ -160,7 +160,7 @@
     },
     {
       "name": "admin.create_model",
-      "description": "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds a dimension, and optionally a limit of input tokens (platform admin only).",
+      "description": "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -177,7 +177,7 @@
             "type": "string"
           },
           "dimension": {
-            "description": "Size of the vectors, 1 to 8192; required for the two embedding kinds, refused for the others.",
+            "description": "Size of the vectors, 1 to 8192; optional for the two embedding kinds (measured on the provider when omitted), refused for the others.",
             "type": "integer",
             "default": null
           },

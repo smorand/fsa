@@ -424,7 +424,7 @@ fn page(
         out.push_str(&format!(
             "</ul>\n<form class=\"row\" method=\"post\" action=\"/app/models/model/create\">{csrf}<input type=\"hidden\" name=\"provider_id\" value=\"{id}\">\
              <input class=\"input\" name=\"name\" placeholder=\"Model name\"><select class=\"select\" name=\"kind\"><option>text_embedding</option><option>image_embedding</option><option>reranker</option><option>ocr</option><option>chat</option></select>\
-             <input class=\"input\" name=\"dimension\" placeholder=\"Dimension\"><input class=\"input\" name=\"max_input_tokens\" placeholder=\"Max input tokens\"><button type=\"submit\" class=\"btn primary\">Add model</button></form>\n</div></section>\n"
+             <input class=\"input\" name=\"dimension\" placeholder=\"Dimension (measured)\" hidden><input class=\"input\" name=\"max_input_tokens\" placeholder=\"Max input tokens\"><button type=\"submit\" class=\"btn primary\">Add model</button></form>\n</div></section>\n"
         ));
     }
     out.push_str(&format!(

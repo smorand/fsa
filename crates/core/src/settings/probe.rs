@@ -53,6 +53,46 @@ fn join_url(base: &str, suffix: &str) -> String {
     if trimmed.ends_with(suffix) { trimmed.to_string() } else { format!("{trimmed}{suffix}") }
 }
 
+/// The width of the vectors `model` returns, measured with one real request. The dimension of a model
+/// is a fact of the model, so registering it never asks the administrator to declare one.
+pub(crate) async fn measure_embedding_dimension(
+    url: &str,
+    model: &str,
+    bearer: Option<&str>,
+) -> Result<i64> {
+    let client = http_client()?;
+    let full_url = join_url(url, "/embeddings");
+    let mut req = client.post(&full_url).json(&json!({"model": model, "input": ["ping"]}));
+    if let Some(tok) = bearer.filter(|s| !s.is_empty()) {
+        req = req.header("Authorization", format!("Bearer {tok}"));
+    }
+    let fail = |why: String| {
+        ToolError::invalid_argument(redact(
+            &format!("could not measure the dimension of '{model}': {why}"),
+            bearer,
+        ))
+    };
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| fail(format!("request to {full_url} failed: {}", e.without_url())))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let preview: String = body.chars().take(200).collect();
+        return Err(fail(format!("HTTP {}: {preview}", status.as_u16())));
+    }
+    let parsed: Value =
+        serde_json::from_str(&body).map_err(|e| fail(format!("invalid JSON: {e}")))?;
+    let n = parsed
+        .pointer("/data/0/embedding")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .filter(|n| (1..=8192).contains(n))
+        .ok_or_else(|| fail("the answer holds no vector of 1 to 8192 numbers".into()))?;
+    Ok(n as i64)
+}
+
 async fn probe_embedding_url(
     url: &str,
     model: &str,

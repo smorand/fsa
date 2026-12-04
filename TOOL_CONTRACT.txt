@@ -24,7 +24,7 @@ admin.create_converter
   required: []
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 admin.create_model
-  desc: Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds a dimension, and optionally a limit of input tokens (platform admin only).
+  desc: Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only).
   params: provider_id:string, name:string, kind:string, dimension:integer=null, max_input_tokens:integer=null
   required: ['provider_id', 'name', 'kind']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false

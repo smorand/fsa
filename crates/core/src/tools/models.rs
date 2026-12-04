@@ -29,7 +29,7 @@ pub(crate) const DELETE_PROVIDER: &str =
 #[cfg(test)]
 pub(crate) const LIST_PROVIDERS: &str = "List the model providers ordered by name without regard to case, 100 per answer, each with has_secret instead of its secret (platform admin only).";
 #[cfg(test)]
-pub(crate) const CREATE_MODEL: &str = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds a dimension, and optionally a limit of input tokens (platform admin only).";
+pub(crate) const CREATE_MODEL: &str = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only).";
 #[cfg(test)]
 pub(crate) const UPDATE_MODEL: &str = "Change the name, the dimension or the input token limit of a model; a field not given keeps its value; max_input_tokens 0 removes the limit (platform admin only).";
 #[cfg(test)]
@@ -121,7 +121,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .req_str("provider_id", "Id of the provider of the model.")
             .req_str("name", "Name of the model, 1 to 128 characters, unique within its provider without regard to case.")
             .req_str("kind", "Kind: text_embedding, image_embedding, reranker, ocr or chat.")
-            .opt_nullable_int("dimension", "Size of the vectors, 1 to 8192; required for the two embedding kinds, refused for the others.")
+            .opt_nullable_int("dimension", "Size of the vectors, 1 to 8192; optional for the two embedding kinds (measured on the provider when omitted), refused for the others.")
             .opt_nullable_int("max_input_tokens", "Largest input in tokens, 1 to 1000000; absent means no limit.")
             .read_only(false)
             .destructive(false)

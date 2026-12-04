@@ -1325,7 +1325,6 @@ async fn e2e_0102_092_invalid_model_fields() {
         v
     };
     let cases = [
-        (base("text_embedding"), "dimension is required for kind 'text_embedding'"),
         (with(base("chat"), "dimension", 1024), "dimension applies to embedding kinds only"),
         (with(base("text_embedding"), "dimension", 0), "dimension must be between 1 and 8192"),
         (with(base("text_embedding"), "dimension", 8193), "dimension must be between 1 and 8192"),
@@ -1401,7 +1400,10 @@ async fn e2e_0102_094_an_image_embedding_model_needs_a_dimension_too() {
         .model(json!({"provider_id": gpu, "name": "clip", "kind": "image_embedding"}))
         .await
         .unwrap_err();
-    assert_eq!(e, "ERR_INVALID_ARGUMENT: dimension is required for kind 'image_embedding'");
+    assert!(
+        e.starts_with("ERR_INVALID_ARGUMENT: could not measure the dimension of 'clip'"),
+        "{e}"
+    );
     let m = fx.model(json!({"provider_id": gpu, "name": "clip", "kind": "image_embedding", "dimension": 1024})).await.unwrap();
     assert_eq!(m["dimension"], 1024);
 }
@@ -1485,7 +1487,10 @@ async fn e2e_0102_029_the_dimension_of_a_default_is_frozen() {
     fx.set_default("text_embedding", &id).await.unwrap();
     let e = fx.update_model(json!({"model_id": id, "dimension": 768})).await.unwrap_err();
     assert_eq!(e, "ERR_INVALID_ARGUMENT: the dimension of a server default model cannot change");
-    let renamed = fx.update_model(json!({"model_id": id, "name": "qwen3-renamed"})).await.unwrap();
+    let renamed = fx
+        .update_model(json!({"model_id": id, "name": "qwen3-renamed", "dimension": 1024}))
+        .await
+        .unwrap();
     assert_eq!(renamed["name"], "qwen3-renamed");
     assert_eq!(renamed["dimension"], 1024);
     assert_eq!(renamed["is_default"], true);
@@ -1562,7 +1567,7 @@ async fn e2e_0102_034_a_dimension_that_does_not_match_the_vector_store() {
     let e = fx.set_default("text_embedding", &mid_of(&m)).await.unwrap_err();
     assert_eq!(
         e,
-        "ERR_INVALID_ARGUMENT: the default text embedding model must have dimension 1536"
+        "ERR_INVALID_ARGUMENT: the default text embedding model measures 1024 dimensions but the platform width is 1536: set Settings, Search, Platform vector dimensions to 1024 and restart"
     );
     assert_eq!(fx.defaults().await["text_embedding"], Value::Null);
     // The reranker has no dimension to match.
@@ -2463,7 +2468,12 @@ async fn e2e_0102_073_a_change_through_one_interface_is_visible_through_the_othe
     let m = fx.model_of(&pid, "bge-m3", "text_embedding").await;
     let mid = id_of(&m, "model_id");
     let (s, edited) = fx
-        .rest(ALICE, "PATCH", &format!("/api/admin/models/{mid}"), Some(json!({"name": "bge-m4"})))
+        .rest(
+            ALICE,
+            "PATCH",
+            &format!("/api/admin/models/{mid}"),
+            Some(json!({"name": "bge-m4", "dimension": 1024})),
+        )
         .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(edited["name"], "bge-m4");
@@ -3073,4 +3083,50 @@ async fn e2e_0102_091b_a_default_keeps_the_field_check_first() {
     fx.set_default("reranker", &mid).await.unwrap();
     let e = fx.update_model(json!({"model_id": mid, "dimension": 5})).await.unwrap_err();
     assert_eq!(e, "ERR_INVALID_ARGUMENT: dimension applies to embedding kinds only");
+}
+
+/// A stand-in embedding endpoint answering vectors of `width` numbers.
+async fn embedding_stand_in(width: usize) -> String {
+    use axum::{Json, Router, routing::post};
+    let app = Router::new().route(
+        "/v1/embeddings",
+        post(move || async move { Json(json!({"data": [{"embedding": vec![0.5; width]}]})) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+#[tokio::test]
+async fn e2e_0128_e2e002_the_dimension_of_a_model_is_measured_not_declared() {
+    let fx = Fx::with_dimension(1024).await;
+    let url = embedding_stand_in(1024).await;
+    let p = fx.create(json!({"name": "Measured", "endpoint": url})).await.unwrap();
+    let pid = id_of(&p, "provider_id");
+    let m = fx
+        .model(json!({"provider_id": pid, "name": "qwen3", "kind": "text_embedding"}))
+        .await
+        .unwrap();
+    assert_eq!(m["dimension"], 1024);
+    // A new name is measured again; the width of the default is unchanged, so it is accepted.
+    let id = id_of(&m, "model_id");
+    fx.set_default("text_embedding", &id).await.unwrap();
+    let renamed = fx.update_model(json!({"model_id": id, "name": "qwen3-b"})).await.unwrap();
+    assert_eq!(renamed["dimension"], 1024);
+    // A chat model is never measured.
+    let chat = fx.model(json!({"provider_id": pid, "name": "c", "kind": "chat"})).await.unwrap();
+    assert!(chat["dimension"].is_null());
+}
+
+#[tokio::test]
+async fn e2e_0128_e2e003_an_unreachable_provider_refuses_the_model_without_leaving_a_row() {
+    let fx = Fx::new().await;
+    let gpu = id_of(&fx.local("Local GPU").await, "provider_id");
+    let e = fx
+        .model(json!({"provider_id": gpu, "name": "x", "kind": "text_embedding"}))
+        .await
+        .unwrap_err();
+    assert!(e.contains("could not measure the dimension of 'x'"), "{e}");
+    assert!(fx.models().await.is_empty());
 }

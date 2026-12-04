@@ -400,7 +400,27 @@ impl Registry {
         Ok(Page { items: rows.into_iter().map(|r| r.provider).collect(), marker })
     }
 
-    pub async fn create_model(&self, person: &str, input: ModelInput) -> Result<Model> {
+    /// Measures the vector width of an embedding model on its provider (one request, outside any
+    /// transaction), so no one declares a dimension by hand.
+    async fn measure(&self, provider_id: &str, name: &str) -> Result<i64> {
+        let mut tx = self.store.begin().await?;
+        let row = SettingsStore::provider_by_id(&mut tx, provider_id).await?;
+        drop(tx);
+        let Some(row) = row else { return Err(provider_not_found(provider_id)) };
+        let secret =
+            row.secret_enc.as_ref().and_then(|b| super::secrets::decrypt(self.store.key(), b));
+        super::probe::measure_embedding_dimension(
+            &row.provider.endpoint,
+            name.trim(),
+            secret.as_ref().map(|s| s.expose()),
+        )
+        .await
+    }
+
+    pub async fn create_model(&self, person: &str, mut input: ModelInput) -> Result<Model> {
+        if is_embedding(&input.kind) && input.dimension.is_none() {
+            input.dimension = Some(self.measure(&input.provider_id, &input.name).await?);
+        }
         let mut attempt = 0;
         loop {
             match self.try_create_model(person, &input).await {
@@ -449,8 +469,17 @@ impl Registry {
         &self,
         person: &str,
         model_id: &str,
-        update: ModelUpdate,
+        mut update: ModelUpdate,
     ) -> Result<Model> {
+        // A new name is a new model: its width is measured again unless the caller states one.
+        if update.dimension.is_none()
+            && let Some(new_name) = update.name.as_deref()
+            && let Some((cur, _)) = self.store.model_with_provider(model_id.trim()).await?
+            && is_embedding(&cur.kind)
+            && new_name.trim() != cur.name
+        {
+            update.dimension = Some(self.measure(&cur.provider_id, new_name).await?);
+        }
         let mut attempt = 0;
         loop {
             match self.try_update_model(person, model_id, &update).await {
@@ -618,8 +647,11 @@ impl Registry {
         }
         if kind == "text_embedding" && model.dimension != Some(i64::from(self.vector_dimension)) {
             return Err(invalid(format!(
-                "the default text embedding model must have dimension {}",
-                self.vector_dimension
+                "the default text embedding model measures {} dimensions but the platform width is {}: set \
+                 Settings, Search, Platform vector dimensions to {} and restart",
+                model.dimension.unwrap_or_default(),
+                self.vector_dimension,
+                model.dimension.unwrap_or_default()
             )));
         }
         if model.is_default {
