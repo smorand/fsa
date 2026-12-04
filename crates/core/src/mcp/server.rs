@@ -1864,7 +1864,7 @@ pub struct CreateModelArgs {
     pub name: String,
     /// Kind: text_embedding, image_embedding, reranker, ocr or chat.
     pub kind: String,
-    /// Size of the vectors, 1 to 8192; required for the two embedding kinds, refused for the others.
+    /// Size of the vectors, 1 to 8192; optional for the two embedding kinds (measured on the provider when omitted), refused for the others.
     #[serde(default)]
     pub dimension: Option<i64>,
     /// Largest input in tokens, 1 to 1000000; absent means no limit.
@@ -4171,7 +4171,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.create_model",
-        description = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds a dimension, and optionally a limit of input tokens (platform admin only)."
+        description = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only)."
     )]
     pub(crate) async fn admin_create_model(
         &self,
@@ -4240,7 +4240,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.set_default_model",
-        description = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding model must have the dimension of the vector store (platform admin only)."
+        description = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only)."
     )]
     pub(crate) async fn admin_set_default_model(
         &self,

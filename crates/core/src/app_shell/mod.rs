@@ -26,6 +26,8 @@ pub enum Screen {
     Models,
     Converters,
     Settings,
+    /// The record of platform setting changes, just after Settings.
+    ChangeLogs,
     /// The menu page after sign in (SPEC-0120), listed in its own block of the sidebar.
     Home,
     /// The own password page.
@@ -38,12 +40,13 @@ pub enum Screen {
 
 impl Screen {
     /// The Administration block of the sidebar, in the order it is shown.
-    const ALL: [Screen; 5] = [
+    const ALL: [Screen; 6] = [
         Screen::Users,
         Screen::DeletedProjects,
         Screen::Models,
         Screen::Converters,
         Screen::Settings,
+        Screen::ChangeLogs,
     ];
 
     /// The route, with no query: what the sidebar link points at.
@@ -56,6 +59,7 @@ impl Screen {
             Screen::Models => "/app/models",
             Screen::Converters => "/app/converters",
             Screen::Settings => "/app/settings",
+            Screen::ChangeLogs => "/app/change-logs",
             Screen::Home => "/app/home",
             Screen::Account => "/app/account",
             Screen::AccessTokens => "/app/access-tokens",
@@ -82,6 +86,7 @@ impl Screen {
             Screen::Models => "Models",
             Screen::Converters => "Document converters",
             Screen::Settings => "Settings",
+            Screen::ChangeLogs => "Change logs",
             Screen::Home => "Projects",
             Screen::Account => "Account",
             Screen::AccessTokens => "Access tokens",
@@ -98,6 +103,7 @@ impl Screen {
             Screen::Models => "cpu",
             Screen::Converters => "layers",
             Screen::Settings => "settings",
+            Screen::ChangeLogs => "clock",
             Screen::Home => "home",
             Screen::Account => "key",
             Screen::AccessTokens => "key",
@@ -154,9 +160,11 @@ impl Viewer {
             .into_iter()
             .filter(|s| match s {
                 Screen::DeletedProjects => true,
-                Screen::Users | Screen::Models | Screen::Converters | Screen::Settings => {
-                    self.is_admin
-                }
+                Screen::Users
+                | Screen::Models
+                | Screen::Converters
+                | Screen::Settings
+                | Screen::ChangeLogs => self.is_admin,
                 // Reached from a project page or from the person menu of the top bar.
                 _ => false,
             })

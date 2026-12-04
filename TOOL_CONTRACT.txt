@@ -222,7 +222,7 @@ admin.set_default_converter
   required: ['converter_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.set_default_model
-  desc: Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding model must have the dimension of the vector store (platform admin only).
+  desc: Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).
   params: kind:string, model_id:string
   required: ['kind', 'model_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false

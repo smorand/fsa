@@ -184,15 +184,13 @@ fn model_duplicate(name: &str, provider: &str) -> ToolError {
 pub struct Registry {
     pub(super) store: SettingsStore,
     pub(super) key: Option<[u8; 32]>,
-    /// `config.search.embedding.dimensions`: the width of the stored vectors,
-    /// which a default text embedding model must match (DEC-012).
-    vector_dimension: u32,
 }
 
 impl Registry {
-    pub fn new(store: SettingsStore, vector_dimension: u32) -> Self {
+    /// The width argument is kept for the callers; a model carries its own measured width.
+    pub fn new(store: SettingsStore, _vector_dimension: u32) -> Self {
         let key = store.key();
-        Self { store, key, vector_dimension }
+        Self { store, key }
     }
 
     /// The registry of an admin store; a store without settings tables (a test
@@ -645,15 +643,6 @@ impl Registry {
                 model.name, model.kind
             )));
         }
-        if kind == "text_embedding" && model.dimension != Some(i64::from(self.vector_dimension)) {
-            return Err(invalid(format!(
-                "the default text embedding model measures {} dimensions but the platform width is {}: set \
-                 Settings, Search, Platform vector dimensions to {} and restart",
-                model.dimension.unwrap_or_default(),
-                self.vector_dimension,
-                model.dimension.unwrap_or_default()
-            )));
-        }
         if model.is_default {
             return Ok(model);
         }
@@ -821,10 +810,22 @@ impl crate::search::embedding::EmbedTargets for RegistryTargets {
     async fn target_for(&self, project: &str) -> Result<crate::search::embedding::ProjectTarget> {
         match self.profile_model(project, "text_embedding").await? {
             Some(found) => Ok(found),
-            None => Ok(crate::search::embedding::ProjectTarget {
-                target: self.target().await?,
-                dimension: None,
-            }),
+            // No profile: the server default model, at its own measured width. The width of a model
+            // is a fact of the model, so nobody declares it to match a platform setting.
+            None => {
+                let dimension = match self.admin.settings() {
+                    Some(store) => store
+                        .default_with_provider("text_embedding")
+                        .await?
+                        .and_then(|(m, _)| m.dimension)
+                        .and_then(|d| u32::try_from(d).ok()),
+                    None => None,
+                };
+                Ok(crate::search::embedding::ProjectTarget {
+                    target: self.target().await?,
+                    dimension,
+                })
+            }
         }
     }
 

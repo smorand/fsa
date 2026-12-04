@@ -38,7 +38,7 @@ pub(crate) const DELETE_MODEL: &str =
 #[cfg(test)]
 pub(crate) const LIST_MODELS: &str = "List the models ordered by provider name then model name without regard to case, 100 per answer, optionally of one provider or one kind (platform admin only).";
 #[cfg(test)]
-pub(crate) const SET_DEFAULT_MODEL: &str = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding model must have the dimension of the vector store (platform admin only).";
+pub(crate) const SET_DEFAULT_MODEL: &str = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).";
 #[cfg(test)]
 pub(crate) const CLEAR_DEFAULT_MODEL: &str = "Remove the server default of a kind, text_embedding or reranker; a kind with no default is not an error (platform admin only).";
 #[cfg(test)]

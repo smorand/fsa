@@ -1561,18 +1561,17 @@ async fn e2e_0102_033_a_kind_that_has_no_default() {
 }
 
 #[tokio::test]
-async fn e2e_0102_034_a_dimension_that_does_not_match_the_vector_store() {
+async fn e2e_0102_034_a_default_model_sets_its_own_width_whatever_the_platform_setting() {
+    use crate::search::embedding::EmbedTargets;
     let fx = Fx::with_dimension(1536).await;
     let m = local_model(&fx, QWEN, "text_embedding").await;
-    let e = fx.set_default("text_embedding", &mid_of(&m)).await.unwrap_err();
-    assert_eq!(
-        e,
-        "ERR_INVALID_ARGUMENT: the default text embedding model measures 1024 dimensions but the platform width is 1536: set Settings, Search, Platform vector dimensions to 1024 and restart"
-    );
-    assert_eq!(fx.defaults().await["text_embedding"], Value::Null);
-    // The reranker has no dimension to match.
-    let r = local_model(&fx, "bge-reranker", "reranker").await;
-    assert_eq!(fx.set_default("reranker", &mid_of(&r)).await.unwrap()["is_default"], true);
+    fx.set_default("text_embedding", &mid_of(&m)).await.unwrap();
+    // A project with no profile embeds at the width of the default model, 1024, not at 1536.
+    let targets = crate::settings::RegistryTargets {
+        admin: fx.state.admin.clone(),
+        fallback: fx.state.config.search.embedding.clone(),
+    };
+    assert_eq!(targets.target_for("any").await.unwrap().dimension, Some(1024));
 }
 
 #[tokio::test]
@@ -2717,7 +2716,10 @@ async fn e2e_0102_080_the_models_screen_shows_the_registry() {
         assert!(html.contains(want), "page lacks {want}");
     }
     assert_eq!(html.matches("Secret stored").count(), 1);
-    assert!(html.contains("Defaults") && html.contains("Latest changes"));
+    for tab in ["mt-defaults", "mt-providers", "mt-profiles"] {
+        assert!(html.contains(&format!("data-tab=\"{tab}\"")), "tab {tab}");
+    }
+    assert!(!html.contains("Latest changes"), "the change log has its own menu");
     assert!(!html.contains(SECRET));
     fx.assert_nowhere(SECRET).await;
 }
@@ -3129,4 +3131,22 @@ async fn e2e_0128_e2e003_an_unreachable_provider_refuses_the_model_without_leavi
         .unwrap_err();
     assert!(e.contains("could not measure the dimension of 'x'"), "{e}");
     assert!(fx.models().await.is_empty());
+}
+
+#[tokio::test]
+async fn e2e_0128_e2e004_change_logs_have_their_own_screen_after_settings() {
+    let fx = Fx::with_dimension(1024).await;
+    fx.local("Local GPU").await;
+    let router = fx.screen();
+    let (s, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/change-logs", None).await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{html}");
+    assert!(html.contains("Change logs") && html.contains("create_provider"), "{html}");
+    // The sidebar lists it right after Settings.
+    let settings = html.find("href=\"/app/settings\"").expect("settings link");
+    let logs = html.find("href=\"/app/change-logs\"").expect("change logs link");
+    assert!(settings < logs);
+    // An action keeps the tab of its form.
+    let (st, _) =
+        fx.page(&router, Via::Cookie(ALICE), "GET", "/app/models?tab=providers", None).await;
+    assert_eq!(st, axum::http::StatusCode::OK);
 }

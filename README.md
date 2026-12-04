@@ -615,7 +615,7 @@ secret stored encrypted under `FSA_TOKEN_KEY` and never returned (answers carry 
 has a provider, a kind (`text_embedding`, `image_embedding`, `reranker`, `ocr`, `chat`), a dimension for
 the embedding kinds and an optional input token limit. The server defaults, one text embedding model and
 one reranker, replace the `search.embedding` and `search.reranking` YAML blocks while set (clearing a
-default returns to the YAML); a text embedding default must have the dimension of the vector store.
+default returns to the YAML); a text embedding default is used at its own measured dimension (no platform width to declare); projects indexed before must recalculate.
 Every change is recorded (who, what, when, which fields, never a value).
 
 Three doors, one implementation (`settings::Registry`), all platform admin only, reading included:
@@ -623,7 +623,7 @@ the 12 `admin.*` tools (`admin.create_provider` to `admin.list_setting_changes`)
 `/api/admin/{providers,models,defaults,setting-changes}`, and the browser screen `/app/models` (always
 mounted, same identity sources and one time form token as `/app/tokens`: the token is required only
 when the `mcpfs_token` cookie authenticated the request). The screen shows providers (`Secret stored` or
-`No secret`), the models under them, the defaults and the latest 20 changes, with a form for every
+`No secret`), the models under them, the defaults and the project profiles in three tabs (Defaults, Providers, Project profiles); the change record is the Change logs screen after Settings, with a form for every
 operation; secret inputs are password fields, never prefilled, and an empty secret on an edit keeps the
 stored one. Tests: `cargo test -p fsa-core --lib -- e2e_0102_`.
 

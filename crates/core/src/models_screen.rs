@@ -32,13 +32,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How many changes the page lists, newest first.
-const CHANGES_SHOWN: usize = 20;
+const CHANGES_SHOWN: usize = 100;
 
 /// The models screen router, always mounted. Owns its own [`CsrfStore`].
 pub fn router(state: Arc<AppState>) -> Router {
     let screen = Screen { app: state, csrf: Arc::new(CsrfStore::default()) };
     Router::new()
         .route("/app/models", get(show))
+        .route("/app/change-logs", get(show_changes))
         .route("/app/models/{group}/{action}", post(act))
         .with_state(screen)
 }
@@ -52,12 +53,45 @@ struct Screen {
 /// The form fields by name: the names of the tool inputs plus `csrf_token`.
 type Fields = HashMap<String, String>;
 
-async fn show(State(s): State<Screen>, headers: HeaderMap) -> Response {
+/// The tab an action returns to: the one its form lives in.
+fn tab_of(group: &str, action: &str) -> &'static str {
+    match (group, action) {
+        ("default", "clear") => "defaults",
+        ("profile", _) => "profiles",
+        _ => "providers",
+    }
+}
+
+async fn show_changes(State(s): State<Screen>, headers: HeaderMap) -> Response {
     let (person, _) = match resolve_person(&s.app.identity, &headers) {
         Ok(p) => p,
         Err(e) => return unauthorized(&e),
     };
-    render(&s, &person, StatusCode::OK, None).await
+    match models::list_setting_changes(&s.app, &person, "").await {
+        Ok(changes) => {
+            let rows: Vec<Value> = changes["changes"].as_array().cloned().unwrap_or_default();
+            let viewer = Viewer::load(&s.app, &person).await;
+            html(StatusCode::OK, changes_page(&viewer, &rows))
+        }
+        Err(e) => refused_page(&s.app, &person, &e).await,
+    }
+}
+
+async fn show(
+    State(s): State<Screen>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+) -> Response {
+    let (person, _) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthorized(&e),
+    };
+    let tab = match q.get("tab").map(String::as_str) {
+        Some("providers") => "providers",
+        Some("profiles") => "profiles",
+        _ => "defaults",
+    };
+    render(&s, &person, StatusCode::OK, None, tab).await
 }
 
 async fn act(
@@ -105,10 +139,17 @@ async fn act(
                         app_shell::alert(&res.message)
                     };
                     let st = if res.ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
-                    render(&s, &person, st, Some(banner)).await
+                    render(&s, &person, st, Some(banner), tab_of(&group, &action)).await
                 }
                 Err(e) => {
-                    render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await
+                    render(
+                        &s,
+                        &person,
+                        status_of(&e),
+                        Some(app_shell::alert(&e.to_string())),
+                        tab_of(&group, &action),
+                    )
+                    .await
                 }
             };
         }
@@ -127,8 +168,20 @@ async fn act(
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     match done {
-        Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/models")]).into_response(),
-        Err(e) => render(&s, &person, status_of(&e), Some(app_shell::alert(&e.to_string()))).await,
+        Ok(_) => {
+            let to = format!("/app/models?tab={}", tab_of(&group, &action));
+            (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
+        }
+        Err(e) => {
+            render(
+                &s,
+                &person,
+                status_of(&e),
+                Some(app_shell::alert(&e.to_string())),
+                tab_of(&group, &action),
+            )
+            .await
+        }
     }
 }
 
@@ -237,24 +290,28 @@ async fn registry_rows(app: &AppState, person: &str) -> Result<(Vec<Value>, Vec<
 
 /// The page, or the refusal of the registry when the caller may not read it.
 /// `refused` is the text of the action that failed, shown above the forms.
-async fn render(s: &Screen, person: &str, status: StatusCode, banner: Option<String>) -> Response {
+async fn render(
+    s: &Screen,
+    person: &str,
+    status: StatusCode,
+    banner: Option<String>,
+    tab: &str,
+) -> Response {
     let app = &s.app;
     let read = async {
         let (providers, models_) = registry_rows(app, person).await?;
         let defaults = models::get_default_models(app, person).await?;
-        let changes = models::list_setting_changes(app, person, "").await?;
         let profiles = crate::tools::profile::list_profiles(app, person).await?;
-        Ok::<_, ToolError>((providers, models_, defaults, changes, profiles))
+        Ok::<_, ToolError>((providers, models_, defaults, profiles))
     };
     match read.await {
-        Ok((providers, models_, defaults, changes, profiles)) => {
+        Ok((providers, models_, defaults, profiles)) => {
             // Issued once the page is about to render, so a refused read never
             // leaves a token behind.
             let token = s.csrf.issue(person);
-            let changes: Vec<Value> = changes["changes"].as_array().cloned().unwrap_or_default();
             let viewer = Viewer::load(app, person).await;
             let body =
-                page(&viewer, &token, banner, &providers, &models_, &defaults, &changes, &profiles);
+                page(&viewer, &token, banner, tab, &providers, &models_, &defaults, &profiles);
             html(status, body)
         }
         Err(e) => refused_page(app, person, &e).await,
@@ -311,15 +368,26 @@ fn page(
     viewer: &Viewer,
     token: &str,
     banner: Option<String>,
+    tab: &str,
     providers: &[Value],
     models_: &[Value],
     defaults: &Value,
-    changes: &[Value],
     profiles: &[Value],
 ) -> String {
     let csrf =
         format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{}\">", escape_html(token));
-    let mut out = String::new();
+    let on = |t: &str| if tab == t { " active" } else { "" };
+    let mut out = format!(
+        "<div class=\"tabs\" data-tabs=\"mt\">\
+         <button type=\"button\" class=\"tab{}\" data-tab=\"mt-defaults\">Defaults</button>\
+         <button type=\"button\" class=\"tab{}\" data-tab=\"mt-providers\">Providers</button>\
+         <button type=\"button\" class=\"tab{}\" data-tab=\"mt-profiles\">Project profiles</button></div>\
+         <div id=\"mt\"><section class=\"panel{}\" id=\"mt-defaults\">\n",
+        on("defaults"),
+        on("providers"),
+        on("profiles"),
+        on("defaults"),
+    );
     let mut n = 0usize;
     // Defaults.
     out.push_str(&format!(
@@ -345,7 +413,10 @@ fn page(
             "<tr data-default=\"{kind}\"><td>{kind}: {who}</td><td>{clear}</td></tr>\n"
         ));
     }
-    out.push_str("</tbody></table></div></div>\n<h2>Providers</h2>\n");
+    out.push_str(&format!(
+        "</tbody></table></div></div>\n</section><section class=\"panel{}\" id=\"mt-providers\">\n",
+        on("providers")
+    ));
     if providers.is_empty() {
         out.push_str(&app_shell::empty_state(
             "cpu",
@@ -432,11 +503,22 @@ fn page(
          <input class=\"input\" name=\"name\" placeholder=\"Name\"><input class=\"input\" name=\"endpoint\" placeholder=\"Endpoint URL\"><select class=\"select\" name=\"auth_scheme\"><option>none</option><option>bearer</option></select>\
          <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\" placeholder=\"Secret\"><button type=\"submit\" class=\"btn primary\">Create provider</button></form></div></div>\n"
     ));
-    out.push_str("<div class=\"card\"><div class=\"card-h\"><h2>Project profiles</h2></div><div class=\"card-b col\">\n");
+    out.push_str(&format!(
+        "</section><section class=\"panel{}\" id=\"mt-profiles\">\n<div class=\"card\"><div class=\"card-h\"><h2>Project profiles</h2></div><div class=\"card-b col\">\n",
+        on("profiles")
+    ));
     for p in profiles {
         out.push_str(&profile_section(p));
     }
-    out.push_str("</div></div>\n<div class=\"card\"><div class=\"card-h\"><h2>Latest changes</h2></div><div class=\"table-wrap\"><table>\n<tbody>\n");
+    out.push_str("</div></div>\n</section></div>\n");
+    app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert: banner })
+}
+
+/// The change log: who changed which platform setting and when, newest first.
+fn changes_page(viewer: &Viewer, changes: &[Value]) -> String {
+    let mut out = String::from(
+        "<div class=\"card\"><div class=\"table-wrap\"><table>\n<thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Fields</th></tr></thead><tbody>\n",
+    );
     for c in changes.iter().take(CHANGES_SHOWN) {
         let fields: Vec<&str> = c["fields"]
             .as_array()
@@ -453,5 +535,11 @@ fn page(
         ));
     }
     out.push_str("</tbody>\n</table></div></div>\n");
-    app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert: banner })
+    if changes.is_empty() {
+        out = app_shell::empty_state("clock", "No change yet", "Platform changes appear here.");
+    }
+    app_shell::page(
+        viewer,
+        Page { screen: Nav::ChangeLogs, title: "Change logs", body: out, alert: None },
+    )
 }

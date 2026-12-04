@@ -983,7 +983,7 @@
     },
     {
       "name": "admin.set_default_model",
-      "description": "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding model must have the dimension of the vector store (platform admin only).",
+      "description": "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
