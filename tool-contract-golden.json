@@ -89,7 +89,7 @@
     },
     {
       "name": "admin.create_converter",
-      "description": "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell) or 'http' (an address, an optional header and secret stored encrypted and never returned), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).",
+      "description": "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell), 'http' (an address, an optional header and secret stored encrypted and never returned) or 'doco' (a doco job service address with the same optional header and secret, a mode async or sync, a poll interval and a count of failed polls), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -98,7 +98,7 @@
             "default": null
           },
           "form": {
-            "description": "Form of the converter: 'program' or 'http'.",
+            "description": "Form of the converter: 'program', 'http' or 'doco'.",
             "default": null
           },
           "command": {
@@ -135,6 +135,18 @@
           },
           "timeout_seconds": {
             "description": "Longest conversion in seconds, 1 to 86400. Default 900.",
+            "default": null
+          },
+          "mode": {
+            "description": "Doco form: 'async' (default, the conversion is tracked and its companion written when doco is done) or 'sync' (the call waits for doco).",
+            "default": null
+          },
+          "poll_interval_seconds": {
+            "description": "Doco form: seconds between two polls of doco, 1 to 3600. Default 5.",
+            "default": null
+          },
+          "max_poll_errors": {
+            "description": "Doco form: consecutive failed polls after which a job is marked failed, 1 to 1000. Default 20.",
             "default": null
           }
         }
@@ -1336,6 +1348,18 @@
           },
           "timeout_seconds": {
             "description": "New longest conversion in seconds, 1 to 86400.",
+            "default": null
+          },
+          "mode": {
+            "description": "Doco form: the new mode, 'async' or 'sync'.",
+            "default": null
+          },
+          "poll_interval_seconds": {
+            "description": "Doco form: the new seconds between two polls, 1 to 3600.",
+            "default": null
+          },
+          "max_poll_errors": {
+            "description": "Doco form: the new count of consecutive failed polls that fails a job, 1 to 1000.",
             "default": null
           },
           "clear_secret": {

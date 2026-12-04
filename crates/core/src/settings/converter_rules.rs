@@ -2,7 +2,10 @@
 //! producing the exact text of the spec. Inputs arrive as JSON values (DEC-004),
 //! so a wrong type is refused here in words rather than by a parser.
 
-use super::converter::{FORM_HTTP, FORM_PROGRAM};
+use super::converter::{
+    DEFAULT_MAX_POLL_ERRORS, DEFAULT_POLL_INTERVAL_SECONDS, FORM_DOCO, FORM_HTTP, FORM_PROGRAM,
+    MODE_ASYNC, MODE_SYNC,
+};
 use super::secrets::{SecretText, encrypt};
 use crate::errors::{Result, ToolError};
 use reqwest::header::{HeaderName, HeaderValue};
@@ -13,6 +16,8 @@ const EXTENSIONS_MAX: usize = 64;
 const EXTENSION_MAX: usize = 16;
 const MAX_INPUT_BYTES_MAX: i64 = 4_294_967_296;
 const TIMEOUT_MAX: i64 = 86_400;
+const POLL_INTERVAL_MAX: i64 = 3_600;
+const MAX_POLL_ERRORS_MAX: i64 = 1_000;
 const URL_MAX: usize = 2048;
 const SECRET_MAX: usize = 4096;
 const DEFAULT_AUTH_HEADER: &str = "Authorization";
@@ -53,13 +58,70 @@ pub(super) fn duplicate(name: &str) -> ToolError {
     invalid(format!("a converter named '{name}' already exists"))
 }
 
-/// `program` or `http`; anything else, a missing form included, is one refusal.
+/// `program`, `http` or `doco`; anything else, a missing form included, is one refusal.
 pub(super) fn form(v: &Option<Value>) -> Result<&'static str> {
     match given(v).and_then(Value::as_str) {
         Some(FORM_PROGRAM) => Ok(FORM_PROGRAM),
         Some(FORM_HTTP) => Ok(FORM_HTTP),
-        _ => Err(invalid("form must be 'program' or 'http'")),
+        Some(FORM_DOCO) => Ok(FORM_DOCO),
+        _ => Err(invalid("form must be 'program', 'http' or 'doco'")),
     }
+}
+
+/// The doco fields once checked (SPEC-0127 FR-1).
+pub(super) struct DocoFields {
+    pub mode: String,
+    pub poll_interval_seconds: i64,
+    pub max_poll_errors: i64,
+}
+
+/// `async` or `sync`; not given is `default`.
+pub(super) fn mode(v: &Option<Value>, default: &str) -> Result<String> {
+    match given(v) {
+        None => Ok(default.to_string()),
+        Some(Value::String(m)) if m == MODE_ASYNC || m == MODE_SYNC => Ok(m.clone()),
+        Some(_) => Err(invalid("mode must be 'async' or 'sync'")),
+    }
+}
+
+/// The three doco only fields of an input, each falling back to its `current`
+/// value on an update and to the default on a creation.
+pub(super) fn doco_fields(
+    mode_in: &Option<Value>,
+    poll: &Option<Value>,
+    errors: &Option<Value>,
+    current: Option<(&str, i64, i64)>,
+) -> Result<DocoFields> {
+    let (m, p, e) =
+        current.unwrap_or((MODE_ASYNC, DEFAULT_POLL_INTERVAL_SECONDS, DEFAULT_MAX_POLL_ERRORS));
+    Ok(DocoFields {
+        mode: mode(mode_in, m)?,
+        poll_interval_seconds: whole("poll_interval_seconds", poll, POLL_INTERVAL_MAX, p)?,
+        max_poll_errors: whole("max_poll_errors", errors, MAX_POLL_ERRORS_MAX, e)?,
+    })
+}
+
+/// Refuses a doco only field given to another form, in field order.
+pub(super) fn no_doco_field(values: [&Option<Value>; 3], form: &str) -> Result<()> {
+    const NAMES: [&str; 3] = ["mode", "poll_interval_seconds", "max_poll_errors"];
+    match NAMES.iter().zip(values).find_map(|(f, v)| given(v).map(|_| f)) {
+        Some(field) => Err(invalid(format!("{field} is not valid for a {form} converter"))),
+        None => Ok(()),
+    }
+}
+
+/// Refuses an http only field a doco converter has no use for.
+pub(super) fn no_http_only_field(
+    file_field: &Option<Value>,
+    response_field: &Option<Value>,
+) -> Result<()> {
+    if given(file_field).is_some() {
+        return Err(invalid("file_field is not valid for a doco converter"));
+    }
+    if given(response_field).is_some() {
+        return Err(invalid("response_field is not valid for a doco converter"));
+    }
+    Ok(())
 }
 
 /// Occurrences of `placeholder` across every argument, so two in one argument count twice.

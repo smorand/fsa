@@ -1642,7 +1642,7 @@ pub struct CreateConverterArgs {
     /// Name of the converter, 1 to 64 characters, unique without regard to case.
     #[serde(default)]
     pub name: Option<serde_json::Value>,
-    /// Form of the converter: 'program' or 'http'.
+    /// Form of the converter: 'program', 'http' or 'doco'.
     #[serde(default)]
     pub form: Option<serde_json::Value>,
     /// Program form: the command as a list of text arguments, holding '{document}' exactly once and '{outdir}' at most once. Never run through a shell.
@@ -1672,6 +1672,15 @@ pub struct CreateConverterArgs {
     /// Longest conversion in seconds, 1 to 86400. Default 900.
     #[serde(default)]
     pub timeout_seconds: Option<serde_json::Value>,
+    /// Doco form: 'async' (default, the conversion is tracked and its companion written when doco is done) or 'sync' (the call waits for doco).
+    #[serde(default)]
+    pub mode: Option<serde_json::Value>,
+    /// Doco form: seconds between two polls of doco, 1 to 3600. Default 5.
+    #[serde(default)]
+    pub poll_interval_seconds: Option<serde_json::Value>,
+    /// Doco form: consecutive failed polls after which a job is marked failed, 1 to 1000. Default 20.
+    #[serde(default)]
+    pub max_poll_errors: Option<serde_json::Value>,
 }
 
 /// The creation fields but `form`, which an answer sent back may still carry;
@@ -1714,6 +1723,15 @@ pub struct UpdateConverterArgs {
     /// New longest conversion in seconds, 1 to 86400.
     #[serde(default)]
     pub timeout_seconds: Option<serde_json::Value>,
+    /// Doco form: the new mode, 'async' or 'sync'.
+    #[serde(default)]
+    pub mode: Option<serde_json::Value>,
+    /// Doco form: the new seconds between two polls, 1 to 3600.
+    #[serde(default)]
+    pub poll_interval_seconds: Option<serde_json::Value>,
+    /// Doco form: the new count of consecutive failed polls that fails a job, 1 to 1000.
+    #[serde(default)]
+    pub max_poll_errors: Option<serde_json::Value>,
     /// True removes the stored secret of an http converter. Default false.
     #[serde(default)]
     pub clear_secret: Option<serde_json::Value>,
@@ -3891,7 +3909,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.create_converter",
-        description = "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell) or 'http' (an address, an optional header and secret stored encrypted and never returned), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only)."
+        description = "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell), 'http' (an address, an optional header and secret stored encrypted and never returned) or 'doco' (a doco job service address with the same optional header and secret, a mode async or sync, a poll interval and a count of failed polls), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only)."
     )]
     pub(crate) async fn admin_create_converter(
         &self,
@@ -3909,6 +3927,9 @@ impl McpServer {
             extensions: a.extensions,
             max_input_bytes: a.max_input_bytes,
             timeout_seconds: a.timeout_seconds,
+            mode: a.mode,
+            poll_interval_seconds: a.poll_interval_seconds,
+            max_poll_errors: a.max_poll_errors,
             ..Default::default()
         };
         let out =
@@ -3936,6 +3957,9 @@ impl McpServer {
             extensions: a.extensions,
             max_input_bytes: a.max_input_bytes,
             timeout_seconds: a.timeout_seconds,
+            mode: a.mode,
+            poll_interval_seconds: a.poll_interval_seconds,
+            max_poll_errors: a.max_poll_errors,
             clear_secret: a.clear_secret,
             converter_id: None,
         };

@@ -108,9 +108,41 @@ impl From<Manifest> for serde_json::Value {
     }
 }
 
+/// The stored file a deferred conversion is made for (SPEC-0127 FR-4).
+#[derive(Debug, Clone)]
+pub struct SourceRef<'a> {
+    pub project: &'a str,
+    pub path: &'a str,
+    /// The node form of the sha256 of the bytes handed over (empty for no bytes).
+    pub sha256: String,
+}
+
+/// A conversion that was handed to a service to run on its own time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submitted {
+    /// Our tracker id, the one `conversion-status` reports.
+    pub job_id: String,
+    /// The id the service gave the job.
+    pub service_job_id: String,
+}
+
 /// A stateless document to Markdown converter.
 #[async_trait]
 pub trait DocService: Send + Sync {
+    /// Hand the document over without waiting for the result (SPEC-0127 FR-4).
+    /// `Ok(None)` is the answer of every service that converts in the call: the
+    /// engine then calls [`Self::convert`]. A service that accepts the document
+    /// records a tracked job and returns it; the companion is written later by
+    /// the poller.
+    async fn submit(
+        &self,
+        _bytes: &[u8],
+        _file_name: &str,
+        _source: &SourceRef<'_>,
+    ) -> Result<Option<Submitted>> {
+        Ok(None)
+    }
+
     /// Convert `bytes` (a document named `file_name`) to a [`Conversion`]
     /// bundle. Stateless.
     async fn convert(&self, bytes: &[u8], file_name: &str) -> Result<Conversion>;
@@ -244,7 +276,7 @@ async fn read_capped_async(
 /// did. `peak` receives the high water mark (buffer plus the chunk just read)
 /// for the test hook. Time O(n) in the bytes read, at most `cap` plus one chunk;
 /// space O(cap + chunk).
-async fn read_body_capped(
+pub(crate) async fn read_body_capped(
     response: &mut reqwest::Response,
     cap: u64,
     peak: &mut u64,
@@ -850,7 +882,7 @@ pub fn redact(text: &str, secret: &str) -> String {
 }
 
 /// The first `cap` characters, on a character boundary.
-fn head_of(text: &str, cap: usize) -> String {
+pub(crate) fn head_of(text: &str, cap: usize) -> String {
     let trimmed = text.trim();
     match trimmed.char_indices().nth(cap) {
         Some((i, _)) => trimmed[..i].to_string(),
@@ -867,7 +899,7 @@ fn exit_label(status: &std::process::ExitStatus) -> String {
 }
 
 /// Classify a transport failure without quoting the request, which carries the token.
-fn transport_kind(e: &reqwest::Error) -> &'static str {
+pub(crate) fn transport_kind(e: &reqwest::Error) -> &'static str {
     if e.is_timeout() {
         "timeout"
     } else if e.is_connect() {

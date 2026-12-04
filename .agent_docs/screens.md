@@ -30,3 +30,12 @@ routes, identity, one time token and tool calls.
   tokens, trash, deleted projects answer JSON unless `Accept` contains `text/html`. A bad CSRF token is 403 JSON everywhere.
 - Update the design: `scripts/sync-design.sh` then run the e2e_0118 tests (they fail while the copies drift).
 - Theme: the floating bar of `app.js` (light, dark, carbon, green), stored in `localStorage` key `pyr-theme`.
+
+## Conversion status in the browser (SPEC-0127)
+- `web/assets/js/conversion.js` is ours (not synced from the design). Any element with `data-conv-path` inside a
+  container with `data-conv-mount` (or a `data-conv-auto` section) is filled from
+  `GET /api/fs/{mount}/conversion-status`; it polls every 3 s only while a file converts and the tab is visible.
+  `FsaConversion.scan(root, mount, onDone)` is what `explorer.js` calls after each listing (it reloads the folder
+  when a conversion ends) and after loading the metadata modal.
+- `/app/file-metadata` has a `data-section="conversion"` block, rendered only for a file with a tracked
+  conversion, with the reason escaped. `/app/converters` has a **Doco service** tab and edit fields.

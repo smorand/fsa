@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// Must equal the `#[tool]` descriptions in `mcp::server`, literals there.
 #[cfg(test)]
-pub(crate) const CREATE_CONVERTER: &str = "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell) or 'http' (an address, an optional header and secret stored encrypted and never returned), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).";
+pub(crate) const CREATE_CONVERTER: &str = "Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell), 'http' (an address, an optional header and secret stored encrypted and never returned) or 'doco' (a doco job service address with the same optional header and secret, a mode async or sync, a poll interval and a count of failed polls), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).";
 #[cfg(test)]
 pub(crate) const UPDATE_CONVERTER: &str = "Change the fields given of a document converter, never its form; a field not given keeps its value; a secret not given or blank keeps the stored one, clear_secret removes it (platform admin only).";
 #[cfg(test)]
@@ -41,9 +41,9 @@ pub(crate) const GET_PROJECT_CONVERTER: &str =
 
 /// The parameter descriptions, shared with the `#[tool]` argument structs.
 #[cfg(test)]
-const CREATE_PARAMS: [(&str, &str); 11] = [
+const CREATE_PARAMS: [(&str, &str); 14] = [
     ("name", "Name of the converter, 1 to 64 characters, unique without regard to case."),
-    ("form", "Form of the converter: 'program' or 'http'."),
+    ("form", "Form of the converter: 'program', 'http' or 'doco'."),
     (
         "command",
         "Program form: the command as a list of text arguments, holding '{document}' exactly once and '{outdir}' at most once. Never run through a shell.",
@@ -65,11 +65,23 @@ const CREATE_PARAMS: [(&str, &str); 11] = [
         "Largest document and answer in bytes, 1 to 4294967296. Default 536870912.",
     ),
     ("timeout_seconds", "Longest conversion in seconds, 1 to 86400. Default 900."),
+    (
+        "mode",
+        "Doco form: 'async' (default, the conversion is tracked and its companion written when doco is done) or 'sync' (the call waits for doco).",
+    ),
+    (
+        "poll_interval_seconds",
+        "Doco form: seconds between two polls of doco, 1 to 3600. Default 5.",
+    ),
+    (
+        "max_poll_errors",
+        "Doco form: consecutive failed polls after which a job is marked failed, 1 to 1000. Default 20.",
+    ),
 ];
 
 /// The update parameters: the creation ones but the form, reworded as changes.
 #[cfg(test)]
-const UPDATE_PARAMS: [(&str, &str); 12] = [
+const UPDATE_PARAMS: [(&str, &str); 15] = [
     ("name", "New name, 1 to 64 characters, unique without regard to case."),
     ("form", "The form the converter has; it cannot be changed."),
     (
@@ -90,6 +102,12 @@ const UPDATE_PARAMS: [(&str, &str); 12] = [
     ),
     ("max_input_bytes", "New largest document and answer in bytes, 1 to 4294967296."),
     ("timeout_seconds", "New longest conversion in seconds, 1 to 86400."),
+    ("mode", "Doco form: the new mode, 'async' or 'sync'."),
+    ("poll_interval_seconds", "Doco form: the new seconds between two polls, 1 to 3600."),
+    (
+        "max_poll_errors",
+        "Doco form: the new count of consecutive failed polls that fails a job, 1 to 1000.",
+    ),
     ("clear_secret", "True removes the stored secret of an http converter. Default false."),
 ];
 
@@ -117,6 +135,9 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 extensions: v("extensions"),
                 max_input_bytes: v("max_input_bytes"),
                 timeout_seconds: v("timeout_seconds"),
+                mode: v("mode"),
+                poll_interval_seconds: v("poll_interval_seconds"),
+                max_poll_errors: v("max_poll_errors"),
                 ..Default::default()
             };
             create_converter(&ctx.state, &ctx.person, input).await
@@ -143,6 +164,9 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 extensions: v("extensions"),
                 max_input_bytes: v("max_input_bytes"),
                 timeout_seconds: v("timeout_seconds"),
+                mode: v("mode"),
+                poll_interval_seconds: v("poll_interval_seconds"),
+                max_poll_errors: v("max_poll_errors"),
                 clear_secret: v("clear_secret"),
                 converter_id: None,
             };

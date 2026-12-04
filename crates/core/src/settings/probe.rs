@@ -314,9 +314,16 @@ pub async fn probe_converter(
             None => None,
         };
         let auth_hdr = row.converter.auth_header.as_deref().unwrap_or("Authorization");
+        let base = row.converter.url.as_deref().unwrap_or("");
+        // A doco service answers on its job list, not on its base address.
+        let target = if row.converter.form == crate::settings::converter::FORM_DOCO {
+            format!("{}/jobs?page_size=1", base.trim_end_matches('/'))
+        } else {
+            base.to_string()
+        };
         probe_http_reach(
             &format!("Converter '{}'", row.converter.name),
-            row.converter.url.as_deref().unwrap_or(""),
+            &target,
             Some(auth_hdr),
             secret.as_ref().map(|s| s.expose()),
         )

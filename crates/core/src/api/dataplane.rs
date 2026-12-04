@@ -110,6 +110,8 @@ pub const REST_ROUTES: &[(&str, &str)] = &[
     // SPEC-0049 DEC-009: `/api/admin/projects/{project_id}/folder-usage`, the same
     // function as `admin.get_project_folder_usage`.
     ("GET", "folder-usage"),
+    // SPEC-0127 FR-8: the state of the conversions a doco converter runs on its own time.
+    ("GET", "conversion-status"),
     // SPEC-0045 DEC-010: `/api/fs/diff`, outside `{mount_id}`, the same
     // function as `fs.diff_files`.
     ("GET", "diff"),
@@ -182,6 +184,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/fs/{mount_id}/head", get(head))
         .route("/api/fs/{mount_id}/tail", get(tail))
         .route("/api/fs/{mount_id}/stat", get(stat))
+        .route("/api/fs/{mount_id}/conversion-status", get(conversion_status))
         .route("/api/fs/{mount_id}/exists", get(exists))
         .route("/api/fs/{mount_id}/hash", get(hash))
         .route("/api/fs/{mount_id}/count-lines", get(count_lines))
@@ -1304,6 +1307,23 @@ async fn stat(
     guarded_json(state, headers, mount, |r| async move {
         let norm = r.norm(q.req_str("path")?)?;
         fs_ops::stat_info(&r.client, &norm).await
+    })
+    .await
+}
+
+/// `GET /api/fs/{mount_id}/conversion-status?path=..` (SPEC-0127 FR-8): per file the
+/// state of its newest tracked conversion. Members only, like every read of the
+/// project; a path with no tracked conversion is absent from the answer.
+async fn conversion_status(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded_json(state, headers, mount, |r| async move {
+        let paths = q.all("path").iter().map(|p| r.norm(p)).collect::<Result<Vec<_>>>()?;
+        crate::conversion_poller::status_report(&r.state, &r.mount, &paths).await
     })
     .await
 }
@@ -3014,7 +3034,9 @@ mod tests {
         // added images and image, 45 since US-0008 added document-view, 46 since
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
-        assert_eq!(REST_ROUTES.len(), 78);
+        // 79 since SPEC-0127 added conversion-status.
+        assert_eq!(REST_ROUTES.len(), 79);
+        assert!(REST_ROUTES.contains(&("GET", "conversion-status")));
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));
         assert!(REST_ROUTES.contains(&("GET", "disk-usage")));
         assert!(REST_ROUTES.contains(&("GET", "diff")));

@@ -188,6 +188,9 @@ fn input(f: &Fields) -> ConverterInput {
         extensions: f.get("extensions").map(|v| json!(extensions(v))),
         max_input_bytes: number_input(f, "max_input_bytes"),
         timeout_seconds: number_input(f, "timeout_seconds"),
+        mode: text_input(f, "mode"),
+        poll_interval_seconds: number_input(f, "poll_interval_seconds"),
+        max_poll_errors: number_input(f, "max_poll_errors"),
         converter_id: None,
         clear_secret: f
             .get("clear_secret")
@@ -312,8 +315,15 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
     let mut table = String::new();
     for c in &rows.converters {
         let id = text(c, "converter_id");
-        let http = c["form"] == "http";
-        let kind = if http { "HTTP service" } else { "Program" };
+        let doco = c["form"] == "doco";
+        let http = c["form"] == "http" || doco;
+        let kind = if doco {
+            format!("Doco service ({})", c["mode"].as_str().unwrap_or("async"))
+        } else if http {
+            "HTTP service".to_string()
+        } else {
+            "Program".to_string()
+        };
         let target = if http {
             text(c, "url")
         } else {
@@ -384,7 +394,7 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         "<div class=\"card\"><div class=\"card-h row\"><h2>Converters</h2>{tip}{trigger}</div>\
          <div class=\"card-b\">{list}</div></div>\n{boxes}{modal}",
         tip = app_shell::tip(
-            "One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {document} in its command; an HTTP service receives the file by POST and its secret is stored encrypted."
+            "One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {document} in its command; an HTTP service receives the file by POST and its secret is stored encrypted; a doco service takes the file as a job and the companion is written when the job ends."
         ),
         trigger = app_shell::modal_trigger(
             "m-new-converter",
@@ -569,22 +579,105 @@ fn http_fields(
     )
 }
 
+/// The doco fields: the address and secret of an http service, the mode and the
+/// polling of the job service (SPEC-0127 FR-1).
+fn doco_fields(
+    name: &str,
+    url: &str,
+    header: &str,
+    mode: &str,
+    poll: &str,
+    errors: &str,
+    create: bool,
+) -> String {
+    let sel = |m: &str| if mode == m { " selected" } else { "" };
+    let clear = if create {
+        String::new()
+    } else {
+        "<label class=\"check\"><input type=\"checkbox\" name=\"clear_secret\"> Clear the stored secret</label>".to_string()
+    };
+    format!(
+        "{}{}{}{}{}{}{}",
+        lab(
+            "Name",
+            "How the converter is called in lists.",
+            &format!(
+                "<input class=\"input\" name=\"name\" value=\"{}\" required placeholder=\"Doco\">",
+                escape_html(name)
+            ),
+        ),
+        lab(
+            "URL",
+            "The doco address ending in /api/v1. Redirects are never followed.",
+            &format!(
+                "<input class=\"input\" name=\"url\" value=\"{}\" placeholder=\"http://127.0.0.1:5003/api/v1\">",
+                escape_html(url)
+            ),
+        ),
+        lab(
+            "Authentication header",
+            "Header that carries the token, usually Authorization. Leave the token empty when doco asks for none.",
+            &format!(
+                "<input class=\"input\" name=\"auth_header\" value=\"{}\" placeholder=\"Authorization\">",
+                escape_html(header)
+            ),
+        ),
+        lab(
+            "Token",
+            "Stored encrypted and never shown again. Leave empty to keep the stored one.",
+            "<input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">",
+        ) + &clear,
+        lab(
+            "Mode",
+            "Async: the document is handed over and its companion is written when doco ends. Sync: the call waits for doco.",
+            &format!(
+                "<select class=\"select\" name=\"mode\"><option value=\"async\"{}>Async</option>\
+                 <option value=\"sync\"{}>Sync</option></select>",
+                sel("async"),
+                sel("sync")
+            ),
+        ),
+        lab(
+            "Poll interval (seconds)",
+            "Time between two questions to doco about its jobs. Default 5.",
+            &format!(
+                "<input class=\"input\" name=\"poll_interval_seconds\" value=\"{}\" placeholder=\"5\">",
+                escape_html(poll)
+            ),
+        ),
+        lab(
+            "Failed polls before a job fails",
+            "Consecutive polls that fail before a tracked job is marked failed. Default 20.",
+            &format!(
+                "<input class=\"input\" name=\"max_poll_errors\" value=\"{}\" placeholder=\"20\">",
+                escape_html(errors)
+            ),
+        ),
+    )
+}
+
 /// The new converter form: one tab per kind, each its own form.
 fn new_form(csrf: &str) -> String {
     format!(
         "<div class=\"tabs\" data-tabs=\"nc\">\
          <button type=\"button\" class=\"tab active\" data-tab=\"nc-program\">Program</button>\
-         <button type=\"button\" class=\"tab\" data-tab=\"nc-http\">HTTP service</button></div>\
+         <button type=\"button\" class=\"tab\" data-tab=\"nc-http\">HTTP service</button>\
+         <button type=\"button\" class=\"tab\" data-tab=\"nc-doco\">Doco service</button></div>\
          <div id=\"nc\">\
          <section class=\"panel active\" id=\"nc-program\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input type=\"hidden\" name=\"form\" value=\"program\">{}{}\
          <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section>\
          <section class=\"panel\" id=\"nc-http\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input type=\"hidden\" name=\"form\" value=\"http\">{}{}\
+         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section>\
+         <section class=\"panel\" id=\"nc-doco\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
+         <input type=\"hidden\" name=\"form\" value=\"doco\">{}{}\
          <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section></div>",
         program_fields("", ""),
         common_fields("", "", ""),
         http_fields("", "", "", "", "", false),
+        common_fields("", "", ""),
+        doco_fields("", "", "", "async", "", "", true),
         common_fields("", "", ""),
     )
 }
@@ -593,7 +686,17 @@ fn new_form(csrf: &str) -> String {
 fn edit_form(csrf: &str, c: &Value) -> String {
     let id = text(c, "converter_id");
     let http = c["form"] == "http";
-    let kind_fields = if http {
+    let kind_fields = if c["form"] == "doco" {
+        doco_fields(
+            c["name"].as_str().unwrap_or_default(),
+            c["url"].as_str().unwrap_or_default(),
+            c["auth_header"].as_str().unwrap_or_default(),
+            c["mode"].as_str().unwrap_or("async"),
+            &c["poll_interval_seconds"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
+            &c["max_poll_errors"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
+            false,
+        )
+    } else if http {
         http_fields(
             c["name"].as_str().unwrap_or_default(),
             c["url"].as_str().unwrap_or_default(),

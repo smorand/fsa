@@ -79,6 +79,13 @@ mod server_settings_pg_e2e;
 #[cfg(all(test, feature = "rag"))]
 pub(crate) mod vectors_e2e;
 
+pub mod conversion_jobs;
+#[cfg(test)]
+pub(crate) mod conversion_jobs_e2e;
+#[cfg(all(test, feature = "postgres"))]
+mod conversion_jobs_pg_e2e;
+#[cfg(test)]
+mod doco_converters_e2e;
 pub use converter::{Converter, ConverterInput};
 pub use converters::page_json as converter_page_json;
 pub use model::{

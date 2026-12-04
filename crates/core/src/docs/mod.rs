@@ -12,6 +12,12 @@
 //! scope and answer `ERR_NOT_SUPPORTED`, like the C#.
 
 pub(crate) mod artifacts;
+pub mod doco;
+#[cfg(test)]
+mod doco_e2e;
+pub mod doco_service;
+#[cfg(test)]
+pub(crate) mod doco_testkit;
 pub mod docx;
 pub mod extract;
 pub mod manifest;

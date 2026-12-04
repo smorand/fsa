@@ -59,7 +59,7 @@ impl ConversionHost for StateHost {
                 crate::search::indexer::index_companion(&state, project, &md_path, &client).await;
                 Ok(Some(1))
             }
-            Rebuilt::Unchanged => Ok(Some(0)),
+            Rebuilt::Unchanged | Rebuilt::Deferred => Ok(Some(0)),
             Rebuilt::Superseded => Ok(None),
         }
     }

@@ -9,7 +9,7 @@ use crate::storage::rel::{Query, RelationalTx, RowValues, SqlValue};
 
 const CONVERTER_COLS: &str = "name_key, converter_id, name, form, command, url, auth_header, \
      secret_enc, file_field, response_field, extensions, max_input_bytes, timeout_seconds, \
-     created_at, updated_at";
+     created_at, updated_at, mode, poll_interval_seconds, max_poll_errors";
 
 /// A converter as stored: the answer plus its encrypted secret.
 #[derive(Clone)]
@@ -49,6 +49,9 @@ impl SettingsStore {
                 timeout_seconds: r.i64(12)?,
                 created_at: r.text(13)?,
                 updated_at: r.text(14)?,
+                mode: r.opt_text(15)?,
+                poll_interval_seconds: r.opt_i64(16)?,
+                max_poll_errors: r.opt_i64(17)?,
             },
             secret_enc,
         })
@@ -83,7 +86,8 @@ impl SettingsStore {
             &Query::new(
                 "UPDATE converter SET name_key=?1, name=?2, command=?3, url=?4, auth_header=?5, \
                  secret_enc=?6, file_field=?7, response_field=?8, extensions=?9, \
-                 max_input_bytes=?10, timeout_seconds=?11, updated_at=?12 WHERE converter_id=?13",
+                 max_input_bytes=?10, timeout_seconds=?11, updated_at=?12, mode=?13, \
+                 poll_interval_seconds=?14, max_poll_errors=?15 WHERE converter_id=?16",
             )
             .bind(name_key(&c.name))
             .bind(&c.name)
@@ -97,6 +101,9 @@ impl SettingsStore {
             .bind(c.max_input_bytes)
             .bind(c.timeout_seconds)
             .bind(&c.updated_at)
+            .bind(c.mode.clone())
+            .bind(c.poll_interval_seconds)
+            .bind(c.max_poll_errors)
             .bind(&c.converter_id),
         )
         .await?;
@@ -111,7 +118,7 @@ impl SettingsStore {
         tx.execute(
             &Query::new(format!(
                 "INSERT INTO converter ({CONVERTER_COLS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ))
             .bind(name_key(&c.name))
             .bind(&c.converter_id)
@@ -127,7 +134,10 @@ impl SettingsStore {
             .bind(c.max_input_bytes)
             .bind(c.timeout_seconds)
             .bind(&c.created_at)
-            .bind(&c.updated_at),
+            .bind(&c.updated_at)
+            .bind(c.mode.clone())
+            .bind(c.poll_interval_seconds)
+            .bind(c.max_poll_errors),
         )
         .await?;
         Ok(())

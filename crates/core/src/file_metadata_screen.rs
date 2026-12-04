@@ -10,7 +10,7 @@
 //! Identity is the token screen's own [`resolve_person`] (forwarded header,
 //! bearer, read only `mcpfs_token` cookie). Every value that comes from storage
 //! or from the request passes [`escape_html`] before it enters the page, and
-//! the page carries no script.
+//! the page carries no inline script (SPEC-0127 adds the one `conversion.js` file).
 
 use crate::app_shell::{self, Page, Screen as Nav, Viewer};
 use crate::errors::{Result, ToolError, code};
@@ -251,6 +251,7 @@ async fn read_page(
     if let Some(job) = answer {
         body.push_str(&answer_section(job));
     }
+    body.push_str(&conversion_section(app, mount, &path).await?);
     body.push_str(&text_section(app, mount, &path).await?);
     let images = or_empty(
         artifacts::list_images(app, mount, &path, marker("images_marker").as_deref()).await,
@@ -280,6 +281,35 @@ async fn read_page(
     );
     let viewer = Viewer::load(app, person).await;
     Ok(page_shell(&viewer, &head, &body))
+}
+
+/// SPEC-0127 FR-8: the state of the conversion a doco converter runs for this file.
+/// The page states it as it was read; `conversion.js` refreshes it every 3 seconds
+/// while the file is converting and the tab is visible.
+async fn conversion_section(app: &AppState, mount: &str, path: &str) -> Result<String> {
+    let report = crate::conversion_poller::status_report(app, mount, &[path.to_string()]).await?;
+    let entry = report["files"].as_array().and_then(|f| f.first()).cloned().unwrap_or(Value::Null);
+    let (text, class) = match entry["status"].as_str() {
+        Some("converting") => ("Converting...".to_string(), "badge"),
+        Some("done") => ("Converted".to_string(), "badge success"),
+        Some("failed") => {
+            let why = entry["error"].as_str().unwrap_or_default();
+            (format!("Conversion failed: {why}"), "badge danger")
+        }
+        _ => (String::new(), ""),
+    };
+    if text.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "<section class=\"card\" data-section=\"conversion\" data-conv-auto data-conv-mount=\"{}\">\n\
+         <div class=\"card-h\"><h3>Conversion</h3></div><div class=\"card-b\">\
+         <span class=\"conv-status {class}\" data-conv-path=\"{}\">{}</span></div></section>\n\
+         <script src=\"/app/assets/js/conversion.js\" defer></script>\n",
+        escape_html(mount),
+        escape_html(path),
+        escape_html(&text),
+    ))
 }
 
 async fn text_section(app: &AppState, mount: &str, path: &str) -> Result<String> {

@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS "setting_change" ("change_id" TEXT NOT NULL, "at" TEX
 
 CREATE TABLE IF NOT EXISTS "converter" ("name_key" TEXT NOT NULL, "converter_id" TEXT NOT NULL, "name" TEXT NOT NULL, "form" TEXT NOT NULL, "command" TEXT, "url" TEXT, "auth_header" TEXT, "secret_enc" BLOB, "file_field" TEXT, "response_field" TEXT, "extensions" TEXT NOT NULL, "max_input_bytes" INTEGER NOT NULL, "timeout_seconds" INTEGER NOT NULL, "created_at" TEXT NOT NULL, "updated_at" TEXT NOT NULL, PRIMARY KEY ("name_key"))
 
+CREATE TABLE IF NOT EXISTS "conversion_job" ("job_id" TEXT NOT NULL, "project_id" TEXT NOT NULL, "path" TEXT NOT NULL, "source_sha256" TEXT NOT NULL, "converter_id" TEXT NOT NULL, "doco_job_id" TEXT NOT NULL, "state" TEXT NOT NULL, "doco_state" TEXT, "attempts" INTEGER NOT NULL, "errors" INTEGER NOT NULL, "error" TEXT, "result_json" TEXT, "claimed_by" TEXT, "claimed_at" TEXT, "created_at" TEXT NOT NULL, "updated_at" TEXT NOT NULL, "finished_at" TEXT, PRIMARY KEY ("job_id"))
+
 CREATE TABLE IF NOT EXISTS "server_setting" ("section" TEXT NOT NULL, "value" TEXT NOT NULL, "secret_enc" BLOB, "updated_at" TEXT NOT NULL, "updated_by" TEXT NOT NULL, PRIMARY KEY ("section"))
 
 CREATE TABLE IF NOT EXISTS "converter_default" ("slot" TEXT NOT NULL, "converter_id" TEXT NOT NULL, PRIMARY KEY ("slot"))
@@ -85,6 +87,10 @@ CREATE INDEX IF NOT EXISTS "idx_converter_id" ON "converter" ("converter_id")
 CREATE INDEX IF NOT EXISTS "idx_model_kind" ON "model" ("kind")
 
 CREATE INDEX IF NOT EXISTS "idx_derived_job_key" ON "derived_job" ("project_id", "path", "kind")
+
+CREATE INDEX IF NOT EXISTS "idx_conversion_job_state" ON "conversion_job" ("state", "converter_id")
+
+CREATE INDEX IF NOT EXISTS "idx_conversion_job_file" ON "conversion_job" ("project_id", "path")
 
 CREATE INDEX IF NOT EXISTS "idx_derived_job_page" ON "derived_job" ("project_id", "state", "ended_at")
 

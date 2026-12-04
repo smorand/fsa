@@ -826,6 +826,7 @@ async fn render_project_tab(
              <th>Name</th><th>Size</th><th>Modified</th><th>Actions</th>\
              </tr></thead><tbody id=\"exp-tbody\"></tbody></table></div>\
              </div></div>\
+             <script src=\"/app/assets/js/conversion.js\" defer></script>\
              <script src=\"/app/assets/js/explorer.js\" defer></script>"
         ));
     } else {

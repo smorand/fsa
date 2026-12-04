@@ -268,6 +268,16 @@ project converter first, then the platform default, then this `doc_service` conv
 fallback exactly as before and is still validated when the platform starts. With an empty registry nothing
 changes. Details in `architecture.md` "Document converters registry".
 
+### The `doco` converter form (SPEC-0127, 2026-12-04)
+
+Third form of the registry: `url` (the doco `/api/v1` address), `auth_header` and `secret` (optional, same
+write only rules as `http`), `mode` (`async` default or `sync`), `poll_interval_seconds` (1 to 3600, default 5),
+`max_poll_errors` (1 to 1000, default 20), plus `extensions`, `max_input_bytes` and `timeout_seconds`. The
+columns `mode`, `poll_interval_seconds`, `max_poll_errors` are nullable on `converter` (null for the other
+forms, which answer without them). `timeout_seconds` is the bound of one HTTP request in async mode and of the
+whole conversion in sync mode. `file_field`, `response_field` and `command` are refused. The test button
+asks `GET {url}/jobs?page_size=1`.
+
 ## `git`
 
 | Key | Type | Default | Meaning |

@@ -683,11 +683,12 @@ pub async fn write_bytes_documented(
                 Err(e) => Err(e),
             };
             match converted {
-                Ok(done) => json!({
+                Ok(Written::Done(done)) => json!({
                     "md_path": done.md_path,
                     "bytes_written": done.bytes_written,
                     "artifacts_report": done.report,
                 }),
+                Ok(Written::Deferred(job)) => deferred_report(&job),
                 Err(e) => json!({ "error": { "code": e.code, "message": e.message } }),
             }
         }
@@ -729,6 +730,14 @@ pub async fn documentize(
     let done =
         write_companion(client, safety, service, person, mount_id, norm, &data, overwrite).await?;
     safety.record_read(person, mount_id, norm);
+    let done = match done {
+        Written::Done(done) => done,
+        Written::Deferred(job) => {
+            let mut report = deferred_report(&job);
+            report["path"] = json!(norm);
+            return Ok(report);
+        }
+    };
     Ok(json!({
         "path": norm,
         "md_path": done.md_path,
@@ -736,6 +745,16 @@ pub async fn documentize(
         "overwritten": done.overwritten,
         "artifacts_report": done.report,
     }))
+}
+
+/// What a conversion that was handed to a service reports (SPEC-0127 FR-4): the
+/// caller has a tracked job, not a converted file.
+fn deferred_report(job: &crate::docs::service::Submitted) -> Value {
+    json!({
+        "status": "converting",
+        "job_id": job.job_id,
+        "service_job_id": job.service_job_id,
+    })
 }
 
 /// How a background rebuild of a companion ended (SPEC-0113).
@@ -747,6 +766,9 @@ pub(crate) enum Rebuilt {
     Unchanged,
     /// The source changed or went away meanwhile: nothing was written.
     Superseded,
+    /// The converter took the document and will answer later (SPEC-0127): a
+    /// tracked job exists, the companion is written when it ends.
+    Deferred,
 }
 
 /// The identity a background conversion is charged to (SPEC-0113 DEC-004).
@@ -820,11 +842,12 @@ pub(crate) async fn rebuild_companion(
     )
     .await;
     match landed {
-        Ok(Some(done)) => {
+        Ok(Landing::Done(done)) => {
             safety.refund_write(CONVERSION_PERSON, mount_id, done.charged);
             Ok(Rebuilt::Done { md_path: done.md_path })
         }
-        Ok(None) => Ok(Rebuilt::Superseded),
+        Ok(Landing::Deferred(_)) => Ok(Rebuilt::Deferred),
+        Ok(Landing::Dropped) => Ok(Rebuilt::Superseded),
         // A change that landed after the guard was read is refused by the node
         // revision check: the result is dropped, the change has its own job.
         Err(e) if e.message.starts_with(crate::storage::meta::CHANGED_DURING_CONVERSION) => {
@@ -901,7 +924,21 @@ fn ensure_input_size(service: &dyn DocService, norm: &str, len: usize) -> Result
 }
 
 /// What [`write_companion`] did.
-struct Companion {
+pub(crate) enum Written {
+    Done(Companion),
+    Deferred(crate::docs::service::Submitted),
+}
+
+/// How a guarded conversion ended.
+enum Landing {
+    Done(Companion),
+    /// The guard said the result is not wanted any more.
+    Dropped,
+    Deferred(crate::docs::service::Submitted),
+}
+
+/// What [`write_companion`] wrote.
+pub(crate) struct Companion {
     md_path: String,
     bytes_written: usize,
     overwritten: bool,
@@ -936,13 +973,17 @@ async fn write_companion(
     norm: &str,
     data: &[u8],
     overwrite: bool,
-) -> Result<Companion> {
+) -> Result<Written> {
     let skip = MdCheck::Skip;
-    write_companion_guarded(
+    match write_companion_guarded(
         client, safety, service, person, mount_id, norm, data, overwrite, None, skip,
     )
     .await?
-    .ok_or_else(|| ToolError::internal("a conversion without a guard was discarded"))
+    {
+        Landing::Done(done) => Ok(Written::Done(done)),
+        Landing::Deferred(job) => Ok(Written::Deferred(job)),
+        Landing::Dropped => Err(ToolError::internal("a conversion without a guard was discarded")),
+    }
 }
 
 /// [`write_companion`] with a guard read once the converter answered and before
@@ -960,7 +1001,7 @@ async fn write_companion_guarded(
     overwrite: bool,
     guard: Option<&(dyn Fn() -> bool + Send + Sync)>,
     md_check: MdCheck<'_>,
-) -> Result<Option<Companion>> {
+) -> Result<Landing> {
     let md = crate::docs::companion_md_path(norm);
     let overwritten = client.exists(&md).await?;
     if overwritten && !overwrite {
@@ -973,9 +1014,16 @@ async fn write_companion_guarded(
         None => None,
     };
     let file_name = norm.rsplit('/').next().unwrap_or(norm);
+    // A service that runs on its own time takes the document and answers with a
+    // tracked job; the poller writes the companion when it ends (SPEC-0127).
+    let source =
+        crate::docs::service::SourceRef { project: mount_id, path: norm, sha256: node_sha(data) };
+    if let Some(job) = service.submit(data, file_name, &source).await? {
+        return Ok(Landing::Deferred(job));
+    }
     let conversion = service.convert(data, file_name).await?;
     if guard.is_some_and(|g| !g()) {
-        return Ok(None);
+        return Ok(Landing::Dropped);
     }
     let markdown = conversion.markdown.as_str();
     let set = crate::docs::artifacts::capture::PendingSet::converter(&conversion, norm);
@@ -1013,7 +1061,7 @@ async fn write_companion_guarded(
     safety.record_audit(person, mount_id, "doc_service", &md, "");
     // A fresh companion counts as read, so a follow-up edit passes the guard.
     safety.record_read(person, mount_id, &md);
-    Ok(Some(Companion {
+    Ok(Landing::Done(Companion {
         md_path: md,
         bytes_written: markdown.len(),
         overwritten,

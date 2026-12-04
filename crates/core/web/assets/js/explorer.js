@@ -187,7 +187,7 @@
         ? apiUrl("download-zip", "path=" + encFull)
         : apiUrl("download", "path=" + encFull);
       rows += "<tr>" +
-        "<td>" + openBtn + "</td>" +
+        "<td>" + openBtn + (isDir ? "" : " <span data-conv-path=\"" + escapeHtml(full) + "\"></span>") + "</td>" +
         "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
         "<td><div class=\"row\">" +
@@ -200,6 +200,16 @@
         "</div></td></tr>";
     }
     tbodyEl.innerHTML = rows;
+    watchConversions();
+  }
+
+  /* The state of the documents a doco converter works on (conversion.js). A finished
+     conversion adds its companion file, so the folder is read again. */
+  function watchConversions() {
+    if (!window.FsaConversion || !tbodyEl) return;
+    window.FsaConversion.scan(tbodyEl, mount, function () {
+      loadDir(currentPath);
+    });
   }
 
   /* The file modal: choose Download, File metadata or Preview. */
@@ -253,6 +263,7 @@
       var head = src.querySelector(".page-head");
       if (head) head.remove();
       fileBody.innerHTML = src.innerHTML;
+      if (window.FsaConversion) window.FsaConversion.scan(fileBody, mount);
     } catch (e) {
       fileBody.innerHTML = "<p class=\"muted\">File metadata unavailable: " + escapeHtml(e.message) + "</p>";
     }

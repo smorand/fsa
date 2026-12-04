@@ -540,6 +540,10 @@ const MARKER: &[Param] =
 const PATH_REQ: &[Param] =
     &[Param { name: "path", required: true, ty: "string", format: "", default: Def::Absent }];
 
+/// `path` as an optional query parameter, repeatable.
+const PATH_OPT: &[Param] =
+    &[Param { name: "path", required: false, ty: "string", format: "", default: Def::Absent }];
+
 /// Every documented operation, in the C# registration order.
 const OPERATIONS: &[Op] = &[
     // SPEC-0102 DEC-013: the registry routes, on the same functions as the tools.
@@ -856,6 +860,14 @@ const OPERATIONS: &[Op] = &[
             format: "",
             default: Def::Absent,
         }],
+        body: "",
+    },
+    Op {
+        method: "GET",
+        sub: "conversion-status",
+        path: "/api/fs/{mount_id}/conversion-status",
+        tool: "",
+        params: PATH_OPT,
         body: "",
     },
     Op {

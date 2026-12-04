@@ -652,6 +652,36 @@ Three doors, all platform administrator only: the ten `admin.*` tools (`admin.cr
 `clear_project_converter`), the REST routes under `/api/admin/{converters,converter-default,projects/{id}/converter}`
 and the browser screen `/app/converters`. Tests: `cargo test -p fsa-core --lib -- e2e_0106_`.
 
+## The doco converter and asynchronous conversion
+
+(SPEC-0127.) A third converter form, `doco`, talks to the doco job service (`POST /jobs`, `GET /jobs`,
+`GET /jobs/{id}`, `GET /jobs/{id}/result`). Create it like the other forms (`admin.create_converter`,
+`/api/admin/converters`, the **Doco service** tab of `/app/converters`) with a `url` ending in `/api/v1`, an
+optional `auth_header` and `secret` (the token, stored encrypted, never returned), a `mode`, a
+`poll_interval_seconds` (default 5), a `max_poll_errors` (default 20) and the usual `timeout_seconds` and
+`max_input_bytes`.
+
+* **`async` (default).** `fs.documentize`, the flag of `fs.write_bytes` and the upload, `fs.recalculate`
+  kind `conversion` and the rebuild after a source change hand the document to doco and answer
+  `{"status": "converting", "job_id": "cj-...", "service_job_id": "..."}` at once. A background poller (one
+  per server, awake only while a job is pending) reads doco with one list walk per cycle and writes the
+  companion through the same engine as every other conversion, so the origin, the images, the tables and the
+  search entries follow. A changed or deleted source supersedes the job; a companion that was not made by a
+  conversion is never overwritten (the job fails with that reason). doco's `/result` is called once per job; a
+  companion write that fails is retried from the result kept in the tracker row.
+* **`sync`.** The call waits (a `wait` of up to 60 seconds, then polling until `timeout_seconds`) and answers
+  the converted file as the other forms do.
+* **Where a job stands.** `GET /api/fs/{mount_id}/conversion-status[?path=...]` (members only) answers
+  `{"files": [{"path", "status": "converting|done|failed", "job_id", "service_state", "error", "updated_at"}]}`.
+  The explorer and the file metadata screen show it and refresh it every 3 seconds only while a file is
+  converting and the tab is visible (`conversion.js`).
+* **Tracker.** The admin table `conversion_job` (SQLite and PostgreSQL) survives a restart; rows that ended
+  are dropped after 30 days.
+
+Tests: `cargo test -p fsa-core --lib -- e2e_0127_` (a stand-in doco service in `docs/doco_testkit.rs`; the
+PostgreSQL ones need `MCPFS_TEST_PG_DSN`). Live tests against a real doco:
+`FSA_TEST_DOCO_URL=http://127.0.0.1:5003/api/v1 cargo test -p fsa-core --lib -- e2e_0127_16`.
+
 ## Indexing profile of a project
 
 (SPEC-0107.) Each project has an indexing profile: the default chunk strategy with its settings, the text

@@ -82,7 +82,10 @@ impl AppState {
     pub async fn doc_service_for(&self, mount_id: &str) -> Result<Option<Arc<dyn DocService>>> {
         match crate::settings::converters::resolved_converter(self.admin.as_ref(), mount_id).await?
         {
-            Some((converter, secret)) => crate::docs::resolve::build(&converter, secret).map(Some),
+            Some((converter, secret)) => {
+                let jobs = self.admin.settings();
+                crate::docs::resolve::build(&converter, secret, jobs).map(Some)
+            }
             None => Ok(self.doc_service.clone()),
         }
     }

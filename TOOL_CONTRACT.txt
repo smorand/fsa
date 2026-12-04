@@ -19,8 +19,8 @@ admin.clear_project_converter
   required: ['project_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.create_converter
-  desc: Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell) or 'http' (an address, an optional header and secret stored encrypted and never returned), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).
-  params: name:<untyped>=null, form:<untyped>=null, command:<untyped>=null, url:<untyped>=null, auth_header:<untyped>=null, secret:<untyped>=null, file_field:<untyped>=null, response_field:<untyped>=null, extensions:<untyped>=null, max_input_bytes:<untyped>=null, timeout_seconds:<untyped>=null
+  desc: Register a document converter: a name and a form, 'program' (a command, a list of arguments holding {document} once and {outdir} at most once, never run through a shell), 'http' (an address, an optional header and secret stored encrypted and never returned) or 'doco' (a doco job service address with the same optional header and secret, a mode async or sync, a poll interval and a count of failed polls), with optional accepted extensions, answer cap in bytes and timeout in seconds (platform admin only).
+  params: name:<untyped>=null, form:<untyped>=null, command:<untyped>=null, url:<untyped>=null, auth_header:<untyped>=null, secret:<untyped>=null, file_field:<untyped>=null, response_field:<untyped>=null, extensions:<untyped>=null, max_input_bytes:<untyped>=null, timeout_seconds:<untyped>=null, mode:<untyped>=null, poll_interval_seconds:<untyped>=null, max_poll_errors:<untyped>=null
   required: []
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 admin.create_model
@@ -263,7 +263,7 @@ admin.undelete_project
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 admin.update_converter
   desc: Change the fields given of a document converter, never its form; a field not given keeps its value; a secret not given or blank keeps the stored one, clear_secret removes it (platform admin only).
-  params: converter_id:string, name:<untyped>=null, form:<untyped>=null, command:<untyped>=null, url:<untyped>=null, auth_header:<untyped>=null, secret:<untyped>=null, file_field:<untyped>=null, response_field:<untyped>=null, extensions:<untyped>=null, max_input_bytes:<untyped>=null, timeout_seconds:<untyped>=null, clear_secret:<untyped>=null
+  params: converter_id:string, name:<untyped>=null, form:<untyped>=null, command:<untyped>=null, url:<untyped>=null, auth_header:<untyped>=null, secret:<untyped>=null, file_field:<untyped>=null, response_field:<untyped>=null, extensions:<untyped>=null, max_input_bytes:<untyped>=null, timeout_seconds:<untyped>=null, mode:<untyped>=null, poll_interval_seconds:<untyped>=null, max_poll_errors:<untyped>=null, clear_secret:<untyped>=null
   required: ['converter_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.update_model
@@ -947,6 +947,7 @@ fs.write_bytes: {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": fa
 fs.write_bytes(flag off): {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": null}
 fs.write_bytes(conversion failed): {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": {"error": {"code": "ERR_INTERNAL_ERROR", "message": "document service exited with exit code 1: ..."}}}
 fs.documentize: {"path": "/report.pdf", "md_path": "/report.md", "bytes_written": 517, "overwritten": false, "artifacts_report": "0 images, 2 tables\ntable-2: malformed table"}
+fs.documentize (async doco converter, SPEC-0127): {"path": "/report.pdf", "status": "converting", "job_id": "cj-0123456789abcdef", "service_job_id": "<doco job id>"}; fs.write_bytes carries the same three keys, without path, under "documentation"; the companion is written when the job ends, `GET /api/fs/{mount}/conversion-status` reports it
 fs.read: {"content": "1\thello\n2\tworld", "total_lines": 2, "truncated": false, "next_offset": null}
 fs.read_bytes: {"base64": "aGVsbG8Kd29ybGQK", "mime_type": "text/plain", "length": 12}
 fs.read_lines: {"content": "1\thello\n2\tworld", "total_lines": 2}

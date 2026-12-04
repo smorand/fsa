@@ -579,3 +579,31 @@ Code: `settings/profile.rs` (rules, `impl Registry`), `settings/profile_store.rs
 ## Server settings store (SPEC-0114, 2026-11-26)
 
 One row per section in `server_setting`, JSON of the serde struct, secrets split out and encrypted (`server_settings.rs::split_secrets`, `join_secrets`). Why JSON per section and not a row per key: lists (`doc_service.extensions`, `cli.command`) and nested blocks round trip exactly and the real `ServerConfig::check()` is the one validator (DEC-001). Why restart only: the consumers (`SafetyManager`, the search backend, the doc service) capture their section at build (DEC-004). Why `check()` and not `validate()`: `validate()` publishes the git host map (a process global); a settings change must not touch it. Why the `from_yaml_file` flag and not "no row": a programmatic configuration (tests, embedders) must never be seeded.
+
+## doco converter, tracker and poller (SPEC-0127, 2026-12-04)
+
+* **Client** `docs/doco.rs` (`DocoClient`: `enqueue`, `list_page`, `walk`, `status`, `result`), capped by
+  `max_input_bytes`, no redirect, token only in the header, bodies quoted in errors are redacted. `walk` reads
+  the list newest first and stops when every tracked id was found or a page is older than the oldest tracked
+  submission (minus 120 s). A list entry has no failure reason: the poller asks `GET /jobs/{id}` for it.
+  A 404 on a job status is a Failed job "job not found".
+* **Service** `docs/doco_service.rs` implements `DocService`. The trait gained `submit(bytes, name, SourceRef)`
+  (default `Ok(None)`): the engine (`core/fs_ops.rs::write_companion_guarded`) calls it before `convert`; an async
+  doco service records the row and returns `Submitted`, the engine answers `Written::Deferred` /
+  `Landing::Deferred` / `Rebuilt::Deferred`. `convert` on an async service still runs the sync flow (image search
+  and the converter test need the text now).
+* **Tracker** table `conversion_job` (`storage/admin.rs`, SQL in `settings/conversion_jobs.rs`): `pending`,
+  `done`, `failed`, `superseded`. `claimed_by`/`claimed_at` make two servers never both fetch a result (a claim
+  older than 10 minutes is taken over); `result_json` keeps the one `/result` answer (files base64) until the
+  companion is written. A new submission of a file supersedes its pending row in the same transaction.
+* **Poller** `conversion_poller.rs`: `Poller::cycle(state, force)` is the unit (tests call it); `spawn` runs the
+  loop from `app.rs`, woken by `wake()` (a process wide `Notify`) when a row is added, idle recheck every 60 s.
+  The write goes through `fs_ops::rebuild_companion` with `JobCause::Manual` and a `ReadyService` that holds the
+  fetched `Conversion`: same no clobber rule, origin record, artifacts, and `index_companion`. Errors that are
+  `ERR_NO_CLOBBER` or `ERR_NOT_SUPPORTED` fail the row; others retry from the kept result up to 10 attempts.
+* **Status** `conversion_poller::status_report` backs `GET /api/fs/{mount}/conversion-status` and the file
+  metadata section; superseded rows are never reported.
+* **Tests** `docs/doco_e2e.rs`, `settings/{conversion_jobs,doco_converters}_e2e.rs`, `conversion_poller_e2e.rs`,
+  `conversion_ui_e2e.rs` on the stand-in service `docs/doco_testkit.rs`.
+* **Gotcha** a doco that rejects a non PDF at enqueue answers 400 (a real header such as `%PDF-1.4` is needed to
+  reach a Failed job). The link step may need `cargo clean -p libgit2-sys` after a Homebrew libgit2 upgrade.

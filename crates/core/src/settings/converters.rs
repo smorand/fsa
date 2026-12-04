@@ -3,7 +3,8 @@
 //! model registry.
 
 use super::converter::{
-    Converter, ConverterInput, DEFAULT_MAX_INPUT_BYTES, DEFAULT_TIMEOUT_SECONDS, FORM_HTTP,
+    Converter, ConverterInput, DEFAULT_MAX_INPUT_BYTES, DEFAULT_TIMEOUT_SECONDS, FORM_DOCO,
+    FORM_HTTP,
 };
 use super::converter_rules as rules;
 use super::converter_store::ConverterRow;
@@ -51,7 +52,13 @@ impl Registry {
             return Err(rules::duplicate(&name));
         }
         let form = rules::form(&i.form)?;
-        let http = if form == FORM_HTTP {
+        let doco_only = [&i.mode, &i.poll_interval_seconds, &i.max_poll_errors];
+        let (http, doco) = if form == FORM_HTTP || form == FORM_DOCO {
+            if form == FORM_DOCO {
+                rules::no_http_only_field(&i.file_field, &i.response_field)?;
+            } else {
+                rules::no_doco_field(doco_only, "http")?;
+            }
             let h = rules::http_fields(
                 &i.url,
                 &i.command,
@@ -61,9 +68,19 @@ impl Registry {
                 &i.response_field,
                 false,
             )?;
-            Some(h)
+            let d = if form == FORM_DOCO {
+                Some(rules::doco_fields(
+                    &i.mode,
+                    &i.poll_interval_seconds,
+                    &i.max_poll_errors,
+                    None,
+                )?)
+            } else {
+                None
+            };
+            (Some(h), d)
         } else {
-            None
+            (None, None)
         };
         let command = match http {
             Some(_) => None,
@@ -76,6 +93,7 @@ impl Registry {
                     &i.file_field,
                     &i.response_field,
                 ])?;
+                rules::no_doco_field(doco_only, "program")?;
                 Some(command)
             }
         };
@@ -96,11 +114,14 @@ impl Registry {
                 url: http.as_ref().map(|h| h.url.clone()),
                 auth_header: http.as_ref().map(|h| h.auth_header.clone()),
                 has_secret: secret_enc.is_some(),
-                file_field: http.as_ref().map(|h| h.file_field.clone()),
-                response_field: http.map(|h| h.response_field),
+                file_field: http.as_ref().filter(|_| doco.is_none()).map(|h| h.file_field.clone()),
+                response_field: http.filter(|_| doco.is_none()).map(|h| h.response_field),
                 extensions,
                 max_input_bytes,
                 timeout_seconds,
+                mode: doco.as_ref().map(|d| d.mode.clone()),
+                poll_interval_seconds: doco.as_ref().map(|d| d.poll_interval_seconds),
+                max_poll_errors: doco.as_ref().map(|d| d.max_poll_errors),
                 created_at: at.clone(),
                 updated_at: at.clone(),
             },
@@ -149,7 +170,9 @@ impl Registry {
         if rules::given(&i.converter_id).is_some_and(|v| v.as_str() != Some(converter_id)) {
             return Err(ToolError::invalid_argument("converter_id in the body does not match"));
         }
-        let is_http = cur.form == FORM_HTTP;
+        let is_doco = cur.form == FORM_DOCO;
+        // The doco form keeps its address, header and secret as the http form does.
+        let is_http = cur.form == FORM_HTTP || is_doco;
         let clear = rules::clear_secret(&i.clear_secret)?;
         if clear && !is_http {
             return Err(rules::clear_secret_of_program());
@@ -175,6 +198,11 @@ impl Registry {
         let keeps_secret = cur.has_secret && !clear;
         let mut next = cur.clone();
         next.name = name;
+        if is_doco {
+            rules::no_http_only_field(&i.file_field, &i.response_field)?;
+        } else if is_http {
+            rules::no_doco_field([&i.mode, &i.poll_interval_seconds, &i.max_poll_errors], "http")?;
+        }
         if is_http {
             let h = rules::http_fields(
                 &rules::or_current(&i.url, &cur.url),
@@ -187,9 +215,29 @@ impl Registry {
             )?;
             next.url = Some(h.url);
             next.auth_header = Some(h.auth_header);
-            next.file_field = Some(h.file_field);
-            next.response_field = Some(h.response_field);
+            if is_doco {
+                let d = rules::doco_fields(
+                    &i.mode,
+                    &i.poll_interval_seconds,
+                    &i.max_poll_errors,
+                    Some((
+                        cur.mode.as_deref().unwrap_or("async"),
+                        cur.poll_interval_seconds.unwrap_or(5),
+                        cur.max_poll_errors.unwrap_or(20),
+                    )),
+                )?;
+                next.mode = Some(d.mode);
+                next.poll_interval_seconds = Some(d.poll_interval_seconds);
+                next.max_poll_errors = Some(d.max_poll_errors);
+            } else {
+                next.file_field = Some(h.file_field);
+                next.response_field = Some(h.response_field);
+            }
         } else {
+            rules::no_doco_field(
+                [&i.mode, &i.poll_interval_seconds, &i.max_poll_errors],
+                "program",
+            )?;
             next.command =
                 Some(rules::program_command(&rules::or_current(&i.command, &cur.command))?);
             rules::no_http_field([
@@ -218,6 +266,9 @@ impl Registry {
             ("extensions", next.extensions != cur.extensions),
             ("max_input_bytes", next.max_input_bytes != cur.max_input_bytes),
             ("timeout_seconds", next.timeout_seconds != cur.timeout_seconds),
+            ("mode", next.mode != cur.mode),
+            ("poll_interval_seconds", next.poll_interval_seconds != cur.poll_interval_seconds),
+            ("max_poll_errors", next.max_poll_errors != cur.max_poll_errors),
         ]
         .into_iter()
         .filter(|(_, changed)| *changed)
@@ -478,6 +529,23 @@ pub(crate) async fn resolved_converter(
         Some(id) => SettingsStore::converter_by_id(&mut tx, &id).await?,
         None => None,
     };
+    tx.commit().await?;
+    Ok(row.map(|r| {
+        let secret = r.secret_enc.as_deref().and_then(|b| super::secrets::decrypt(store.key(), b));
+        (r.converter, secret)
+    }))
+}
+
+/// One converter by id with its decrypted secret (`None` when it has none or it
+/// cannot be read); `None` when the converter is gone or the store has no
+/// settings tables. Used by the conversion poller (SPEC-0127).
+pub(crate) async fn converter_with_secret(
+    admin: &dyn crate::storage::traits::AdminBackend,
+    converter_id: &str,
+) -> Result<Option<(Converter, Option<crate::settings::SecretText>)>> {
+    let Some(store) = admin.settings() else { return Ok(None) };
+    let mut tx = store.begin().await?;
+    let row = SettingsStore::converter_by_id(&mut tx, converter_id).await?;
     tx.commit().await?;
     Ok(row.map(|r| {
         let secret = r.secret_enc.as_deref().and_then(|b| super::secrets::decrypt(store.key(), b));

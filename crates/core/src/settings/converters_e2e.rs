@@ -242,7 +242,7 @@ async fn e2e_0106_020_an_unknown_form() {
     let fx = Fx::new().await;
     let a = json!({"name": "x", "form": "ftp", "command": ["c", "{document}"]});
     let e = refused(&fx, a).await;
-    assert_eq!(e, "ERR_INVALID_ARGUMENT: form must be 'program' or 'http'");
+    assert_eq!(e, "ERR_INVALID_ARGUMENT: form must be 'program', 'http' or 'doco'");
     assert!(fx.converters().await.is_empty());
 }
 
@@ -2726,17 +2726,21 @@ use axum::Router;
 const DOCLING_URL: &str = "http://localhost:8099/convert";
 
 impl Fx {
-    fn conv_screen(&self) -> Router {
+    pub(super) fn conv_screen(&self) -> Router {
         crate::converters_screen::router(self.state.clone())
     }
 
     /// The page as `who` sees it in a browser, with the token its forms carry.
-    async fn open_conv(&self, router: &Router, who: &'static str) -> (StatusCode, String) {
+    pub(super) async fn open_conv(
+        &self,
+        router: &Router,
+        who: &'static str,
+    ) -> (StatusCode, String) {
         self.page(router, Via::Cookie(who), "GET", "/app/converters", None).await
     }
 
     /// A form post as Alice in a browser: a fresh token from the page, then the post.
-    async fn submit_conv(
+    pub(super) async fn submit_conv(
         &self,
         router: &Router,
         action: &str,

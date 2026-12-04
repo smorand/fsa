@@ -15,6 +15,11 @@ pub mod app_shell;
 pub mod chunking;
 pub mod cli;
 pub mod config;
+pub mod conversion_poller;
+#[cfg(test)]
+mod conversion_poller_e2e;
+#[cfg(test)]
+mod conversion_ui_e2e;
 pub mod converters_screen;
 pub mod core;
 pub mod deleted_projects_screen;

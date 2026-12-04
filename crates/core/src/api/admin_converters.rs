@@ -70,6 +70,9 @@ fn input_of(body: &Bytes) -> Result<ConverterInput> {
         extensions: field("extensions"),
         max_input_bytes: field("max_input_bytes"),
         timeout_seconds: field("timeout_seconds"),
+        mode: field("mode"),
+        poll_interval_seconds: field("poll_interval_seconds"),
+        max_poll_errors: field("max_poll_errors"),
         converter_id: field("converter_id"),
         clear_secret: field("clear_secret"),
     })

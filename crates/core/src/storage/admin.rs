@@ -187,6 +187,33 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["name_key"],
             ),
+            // SPEC-0127 DEC-001: the conversions a doco converter runs on its own time.
+            // `result_json` holds the answer (Markdown, manifest, files) from the one
+            // `/result` call until the companion is written; `claimed_by` makes two
+            // servers never both fetch the result of one job.
+            Table::new(
+                "conversion_job",
+                vec![
+                    Column::required("job_id", ColumnType::Text),
+                    Column::required("project_id", ColumnType::Text),
+                    Column::required("path", ColumnType::Text),
+                    Column::required("source_sha256", ColumnType::Text),
+                    Column::required("converter_id", ColumnType::Text),
+                    Column::required("doco_job_id", ColumnType::Text),
+                    Column::required("state", ColumnType::Text),
+                    Column::new("doco_state", ColumnType::Text),
+                    Column::required("attempts", ColumnType::BigInt),
+                    Column::required("errors", ColumnType::BigInt),
+                    Column::new("error", ColumnType::Text),
+                    Column::new("result_json", ColumnType::Text),
+                    Column::new("claimed_by", ColumnType::Text),
+                    Column::new("claimed_at", ColumnType::Text),
+                    Column::required("created_at", ColumnType::Text),
+                    Column::required("updated_at", ColumnType::Text),
+                    Column::new("finished_at", ColumnType::Text),
+                ],
+                vec!["job_id"],
+            ),
             // SPEC-0114 DEC-001: one row per server setting section; `value` is the
             // JSON of the section without its secrets, `secret_enc` one encrypted
             // JSON object of the secrets (null when the section holds none).
@@ -325,6 +352,16 @@ pub fn schema() -> SchemaSet {
                 table: "derived_job",
                 columns: vec!["project_id", "path", "kind"],
             },
+            Index {
+                name: "idx_conversion_job_state",
+                table: "conversion_job",
+                columns: vec!["state", "converter_id"],
+            },
+            Index {
+                name: "idx_conversion_job_file",
+                table: "conversion_job",
+                columns: vec!["project_id", "path"],
+            },
             // Backs the keyset page of finished jobs (DEC-022).
             Index {
                 name: "idx_derived_job_page",
@@ -460,6 +497,28 @@ pub fn schema() -> SchemaSet {
         ty: ColumnType::BigInt,
         not_null: true,
         default: "0",
+    })
+    // SPEC-0127: the doco form of a converter.
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "mode",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "poll_interval_seconds",
+        ty: ColumnType::BigInt,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "max_poll_errors",
+        ty: ColumnType::BigInt,
+        not_null: false,
+        default: "NULL",
     })
 }
 

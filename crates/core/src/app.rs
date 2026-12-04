@@ -245,6 +245,8 @@ pub(crate) async fn build_with_install(
     // The conversion host first, then the recovery: a recovered job that is due
     // at once finds its host (SPEC-0113 AUTO-035). A failure stops the boot.
     crate::search::derived::conversion::attach(&state);
+    // Runs only while a doco conversion is pending (SPEC-0127 FR-6).
+    crate::conversion_poller::spawn(&state);
     if let Some(scheduler) = state.search.as_ref().and_then(|s| s.scheduler()) {
         scheduler.recover().await.map_err(|e| anyhow::anyhow!("rebuild recovery failed: {e}"))?;
         // A recalculation the restart cut short starts again (SPEC-0108 FR-NEW-016).

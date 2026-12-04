@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-async fn setup(search_enabled: bool) -> (Router, Arc<AppState>, tempfile::TempDir) {
+pub(crate) async fn setup(search_enabled: bool) -> (Router, Arc<AppState>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let (_, public) = keys::write_keypair(root.join("keys")).unwrap();
@@ -25,7 +25,7 @@ async fn setup(search_enabled: bool) -> (Router, Arc<AppState>, tempfile::TempDi
     (app, state, dir)
 }
 
-async fn sign_in_cookie(state: &AppState, email: &str, is_admin: bool) -> String {
+pub(crate) async fn sign_in_cookie(state: &AppState, email: &str, is_admin: bool) -> String {
     use crate::accounts::engine::{Accounts, ChangeRequest, LoginOutcome};
     let acc = Accounts::for_state(state).unwrap();
     let (_, otp) = acc.create_user(email, is_admin).await.unwrap();
@@ -40,7 +40,7 @@ async fn sign_in_cookie(state: &AppState, email: &str, is_admin: bool) -> String
     format!("fsa_session={}", s.session_id)
 }
 
-async fn req(
+pub(crate) async fn req(
     app: &Router,
     method: Method,
     uri: &str,
