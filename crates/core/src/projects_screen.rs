@@ -335,12 +335,25 @@ async fn new_project_form(app: &AppState, person: &str, is_admin: bool, csrf: &s
         Vec::new()
     };
     let search_on = app.config.search.enabled;
+    let default_mode = match app.config.search.default_index_mode.as_str() {
+        "" => "none",
+        m => m,
+    };
     let mode = if search_on {
         labelled(
             "Search and indexing",
             "none: files are not indexed. bm25: keyword search. rag: vector search (needs an embedding model). both: keyword and vector.",
-            "<select class=\"select\" name=\"index_mode\"><option value=\"none\" selected>none (default)</option>\
-             <option value=\"bm25\">bm25</option><option value=\"rag\">rag</option><option value=\"both\">both</option></select>",
+            &format!(
+                "<select class=\"select\" name=\"index_mode\">{}</select>",
+                ["none", "bm25", "rag", "both"]
+                    .iter()
+                    .map(|m| {
+                        let sel = if *m == default_mode { " selected" } else { "" };
+                        let tag = if *m == default_mode { " (default)" } else { "" };
+                        format!("<option value=\"{m}\"{sel}>{m}{tag}</option>")
+                    })
+                    .collect::<String>()
+            ),
         )
     } else {
         "<p class=\"muted\">Search is switched off for the whole server. A platform administrator can enable it in Settings, Search and Indexing.</p>".to_string()

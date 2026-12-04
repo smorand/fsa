@@ -607,6 +607,14 @@ pub const FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         section: "search",
+        path: "default_index_mode",
+        label: "Index mode of new projects",
+        kind: FieldKind::Choice(&["", "none", "bm25", "rag", "both"]),
+        unit: None,
+        helper: "Index mode preselected when a project is created: none (nothing indexed), bm25 (keywords), rag (vectors) or both (hybrid, recommended). Empty means none. Rag and both need an embedding model in Models.",
+    },
+    FieldSpec {
+        section: "search",
         path: "mode",
         label: "Default search mode",
         kind: FieldKind::Choice(&["bm25", "rag", "both"]),

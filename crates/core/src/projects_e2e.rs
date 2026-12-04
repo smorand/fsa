@@ -613,3 +613,31 @@ async fn e2e_0126_e2e002_new_project_modal_options_and_typed_deletion() {
     .await;
     assert_eq!(st, StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn e2e_0128_e2e001_new_project_form_preselects_the_default_index_mode() {
+    use axum::http::Method;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (_, public) = keys::write_keypair(root.join("keys")).unwrap();
+    let mut c = ServerConfig::default();
+    c.auth.jwt.public_key_path = public.display().to_string();
+    c.infra.meta.dir = root.join("volumes").display().to_string();
+    c.infra.blob.dir = root.join("blobs").display().to_string();
+    c.infra.admin.path = root.join("admin.db").display().to_string();
+    c.auth.admins = vec!["root@x.io".into()];
+    c.search.enabled = true;
+    c.search.default_index_mode = "both".into();
+    c.search.tantivy_dir = root.join("search").display().to_string();
+    let (app, state) = crate::app::build_with_state(c).await.unwrap();
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    let (_, _, home) =
+        send_req(&app, Method::GET, "/app/home", &[("Cookie", &ann), HTML], "").await;
+    assert!(home.contains("<option value=\"both\" selected>both (default)</option>"), "{home}");
+    assert!(!home.contains("<option value=\"none\" selected>"));
+
+    let mut bad = crate::config::ServerConfig::default();
+    bad.search.default_index_mode = "hybrid".into();
+    assert!(bad.check().unwrap_err().message.contains("default_index_mode"));
+}
