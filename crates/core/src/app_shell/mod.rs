@@ -196,7 +196,7 @@ fn initials(person: &str) -> String {
 fn nav_link(s: Screen, current: Screen) -> String {
     let mark = if s == current { " class=\"active\" aria-current=\"page\"" } else { "" };
     format!(
-        "<a href=\"{}\" title=\"{}\"{mark}>{}<span class=\"t\">{}</span></a>",
+        "<a href=\"{}\" data-tip=\"{}\"{mark}>{}<span class=\"t\">{}</span></a>",
         s.href(),
         s.label(),
         icon(s.icon()),
@@ -225,8 +225,15 @@ fn person_menu(v: &Viewer) -> String {
     let init = escape_html(&initials(&v.person));
     let mut items = String::new();
     let item = |href: &str, ico: &str, label: &str, pick: &str| {
+        let tip = match label {
+            "Access tokens" => "Create and revoke the tokens that call the API and the MCP server",
+            "Git tokens" => "Store the tokens used to push and pull on git hosts",
+            "Change password" => "Choose a new password for your account",
+            _ => "Set up a second factor for your sign in",
+        };
         format!(
-            "<a href=\"{href}\" data-modal=\"{label}\" data-pick=\"{pick}\" role=\"menuitem\">{}<span>{label}</span></a>",
+            "<a href=\"{href}\" data-modal=\"{label}\" data-pick=\"{pick}\" role=\"menuitem\" {}>{}<span>{label}</span></a>",
+            data_tip(tip),
             icon(ico)
         )
     };
@@ -242,18 +249,19 @@ fn person_menu(v: &Viewer) -> String {
         items.push_str(&format!(
             "<div class=\"sep\"></div><form method=\"post\" action=\"/logout\">\
              <input type=\"hidden\" name=\"csrf_token\" value=\"{}\">\
-             <button type=\"submit\" class=\"danger\" role=\"menuitem\">{}<span>Log out</span></button></form>",
+             <button type=\"submit\" class=\"danger\" role=\"menuitem\" {}>{}<span>Log out</span></button></form>",
             escape_html(token),
+            data_tip("Sign out of this session"),
             icon("logout")
         ));
     }
     format!(
-        "<div class=\"dd\"><button type=\"button\" class=\"btn ghost\" data-dd aria-haspopup=\"menu\">\
+        "<div class=\"dd\"><button type=\"button\" class=\"btn ghost\" data-dd aria-haspopup=\"menu\" data-tip=\"Your account: tokens, password, two factor, sign out\">\
          <span class=\"avatar sm\">{init}</span><span class=\"small\">{who}</span>{}</button>\
          <div class=\"menu right\" role=\"menu\">{items}</div></div>\
          <div class=\"overlay\" id=\"user-modal\"><div class=\"modal lg\">\
          <div class=\"modal-h\"><h3 id=\"user-modal-title\"></h3>\
-         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">{}</button></div>\
+         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" data-tip=\"Close this window\">{}</button></div>\
          <div class=\"modal-b\" id=\"user-modal-body\"></div></div></div>",
         icon("chevron-down"),
         icon("x")
@@ -338,10 +346,10 @@ fn page_raw(v: &Viewer, p: Page<'_>) -> String {
          <aside class=\"sidebar\"><div class=\"side-head\">\
          <a class=\"brand\" href=\"/app/home\"><span data-logo></span><span class=\"t\">FSA</span></a>\
          <button type=\"button\" class=\"side-toggle\" data-sidebar-toggle \
-         aria-label=\"Collapse or expand the menu\" title=\"Collapse or expand the menu\">{open}{rail}</button></div>\
+         aria-label=\"Collapse or expand the menu\" data-tip=\"Collapse or expand the menu\">{open}{rail}</button></div>\
          {extra}<nav class=\"nav\">{nav}</nav></aside>\n\
          <div class=\"main\"><header class=\"topbar\">\
-         <button type=\"button\" class=\"btn icon ghost only-mobile\" data-sidebar-toggle aria-label=\"Open the menu\">{menu}</button>\
+         <button type=\"button\" class=\"btn icon ghost only-mobile\" data-sidebar-toggle aria-label=\"Open the menu\" data-tip=\"Open the menu\">{menu}</button>\
          <div class=\"grow\"></div>\
          {person}</header>\n\
          <main class=\"content\"><div class=\"page-head\"><div><h1>{title}</h1></div></div>\n\
@@ -365,6 +373,24 @@ pub fn html(status: StatusCode, body: String) -> Response {
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
 }
 
+/// Wraps `html` (already built, safe) in a span that shows `text` as the one white bubble.
+pub fn tipped(text: &str, html: &str) -> String {
+    let t = escape_html(text);
+    format!("<span data-tip=\"{t}\">{html}</span>")
+}
+
+/// The attributes of a control that explains itself: `data-tip` and, as the accessible name,
+/// `aria-label`. Never `title`: `tips.js` would convert it, the server does not rely on that.
+pub fn tip_attrs(text: &str) -> String {
+    let t = escape_html(text);
+    format!("data-tip=\"{t}\" aria-label=\"{t}\"")
+}
+
+/// Only `data-tip`, for a control whose visible text is already its accessible name.
+pub fn data_tip(text: &str) -> String {
+    format!("data-tip=\"{}\"", escape_html(text))
+}
+
 /// An information icon: after a second of hover (or focus) a bubble shows `text` (`tips.js`).
 pub fn tip(text: &str) -> String {
     let t = escape_html(text);
@@ -380,7 +406,7 @@ pub fn modal_trigger(id: &str, label: &str, class: &str, tip: &str) -> String {
     let id = escape_html(id);
     let tip = escape_html(tip);
     format!(
-        "<button type=\"button\" class=\"{class}\" data-open=\"{id}\" title=\"{tip}\" aria-label=\"{tip}\">{label}</button>"
+        "<button type=\"button\" class=\"{class}\" data-open=\"{id}\" data-tip=\"{tip}\" aria-label=\"{tip}\">{label}</button>"
     )
 }
 
@@ -389,7 +415,7 @@ pub fn modal_box(id: &str, title: &str, body: &str) -> String {
     format!(
         "<div class=\"overlay\" id=\"{}\"><div class=\"modal lg\">\
          <div class=\"modal-h\"><h3>{}</h3>\
-         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">{}</button></div>\
+         <button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" data-tip=\"Close this window\">{}</button></div>\
          <div class=\"modal-b\">{body}</div></div></div>",
         escape_html(id),
         escape_html(title),
@@ -456,7 +482,7 @@ pub fn confirm_icon(
     let id = escape_html(id);
     let title = escape_html(title);
     format!(
-        "<button type=\"button\" class=\"btn icon sm ghost danger\" data-open=\"{id}\" title=\"{title}\" aria-label=\"{title}\">{}</button>\
+        "<button type=\"button\" class=\"btn icon sm ghost danger\" data-open=\"{id}\" data-tip=\"{title}\" aria-label=\"{title}\">{}</button>\
          <div class=\"overlay\" id=\"{id}\"><div class=\"modal\">\
          <form method=\"post\" action=\"{action}\"><div class=\"modal-b\"><h2>{heading}</h2>\
          <p class=\"muted\">{text}</p>{fields}</div>\
@@ -509,3 +535,5 @@ mod screens_e2e;
 mod shell_e2e;
 #[cfg(test)]
 mod testkit;
+#[cfg(test)]
+mod tips_e2e;

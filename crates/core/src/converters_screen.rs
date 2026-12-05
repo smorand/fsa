@@ -341,14 +341,14 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
             format!(
                 "<form method=\"post\" action=\"/app/converters/default/set\" class=\"inline\">{csrf}\
                  <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">\
-                 <button type=\"submit\" class=\"btn sm\">Make default</button></form>"
+                 <button type=\"submit\" class=\"btn sm\" data-tip=\"Use this converter for every project without its own\">Make default</button></form>"
             )
         };
         let edit_id = format!("m-edit-{id}");
         let test_form = format!(
             "<form method=\"post\" action=\"/app/converters/converter/test\" class=\"inline\">{csrf}\
              <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">\
-             <button type=\"submit\" class=\"btn icon sm ghost\" title=\"Test this converter\" aria-label=\"Test this converter\">{}</button></form>",
+             <button type=\"submit\" class=\"btn icon sm ghost\" data-tip=\"Test this converter with a real request\" aria-label=\"Test this converter\">{}</button></form>",
             app_shell::icon("play")
         );
         let edit_button = app_shell::modal_trigger(
@@ -434,7 +434,7 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         ));
     }
     out.push_str(
-        "</select><button type=\"submit\" class=\"btn\">Set project converter</button></form></div></div>\n",
+        "</select><button type=\"submit\" class=\"btn\" data-tip=\"Use this converter for the chosen project\">Set project converter</button></form></div></div>\n",
     );
     out.push_str("<div class=\"card\"><div class=\"card-h\"><h2>Latest changes</h2></div><div class=\"table-wrap\"><table>\n<tbody>\n");
     for c in &rows.changes {
@@ -666,13 +666,13 @@ fn new_form(csrf: &str) -> String {
          <div id=\"nc\">\
          <section class=\"panel active\" id=\"nc-program\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input type=\"hidden\" name=\"form\" value=\"program\">{}{}\
-         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section>\
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Register this converter; it can then be chosen as default or per project\">Create converter</button></div></form></section>\
          <section class=\"panel\" id=\"nc-http\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input type=\"hidden\" name=\"form\" value=\"http\">{}{}\
-         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section>\
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Register this converter; it can then be chosen as default or per project\">Create converter</button></div></form></section>\
          <section class=\"panel\" id=\"nc-doco\"><form class=\"col\" method=\"post\" action=\"/app/converters/converter/create\">{csrf}\
          <input type=\"hidden\" name=\"form\" value=\"doco\">{}{}\
-         <div><button type=\"submit\" class=\"btn primary\">Create converter</button></div></form></section></div>",
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Register this converter; it can then be chosen as default or per project\">Create converter</button></div></form></section></div>",
         program_fields("", ""),
         common_fields("", "", ""),
         http_fields("", "", "", "", "", false),
@@ -711,7 +711,7 @@ fn edit_form(csrf: &str, c: &Value) -> String {
     format!(
         "<form class=\"col\" method=\"post\" action=\"/app/converters/converter/update\">{csrf}\
          <input type=\"hidden\" name=\"converter_id\" value=\"{id}\">{kind_fields}{}\
-         <div><button type=\"submit\" class=\"btn primary\">Save</button></div></form>",
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Save the changes of this converter\">Save</button></div></form>",
         common_fields(
             &list_of(c, "extensions").join(", "),
             &c["max_input_bytes"].to_string(),

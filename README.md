@@ -780,6 +780,8 @@ run `scripts/sync-design.sh`, then `cargo test -p fsa-core --lib -- e2e_0118_`, 
 differs from `MANIFEST.sha256` or from the design folder. Routes, cookie, one time token, authorization and the tools the
 screens call are unchanged. Details in `.agent_docs/screens.md`.
 
+Every button and icon of the screens explains itself in the same white bubble after one second of hover or focus (`data-tip`); the browser's own black tooltip never shows.
+
 ## The file metadata screen
 
 `/app/file-metadata` is a browser page (always mounted, session cookie, as `/app/tokens`) where a member follows

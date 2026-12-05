@@ -330,7 +330,7 @@ fn trash_page(viewer: &Viewer, mount_id: &str, rows: &[TrashRow], csrf_token: &s
                      <input type=\"hidden\" name=\"csrf_token\" value=\"{csrf_token}\">\
                      <input type=\"hidden\" name=\"mount_id\" value=\"{mount_id_escaped}\">\
                      <input type=\"hidden\" name=\"trash_path\" value=\"{trash_path}\">\
-                     <button type=\"submit\" class=\"btn sm\">Restore</button></form></td></tr>\n"
+                     <button type=\"submit\" class=\"btn sm\" data-tip=\"Put this item back where it was\">Restore</button></form></td></tr>\n"
                 )
             })
             .collect();

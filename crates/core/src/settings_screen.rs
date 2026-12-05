@@ -473,7 +473,7 @@ fn page(
             format!(
                 "<form class=\"row\" method=\"post\" action=\"/app/settings/test\">{csrf}\
                  <input type=\"hidden\" name=\"section\" value=\"{name}\">\
-                 <button type=\"submit\" class=\"btn sm\">Test connection</button></form>\n"
+                 <button type=\"submit\" class=\"btn sm\" data-tip=\"Try to connect with the stored values, nothing is changed\">Test connection</button></form>\n"
             )
         } else {
             String::new()
@@ -488,15 +488,15 @@ fn page(
              <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
              {fields_html}\
-             <div class=\"row\"><button type=\"submit\" class=\"btn primary\">Save {}</button></div></form>\n\
+             <div class=\"row\"><button type=\"submit\" class=\"btn primary\" data-tip=\"Save this section; it takes effect at the next start\">Save {}</button></div></form>\n\
              <form class=\"row\" method=\"post\" action=\"/app/settings/reset\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\
-             <button type=\"submit\" class=\"btn sm\">Reset {name} to default</button></form>\n\
+             <button type=\"submit\" class=\"btn sm\" data-tip=\"Drop the stored values of this section and go back to the defaults\">Reset {name} to default</button></form>\n\
              <details><summary>Advanced JSON patch</summary>\
              <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\
              <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
-             <div><button type=\"submit\" class=\"btn sm\">Apply JSON patch</button></div></form></details>\n\
+             <div><button type=\"submit\" class=\"btn sm\" data-tip=\"Apply this JSON patch to the section; it takes effect at the next start\">Apply JSON patch</button></div></form></details>\n\
              </div></div></section>\n",
             escape_html(meta.title),
             escape_html(meta.summary),

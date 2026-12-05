@@ -105,7 +105,7 @@ fn render_table(
         let action = if t.revoked_at.is_none() {
             format!(
                 "<form method=\"post\" action=\"/app/access-tokens/revoke\" class=\"inline\">{}{}{}{}\
-                 <button type=\"submit\" class=\"btn sm danger\">Revoke</button></form>",
+                 <button type=\"submit\" class=\"btn sm danger\" data-tip=\"Revoke this token now; calls that use it fail\">Revoke</button></form>",
                 hidden("csrf_token", csrf),
                 hidden("token_id", &t.token_id),
                 scope_input,
@@ -193,7 +193,7 @@ async fn render_page(
          <div class=\"field\"><label for=\"pat-date\">Or custom expiry date (optional)</label>\
          <input id=\"pat-date\" class=\"input\" name=\"expires_date\" type=\"date\"></div>\
          </div>\
-         <div><button type=\"submit\" class=\"btn primary\">Create token</button></div>\
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Create the token; its value is shown once\">Create token</button></div>\
          </form></div></div>",
         hidden("csrf_token", &csrf),
     ));
@@ -207,7 +207,7 @@ async fn render_page(
                 "<form method=\"get\" action=\"/app/access-tokens\" class=\"row\">\
                  <input type=\"hidden\" name=\"scope\" value=\"all\">\
                  <input class=\"input\" type=\"text\" name=\"owner\" value=\"{}\" placeholder=\"Filter by owner email\">\
-                 <button type=\"submit\" class=\"btn sm\">Filter</button></form>",
+                 <button type=\"submit\" class=\"btn sm\" data-tip=\"Show only the tokens of this owner\">Filter</button></form>",
                 escape_html(filter_val)
             )
         } else {

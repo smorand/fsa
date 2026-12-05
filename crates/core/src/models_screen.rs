@@ -335,7 +335,7 @@ fn number_text(v: &Value, key: &str) -> String {
 fn icon_post(action: &str, csrf: &str, fields: &str, icon_name: &str, title: &str) -> String {
     format!(
         "<form method=\"post\" action=\"{action}\" class=\"inline\">{csrf}{fields}\
-         <button type=\"submit\" class=\"btn icon sm ghost\" title=\"{title}\" aria-label=\"{title}\">{}</button></form>",
+         <button type=\"submit\" class=\"btn icon sm ghost\" data-tip=\"{title}\" aria-label=\"{title}\">{}</button></form>",
         app_shell::icon(icon_name)
     )
 }
@@ -411,7 +411,7 @@ fn model_form(csrf: &str, providers: &[Value], m: Option<&Value>) -> String {
         Some(m) => format!(
             "<form method=\"post\" action=\"/app/models/model/update\" class=\"col\">{csrf}{}{}{}\
              <p class=\"muted\">Kind {} and dimension {} are facts of the model. A new name is measured again.</p>\
-             <div><button type=\"submit\" class=\"btn primary\">Save model</button></div></form>",
+             <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Save the changes of this model\">Save model</button></div></form>",
             hidden_input("model_id", &text(m, "model_id")),
             labelled(
                 "Name",
@@ -444,7 +444,7 @@ fn model_form(csrf: &str, providers: &[Value], m: Option<&Value>) -> String {
             format!(
                 "<form method=\"post\" action=\"/app/models/model/create\" class=\"col\">{csrf}{}{}{}{}\
                  <p class=\"muted\">The dimension of an embedding model is measured on the provider when you add it.</p>\
-                 <div><button type=\"submit\" class=\"btn primary\">Add model</button></div></form>",
+                 <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Register this model; it can then be chosen by projects\">Add model</button></div></form>",
                 labelled(
                     "Provider",
                     &format!("<select class=\"select\" name=\"provider_id\">{prov}</select>")

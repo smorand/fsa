@@ -433,7 +433,7 @@ async fn new_project_form(app: &AppState, person: &str, is_admin: bool, csrf: &s
          <section class=\"panel\" id=\"np-indexing\">{indexing}</section>\
          <section class=\"panel\" id=\"np-converter\">{converter}</section>\
          <section class=\"panel\" id=\"np-retention\">{retention}</section></div>\
-         <div><button type=\"submit\" class=\"btn primary\">Create project</button></div></form>",
+         <div><button type=\"submit\" class=\"btn primary\" data-tip=\"Create the project with these settings\">Create project</button></div></form>",
         csrf_input = hidden("csrf_token", csrf),
     )
 }
@@ -542,8 +542,8 @@ async fn render_home(
                 "<tr><td><a href=\"/app/projects/{id}\"><strong>{id}</strong></a></td>\
                  <td>{}</td><td>{members}</td><td>{files}</td><td>{}</td>\
                  <td><div class=\"row\">\
-                 <a class=\"btn icon sm ghost\" href=\"/app/projects/{id}\" title=\"Open the project\" aria-label=\"Open the project\">{}</a>\
-                 <a class=\"btn icon sm ghost\" href=\"/app/trash?mount_id={id}\" title=\"Trash of the project\" aria-label=\"Trash of the project\">{}</a>\
+                 <a class=\"btn icon sm ghost\" href=\"/app/projects/{id}\" data-tip=\"Open the project\" aria-label=\"Open the project\">{}</a>\
+                 <a class=\"btn icon sm ghost\" href=\"/app/trash?mount_id={id}\" data-tip=\"Open the trash of the project\" aria-label=\"Trash of the project\">{}</a>\
                  {delete}</div></td></tr>",
                 escape_html(&p.owner),
                 escape_html(&fmt_bytes(bytes)),
@@ -822,7 +822,7 @@ async fn render_project_tab(
         body.push_str(&format!(
             "<div class=\"card\" id=\"files-panel\" data-mount=\"{mid_esc}\" data-search-enabled=\"{search_on}\">\
              <div class=\"card-h row\"><h2>Files</h2>\
-             <a id=\"exp-zip-link\" class=\"btn sm\" href=\"/api/fs/{mid_esc}/download-zip?path=%2F\">Download folder (.zip)</a>\
+             <a id=\"exp-zip-link\" class=\"btn sm\" data-tip=\"Download the root folder and everything in it as one zip file\" href=\"/api/fs/{mid_esc}/download-zip?path=%2F\">Download folder (.zip)</a>\
              </div><div class=\"card-b col\">\
              <div id=\"exp-alert\"></div>\
              <div id=\"exp-breadcrumb\" class=\"row\"></div>\
@@ -833,14 +833,14 @@ async fn render_project_tab(
              <div class=\"row\">\
              <form id=\"exp-mkdir-form\" class=\"row\">\
              <input id=\"exp-mkdir-name\" class=\"input\" type=\"text\" placeholder=\"New folder name\" required>\
-             <button type=\"submit\" class=\"btn sm\">Create folder</button></form>\
+             <button type=\"submit\" class=\"btn sm\" data-tip=\"Create a folder with this name in the folder shown above\">Create folder</button></form>\
              <form id=\"exp-search-form\" class=\"row\">\
              <select id=\"exp-search-mode\" class=\"select\">\
              <option value=\"glob\">File name (glob)</option>\
              <option value=\"grep\">Content (grep)</option>\
              {search_opt}</select>\
              <input id=\"exp-search-query\" class=\"input\" type=\"text\" placeholder=\"Search this project\" required>\
-             <button type=\"submit\" class=\"btn sm\">Search</button></form>\
+             <button type=\"submit\" class=\"btn sm\" data-tip=\"Search this project with the chosen mode\">Search</button></form>\
              </div>\
              <div id=\"exp-search-results\"></div>\
              <div class=\"table-wrap\"><table><thead><tr>\
@@ -866,7 +866,7 @@ async fn render_project_tab(
         let remove_cell = if can_manage && m.role != "owner" {
             format!(
                 "<form method=\"post\" action=\"/app/projects/{mid_esc}/members/remove\" class=\"inline\">{}{}\
-                 <button type=\"submit\" class=\"btn sm danger\">Remove</button></form>",
+                 <button type=\"submit\" class=\"btn sm danger\" data-tip=\"Remove this person from the project; the files stay\">Remove</button></form>",
                 hidden("csrf_token", &csrf),
                 hidden("person", &m.person)
             )
@@ -891,10 +891,10 @@ async fn render_project_tab(
         members_card.push_str(&format!(
             "<form method=\"post\" action=\"/app/projects/{mid_esc}/members/add\" class=\"row\">{}\
              <input class=\"input\" type=\"email\" name=\"person\" required placeholder=\"member@example.com\">\
-             <button type=\"submit\" class=\"btn primary\">Add member</button></form>\
+             <button type=\"submit\" class=\"btn primary\" data-tip=\"Give this person access to the files of the project\">Add member</button></form>\
              <form method=\"post\" action=\"/app/projects/{mid_esc}/transfer\" class=\"row\">{}\
              <input class=\"input\" type=\"email\" name=\"new_owner\" required placeholder=\"new-owner@example.com\">\
-             <button type=\"submit\" class=\"btn\">Transfer ownership</button></form>",
+             <button type=\"submit\" class=\"btn\" data-tip=\"Make this person the owner; you stay a member\">Transfer ownership</button></form>",
             hidden("csrf_token", &csrf),
             hidden("csrf_token", &csrf),
         ));
@@ -919,7 +919,7 @@ async fn render_project_tab(
              <form method=\"post\" action=\"/app/projects/{mid_esc}/quota\" class=\"row\">{}\
              <label for=\"quota-mb\">Quota (MiB, empty for unlimited)</label>\
              <input id=\"quota-mb\" class=\"input\" type=\"number\" name=\"quota_mb\" min=\"1\" value=\"{}\">\
-             <button type=\"submit\" class=\"btn\">Save quota</button></form>\
+             <button type=\"submit\" class=\"btn\" data-tip=\"Save the storage limit of this project\">Save quota</button></form>\
              <div>{delete_confirm}</div></div></div>",
             hidden("csrf_token", &csrf),
             escape_html(&current_mb),
@@ -945,7 +945,7 @@ async fn render_project_tab(
         panels.push_str(&format!("<section class=\"panel{on}\" id=\"pt-{id}\">{html}</section>"));
     }
     let links = format!(
-        "<div class=\"row\"><a class=\"btn sm\" href=\"/app/trash?mount_id={mid_esc}\">Trash</a>\
+        "<div class=\"row\"><a class=\"btn sm\" data-tip=\"Open the trash of this project\" href=\"/app/trash?mount_id={mid_esc}\">Trash</a>\
 </div>"
     );
     let all = if is_admin {
@@ -1236,7 +1236,7 @@ async fn render_project_settings(
         let recalc = if project.index_mode.needs_embedding() {
             format!(
                 "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/recalculate\" class=\"inline\">{}\
-                 <button type=\"submit\" class=\"btn sm\">Recalculate vectors</button></form>",
+                 <button type=\"submit\" class=\"btn sm\" data-tip=\"Rebuild every vector of the project with its current models\">Recalculate vectors</button></form>",
                 hidden("csrf_token", csrf)
             )
         } else {
@@ -1246,7 +1246,7 @@ async fn render_project_settings(
             "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/index-mode\" class=\"row\">{}\
              <label for=\"idx-mode\">Search &amp; indexing mode</label>\
              <select id=\"idx-mode\" class=\"select\" name=\"mode\">{mode_opts}</select>\
-             <button type=\"submit\" class=\"btn primary\">Save search mode</button></form>{recalc}",
+             <button type=\"submit\" class=\"btn primary\" data-tip=\"Save how this project is indexed for search\">Save search mode</button></form>{recalc}",
             hidden("csrf_token", csrf),
         )
     } else {
@@ -1326,7 +1326,7 @@ async fn render_project_settings(
          <div class=\"field\"><label for=\"prof-img\">Image embedding model</label>\
          <select id=\"prof-img\" class=\"select\" name=\"image_model_id\">{img_opts}</select></div>\
          </div>\
-         <div><button type=\"submit\" class=\"btn\">Save indexing profile</button></div></form>",
+         <div><button type=\"submit\" class=\"btn\" data-tip=\"Save the chunking and the models used to index this project\">Save indexing profile</button></div></form>",
         hidden("csrf_token", csrf)
     );
 
@@ -1363,7 +1363,7 @@ async fn render_project_settings(
             "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/converter\" class=\"row\">{}\
              <label for=\"proj-conv\">Document converter</label>\
              <select id=\"proj-conv\" class=\"select\" name=\"converter_id\">{opts}</select>\
-             <button type=\"submit\" class=\"btn\">Save converter</button></form>",
+             <button type=\"submit\" class=\"btn\" data-tip=\"Save the document converter of this project\">Save converter</button></form>",
             hidden("csrf_token", csrf)
         )
     } else {
@@ -1387,7 +1387,7 @@ async fn render_project_settings(
          <div class=\"field\"><label for=\"purge-proj-days\">Project retention (days, optional)</label>\
          <input id=\"purge-proj-days\" class=\"input\" type=\"number\" min=\"1\" name=\"project_retention_days\" value=\"{}\"></div>\
          </div>\
-         <div><button type=\"submit\" class=\"btn\">Save auto purge</button></div></form>",
+         <div><button type=\"submit\" class=\"btn\" data-tip=\"Save when old files and trash are removed automatically\">Save auto purge</button></div></form>",
         hidden("csrf_token", csrf),
         escape_html(&file_days),
         escape_html(&proj_days),

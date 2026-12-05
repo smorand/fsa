@@ -50,12 +50,13 @@ struct UsersForm {
     csrf_token: Option<String>,
 }
 
-fn row_form(action: &str, label: &str, email: &str, token: &str) -> String {
+fn row_form(action: &str, label: &str, tip: &str, email: &str, token: &str) -> String {
     format!(
         "<form method=\"post\" action=\"/app/users/{action}\" style=\"display:inline\">{}{}\
-         <button type=\"submit\" class=\"btn\">{label}</button></form> ",
+         <button type=\"submit\" class=\"btn\" {}>{label}</button></form> ",
         hidden("csrf_token", token),
-        hidden("email", email)
+        hidden("email", email),
+        app_shell::data_tip(tip)
     )
 }
 
@@ -63,17 +64,47 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
     let mut rows = String::new();
     for u in users {
         let mut buttons = if u.disabled {
-            row_form("enable", "Enable", &u.email, token)
+            row_form("enable", "Enable", "Let this user sign in again", &u.email, token)
         } else {
-            row_form("disable", "Disable", &u.email, token)
+            row_form(
+                "disable",
+                "Disable",
+                "Block this user from signing in; the data is kept",
+                &u.email,
+                token,
+            )
         };
         buttons.push_str(&if u.is_admin {
-            row_form("remove-admin", "Remove administrator", &u.email, token)
+            row_form(
+                "remove-admin",
+                "Remove administrator",
+                "Take the platform administrator role away from this user",
+                &u.email,
+                token,
+            )
         } else {
-            row_form("make-admin", "Make administrator", &u.email, token)
+            row_form(
+                "make-admin",
+                "Make administrator",
+                "Give this user the platform administrator role",
+                &u.email,
+                token,
+            )
         });
-        buttons.push_str(&row_form("reset", "Reset password", &u.email, token));
-        buttons.push_str(&row_form("reset-mfa", "Reset two factor", &u.email, token));
+        buttons.push_str(&row_form(
+            "reset",
+            "Reset password",
+            "Set a new one time password, shown once; the user must change it",
+            &u.email,
+            token,
+        ));
+        buttons.push_str(&row_form(
+            "reset-mfa",
+            "Reset two factor",
+            "Remove the two factor setup so the user can enroll again",
+            &u.email,
+            token,
+        ));
         rows.push_str(&format!(
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{buttons}</td></tr>",
             escape_html(&u.email),
@@ -90,8 +121,9 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
          <input class=\"input\" id=\"email\" name=\"email\" type=\"text\" required>\
          <span class=\"muted\">The sign in name. A one time password is shown once after creation.</span></div>\
          <label class=\"check\"><input type=\"checkbox\" name=\"is_admin\"> Administrator</label>\
-         <div><button type=\"submit\" class=\"btn primary\">Create user</button></div></form>",
+         <div><button type=\"submit\" class=\"btn primary\" {}>Create user</button></div></form>",
         hidden("csrf_token", token),
+        app_shell::data_tip("Create the account; a one time password is shown once"),
     );
     let body = format!(
         "<div class=\"card\"><div class=\"card-h row\"><h2>Users</h2>{}</div>\

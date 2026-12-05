@@ -270,7 +270,7 @@ fn page_shell(viewer: &Viewer, rows: &[DeletedProjectRow], csrf_token: &str) -> 
                      <form method=\"post\" action=\"/app/deleted-projects/undelete\">\
                      <input type=\"hidden\" name=\"csrf_token\" value=\"{csrf_token}\">\
                      <input type=\"hidden\" name=\"project_id\" value=\"{project_id}\">\
-                     <button type=\"submit\" class=\"btn sm\">Undelete</button></form></td></tr>\n"
+                     <button type=\"submit\" class=\"btn sm\" data-tip=\"Bring this project back with its files and members\">Undelete</button></form></td></tr>\n"
                 )
             })
             .collect();

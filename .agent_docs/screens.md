@@ -39,3 +39,6 @@ routes, identity, one time token and tool calls.
   when a conversion ends) and after loading the metadata modal.
 - `/app/file-metadata` has a `data-section="conversion"` block, rendered only for a file with a tracked
   conversion, with the reason escaped. `/app/converters` has a **Doco service** tab and edit fields.
+
+## Tooltips (SPEC-0131)
+One tooltip: the white bubble of `web/assets/js/tips.js`, after `DELAY_MS = 1000` of hover or focus, for any element with `data-tip`. Rule: every action carries a `data-tip`, never `title`. Icon only controls also carry `aria-label` (`app_shell::tip_attrs`); controls with a visible label take `app_shell::data_tip` only; `app_shell::tipped(text, html)` wraps anything else. `tips.js` still converts a stray `title` (load, added nodes, attribute changes) as a safety net, and leaves `iframe`, `abbr` and `svg` titles alone. Text goes in with `textContent`. Tests: `cargo test -p fsa-core --lib -- e2e_0131_` (`app_shell/tips_e2e.rs`).

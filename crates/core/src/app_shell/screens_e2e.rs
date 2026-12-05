@@ -37,7 +37,10 @@ fn e2e_0118_035_036_trash_rows_in_design_and_restore_redirects() {
         k.trashed("p1", "root@t.c", "/a.txt").await;
         let a = k.get("/app/trash?mount_id=p1", Some("root@t.c"), false).await;
         assert!(
-            a.body.contains("class=\"table-wrap\"") && a.body.contains("class=\"btn sm\">Restore"),
+            a.body.contains("class=\"table-wrap\"")
+                && a.body.contains(
+                    "class=\"btn sm\" data-tip=\"Put this item back where it was\">Restore"
+                ),
             "{}",
             a.body
         );
@@ -65,7 +68,7 @@ fn e2e_0118_037_038_deleted_projects_in_design_and_undelete_redirects() {
         assert!(k.state.admin.soft_delete_project("p1").await.unwrap());
         let a = k.get("/app/deleted-projects", Some("root@t.c"), false).await;
         assert!(
-            a.body.contains("class=\"table-wrap\"") && a.body.contains("class=\"btn sm\">Undelete"),
+            a.body.contains("class=\"table-wrap\"") && a.body.contains("class=\"btn sm\" data-tip=\"Bring this project back with its files and members\">Undelete"),
             "{}",
             a.body
         );
@@ -203,7 +206,7 @@ fn e2e_0118_039_040_050_models_in_cards_with_an_empty_state_then_a_create_redire
             "{}",
             a.body
         );
-        assert!(a.body.contains("class=\"btn primary\">Add model"));
+        assert!(a.body.contains("class=\"btn primary\" data-tip=\"Register this model; it can then be chosen by projects\">Add model"));
         assert!(a.body.contains("class=\"input\""));
     });
 }

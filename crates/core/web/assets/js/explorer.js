@@ -128,11 +128,11 @@
   function renderBreadcrumb() {
     if (!breadcrumbEl) return;
     var parts = currentPath.split("/").filter(Boolean);
-    var html = "<button type=\"button\" class=\"btn sm\" data-nav=\"/\">/</button>";
+    var html = "<button type=\"button\" class=\"btn sm\" data-nav=\"/\" data-tip=\"Go to the root folder\">/</button>";
     var acc = "";
     for (var i = 0; i < parts.length; i++) {
       acc += "/" + parts[i];
-      html += " <span class=\"muted\">/</span> <button type=\"button\" class=\"btn sm\" data-nav=\"" +
+      html += " <span class=\"muted\">/</span> <button type=\"button\" class=\"btn sm\" data-tip=\"Go to this folder\" data-nav=\"" +
         escapeHtml(acc) + "\">" + escapeHtml(parts[i]) + "</button>";
     }
     breadcrumbEl.innerHTML = html;
@@ -153,17 +153,17 @@
     }
   }
 
-  /* Icon only buttons: the native tooltip (title) appears after about one second of hover. */
+  /* Icon only buttons carry data-tip: tips.js shows the one white bubble after a second of hover. */
   function ico(name) {
     return "<svg class=\"ico\" aria-hidden=\"true\"><use href=\"#i-" + name + "\"/></svg>";
   }
   function iconLink(href, icon, label) {
-    return "<a class=\"btn icon sm ghost\" href=\"" + escapeHtml(href) + "\" title=\"" + escapeHtml(label) +
+    return "<a class=\"btn icon sm ghost\" href=\"" + escapeHtml(href) + "\" data-tip=\"" + escapeHtml(label) +
       "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</a>";
   }
   function iconBtn(attr, value, icon, label, extra) {
     return "<button type=\"button\" class=\"btn icon sm" + (extra ? "" : " ghost") + (extra || "") + "\" " + attr + "=\"" + escapeHtml(value) +
-      "\" title=\"" + escapeHtml(label) + "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</button>";
+      "\" data-tip=\"" + escapeHtml(label) + "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</button>";
   }
 
   var fileSizes = {};
@@ -187,7 +187,7 @@
       // A folder is entered by its name; a file is only named, its actions are the icons.
       fileSizes[full] = e.size || 0;
       var openBtn = isDir
-        ? "<button type=\"button\" class=\"btn sm\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
+        ? "<button type=\"button\" class=\"btn sm\" data-tip=\"Open this folder\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
         : "<strong class=\"file-name\">" + label + "</strong>";
       var downloadHref = isDir
         ? apiUrl("download-zip", "path=" + encFull)
@@ -197,15 +197,15 @@
         "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
         "<td><div class=\"row\">" +
-          iconLink(downloadHref, "download", "Download") +
-          (isDir ? "" : iconBtn("data-preview", full, "eye", "Preview")) +
-          (isDir ? "" : iconBtn("data-meta", full, "file-text", "File metadata")) +
-          (isDir ? "" : iconBtn("data-recalc-index", full, "database", "Recalculate the search entries")) +
-          (isDir || !isConvertible(e.name) ? "" : iconBtn("data-recalc-conv", full, "refresh", "Convert the document again")) +
-          iconBtn("data-rename", full, "edit", "Rename") +
-          iconBtn("data-move", full, "arrow-right", "Move") +
-          iconBtn("data-copy", full, "copy", "Copy") +
-          iconBtn("data-delete", full, "trash", "Delete (to trash)", " danger\" data-dir=\"" + (isDir ? "1" : "0")) +
+          iconLink(downloadHref, "download", "Download this file") +
+          (isDir ? "" : iconBtn("data-preview", full, "eye", "Show a preview of this file")) +
+          (isDir ? "" : iconBtn("data-meta", full, "file-text", "Open the metadata of this file: text, images, tables, chunks")) +
+          (isDir ? "" : iconBtn("data-recalc-index", full, "database", "Rebuild the search entries of this file now")) +
+          (isDir || !isConvertible(e.name) ? "" : iconBtn("data-recalc-conv", full, "refresh", "Convert this document to Markdown again")) +
+          iconBtn("data-rename", full, "edit", "Rename this item") +
+          iconBtn("data-move", full, "arrow-right", "Move this item to another folder") +
+          iconBtn("data-copy", full, "copy", "Copy this item to another place") +
+          iconBtn("data-delete", full, "trash", "Delete this item, it goes to the trash", " danger\" data-dir=\"" + (isDir ? "1" : "0")) +
         "</div></td></tr>";
     }
     tbodyEl.innerHTML = rows;
@@ -233,7 +233,7 @@
     fileModal.id = "exp-modal";
     fileModal.innerHTML =
       "<div class=\"modal lg\"><div class=\"modal-h\"><h3 id=\"exp-modal-title\"></h3>" +
-      "<button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" title=\"Close\">" + ico("x") + "</button></div>" +
+      "<button type=\"button\" class=\"btn icon sm ghost\" data-close aria-label=\"Close\" data-tip=\"Close this window\">" + ico("x") + "</button></div>" +
       "<div class=\"modal-b col\"><div class=\"row\" id=\"exp-modal-actions\"></div><div id=\"exp-modal-body\"></div></div></div>";
     document.body.appendChild(fileModal);
     fileBody = document.getElementById("exp-modal-body");
