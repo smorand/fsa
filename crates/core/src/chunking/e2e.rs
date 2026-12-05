@@ -2198,8 +2198,8 @@ async fn e2e_0101_032_a_set_equal_to_the_default_set() {
     assert_eq!(set_count(&sets_of(&env, "/essay.md").await), 1);
 }
 
-/// Converts `/report.pdf` through a stub document service; its companion is
-/// `/report.md`.
+/// Converts `/report.pdf` through a stub document service; the text is stored
+/// as metadata of `/report.pdf` (SPEC-0130).
 async fn convert(env: &Env, markdown: &str) {
     let s = &env.state;
     let converting = crate::state::AppState {
@@ -2213,25 +2213,24 @@ async fn convert(env: &Env, markdown: &str) {
         search: s.search.clone(),
     };
     let server = crate::mcp::server::McpServer::new(std::sync::Arc::new(converting), ALICE.into());
-    s.safety.record_read(ALICE, PROJ, "/report.md");
     let a = args(json!({"mount_id": PROJ, "path": "/report.pdf", "overwrite": true}));
     tool_json(server.fs_documentize(a).await).unwrap();
 }
 
-/// SPEC-0101/E2E-053: no automatic default set for a converted document; its
-/// companion gets one at once (FR-NEW-021).
+/// SPEC-0101/E2E-053 as changed by SPEC-0130: the converted text is indexed
+/// under the source path at once, never scheduled, so the converted document
+/// itself gets a default set cut from its metadata text (FR-NEW-021).
 #[tokio::test(start_paused = true)]
-async fn e2e_0101_053_no_automatic_default_set_for_a_converted_document() {
+async fn e2e_0101_053_a_converted_document_gets_its_default_set_at_once() {
     let env = env().await;
     put_bytes(&env, "/report.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n").await;
     convert(&env, "# Report\n\nThe yearly figures.\n").await;
-    // The companion is indexed at once, never scheduled.
+    // The conversion is indexed at once, never scheduled.
     tokio::task::yield_now().await;
     env.at(1).await;
-    let md = default_of(&env, "/report.md").await.expect("the companion has a default set");
-    assert_eq!(md["state"], "current");
-    env.at(15).await;
-    assert_eq!(sets_of(&env, "/report.pdf").await, json!({"sets": []}));
+    let d = default_of(&env, "/report.pdf").await.expect("the document has a default set");
+    assert_eq!(d["state"], "current");
+    assert!(list_sets(&env, ALICE, PROJ, "/report.md").await.is_err(), "no companion file");
 }
 
 /// SPEC-0101/E2E-060: a text without headings falls back to fixed.
@@ -2393,9 +2392,10 @@ async fn e2e_0101_136_a_rebuild_by_hand_converts_one_file_only() {
     assert!(env.finds("lighthouses", "/old2.md").await);
 }
 
-/// SPEC-0101/E2E-140: a non text file is not rebuilt automatically.
+/// SPEC-0101/E2E-140 as changed by SPEC-0130: a reconverted document cuts every
+/// set again from its new metadata text (FR-NEW-021), a hand made one included.
 #[tokio::test(start_paused = true)]
-async fn e2e_0101_140_a_non_text_file_is_not_rebuilt_automatically() {
+async fn e2e_0101_140_a_reconverted_document_cuts_its_sets_again() {
     let env = env().await;
     put_bytes(&env, "/report.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n").await;
     convert(&env, "# Report\n\nThe yearly figures.\n").await;
@@ -2408,10 +2408,9 @@ async fn e2e_0101_140_a_non_text_file_is_not_rebuilt_automatically() {
     convert(&env, "# Report\n\nThe new figures.\n").await;
     env.at(30).await;
     let v = sets_of(&env, "/report.pdf").await;
-    assert_eq!(v["sets"].as_array().unwrap().len(), 1, "{v}");
-    assert_eq!(v["sets"][0]["state"], "out_of_date");
-    assert_eq!(v["sets"][0]["built_at"], hand["built_at"]);
-    assert_eq!(all_chunks(&env, "/report.pdf", &id).await, before, "unchanged");
+    assert_eq!(v["sets"].as_array().unwrap().len(), 2, "{v}");
+    assert!(v["sets"].as_array().unwrap().iter().all(|s| s["state"] == "current"), "{v}");
+    assert_ne!(all_chunks(&env, "/report.pdf", &id).await, before, "cut from the new text");
     let jobs = env.jobs("/report.pdf").await;
     assert_eq!(jobs_states(&jobs).last().map(String::as_str), Some("done"), "{jobs:?}");
 }

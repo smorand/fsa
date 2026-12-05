@@ -8,10 +8,10 @@
 use crate::docs::DocService;
 use crate::docs::service::{Conversion, Manifest, PictureMeta, StubDocService};
 use crate::mcp::server::{
-    AppendArgs, ApplyPatchArgs, CopyArgs, DeleteArgs, DocumentizeArgs, EditArgs, ExportZipArgs,
-    ExtractArchiveArgs, ExtractTextArgs, GetProjectQuotaArgs, GitCommitArgs, ListImagesArgs,
-    ListTablesArgs, McpServer, MountOnlyArgs, MultiEditArgs, ReadArgs, SetProjectQuotaArgs,
-    WriteArgs, WriteBytesArgs, WriteDocxArgs,
+    AppendArgs, ApplyPatchArgs, CopyArgs, DeleteArgs, EditArgs, ExportZipArgs, ExtractArchiveArgs,
+    ExtractTextArgs, GetProjectQuotaArgs, GitCommitArgs, ListImagesArgs, ListTablesArgs, McpServer,
+    MountOnlyArgs, MultiEditArgs, ReadArgs, SetProjectQuotaArgs, WriteArgs, WriteBytesArgs,
+    WriteDocxArgs,
 };
 use crate::state::AppState;
 use crate::tools::admin::test_support::Fixture;
@@ -878,14 +878,6 @@ fn rest(w: &World, person: &str) -> (axum::Router, String) {
 
 // ── US-0017: conversion Markdown under the limit ────────────────────────────
 
-/// The refusal message of FR-NEW-001 alone, the shape a documentation outcome
-/// or `fs.documentize` carries (no `ERR_*` prefix: that lives in `code`).
-fn refusal_message(used: i64, requested: i64) -> String {
-    format!(
-        "project storage quota of 1 MB exceeded: {used} bytes used, {requested} bytes requested"
-    )
-}
-
 /// A conversion's Markdown of exactly `len` bytes, no image or table: the
 /// artifact set it captures is empty, so its only weight is its own text.
 fn plain_markdown(len: usize) -> String {
@@ -940,26 +932,8 @@ async fn upload_pdf(
     w.as_with_doc(person, Some(doc)).fs_write_bytes(Parameters(args)).await
 }
 
-/// SPEC-0020/E2E-018: an upload whose conversion sibling would exceed the
-/// limit is accepted, keeps the source, writes no Markdown, and reports the
-/// refusal as the documentation outcome (FR-NEW-014, FR-NEW-013).
-#[tokio::test]
-async fn spec_0020_e2e_018_a_refused_sibling_keeps_the_upload_and_reports_the_refusal() {
-    let w = World::shared().await;
-    let doc: Arc<dyn DocService> = Arc::new(StubDocService::ok(plain_markdown(20_000)));
-    let out = ok_json(upload_pdf(&w, MIA, "/d.pdf", 30_000, doc).await);
-    assert_eq!(
-        out["documentation"]["error"]["message"],
-        json!(refusal_message(1_030_000, 20_000)),
-        "got: {out}"
-    );
-    assert!(w.content("/d.pdf").await.is_some(), "the upload is kept");
-    assert!(w.content("/d.md").await.is_none(), "no markdown sibling");
-    assert_eq!(w.used().await, 1_030_000);
-}
-
 /// SPEC-0020/E2E-019: a conversion's pictures and tables stay out of the
-/// project delta, only the Markdown sibling counts (FR-NEW-002).
+/// project delta, nothing else counts: no Markdown sibling is written (SPEC-0130).
 #[tokio::test]
 async fn spec_0020_e2e_019_artifacts_are_not_counted_against_the_project() {
     let w = World::shared().await;
@@ -967,8 +941,9 @@ async fn spec_0020_e2e_019_artifacts_are_not_counted_against_the_project() {
     let doc: Arc<dyn DocService> =
         Arc::new(StubDocService::bundle(bundle_conversion(markdown, pics)));
     let out = ok_json(upload_pdf(&w, MIA, "/e.pdf", 10_000, doc).await);
-    assert_eq!(out["documentation"]["md_path"], json!("/e.md"), "got: {out}");
-    assert_eq!(w.used().await, 1_015_000);
+    assert_eq!(out["documentation"]["path"], json!("/e.pdf"), "got: {out}");
+    // SPEC-0130: the conversion is metadata, only the upload counts.
+    assert_eq!(w.used().await, 1_010_000);
     // The 4 images and 2 tables are kept as artifacts, out of the project
     // delta: 120 000 bytes of pictures plus 2 tables that never land in
     // usage (DEC-008).
@@ -976,17 +951,6 @@ async fn spec_0020_e2e_019_artifacts_are_not_counted_against_the_project() {
     assert_eq!(images["images"].as_array().unwrap().len(), 4, "got: {images}");
     let tables = w.list_tables(MIA, "/e.pdf").await;
     assert_eq!(tables["tables"].as_array().unwrap().len(), 2, "got: {tables}");
-}
-
-/// SPEC-0020/E2E-058: an upload and its Markdown sibling, both under the
-/// limit, are both accepted (FR-NEW-014).
-#[tokio::test]
-async fn spec_0020_e2e_058_an_upload_and_its_sibling_are_both_accepted() {
-    let w = World::shared().await;
-    let doc: Arc<dyn DocService> = Arc::new(StubDocService::ok(plain_markdown(5_000)));
-    let out = ok_json(upload_pdf(&w, MIA, "/f.pdf", 10_000, doc).await);
-    assert_eq!(out["documentation"]["md_path"], json!("/f.md"), "got: {out}");
-    assert_eq!(w.used().await, 1_015_000);
 }
 
 /// SPEC-0020/E2E-059: the source itself is refused before any conversion is
@@ -1000,58 +964,6 @@ async fn spec_0020_e2e_059_an_upload_over_the_limit_on_its_own_bytes_is_refused(
     assert!(w.content("/g.pdf").await.is_none());
     assert!(w.content("/g.md").await.is_none());
     assert_eq!(w.used().await, 1_000_000);
-}
-
-/// SPEC-0020/E2E-060: the upload and its sibling may together land exactly at
-/// the limit (FR-NEW-014, FR-NEW-005).
-#[tokio::test]
-async fn spec_0020_e2e_060_the_upload_and_its_sibling_may_land_exactly_at_the_limit() {
-    let w = World::shared().await;
-    let doc: Arc<dyn DocService> = Arc::new(StubDocService::ok(plain_markdown(8_576)));
-    let out = ok_json(upload_pdf(&w, MIA, "/h.pdf", 40_000, doc).await);
-    assert_eq!(out["documentation"]["md_path"], json!("/h.md"), "got: {out}");
-    assert_eq!(w.used().await, MB);
-}
-
-/// `fs.documentize` applies the same project check as the upload path, the
-/// refusal reported as the tool's own error (no source write to protect). A
-/// re-conversion over the limit, with an existing sibling and artifact set
-/// already in place, leaves both exactly as they were (FR-NEW-014,
-/// FR-NEW-002).
-#[tokio::test]
-async fn spec_0020_documentize_over_the_limit_is_refused_as_the_tool_error() {
-    let w = World::shared().await;
-    w.seed("/doc.pdf", 20_000).await;
-    assert_eq!(w.used().await, 1_020_000);
-
-    // A first, accepted conversion leaves a sibling and an artifact set in place.
-    let (first_markdown, first_pics) = markdown_with_pictures(5_000);
-    let first_doc: Arc<dyn DocService> =
-        Arc::new(StubDocService::bundle(bundle_conversion(first_markdown, first_pics)));
-    let args =
-        DocumentizeArgs { mount_id: ATLAS.into(), path: "/doc.pdf".into(), overwrite: false };
-    let out = ok_json(w.as_with_doc(MIA, Some(first_doc)).fs_documentize(Parameters(args)).await);
-    assert_eq!(out["md_path"], json!("/doc.md"), "got: {out}");
-    assert_eq!(w.used().await, 1_025_000);
-    let sibling_before = w.content("/doc.md").await.expect("the first sibling");
-    let images_before = w.list_images(MIA, "/doc.pdf").await;
-    let tables_before = w.list_tables(MIA, "/doc.pdf").await;
-
-    let doc: Arc<dyn DocService> = Arc::new(StubDocService::ok(plain_markdown(40_000)));
-    let args = DocumentizeArgs { mount_id: ATLAS.into(), path: "/doc.pdf".into(), overwrite: true };
-    let err = err_text(w.as_with_doc(MIA, Some(doc)).fs_documentize(Parameters(args)).await);
-    // The delta is checked against the sibling's own growth, 40 000 minus
-    // the 5 000 byte sibling already there (SPEC-0020 FR-NEW-014).
-    assert_eq!(
-        err,
-        format!("An error occurred invoking 'fs.documentize': {}", refusal(1_025_000, 35_000)),
-        "got: {err}"
-    );
-
-    assert_eq!(w.content("/doc.md").await, Some(sibling_before), "sibling bytes unchanged");
-    assert_eq!(w.list_images(MIA, "/doc.pdf").await, images_before, "images unchanged");
-    assert_eq!(w.list_tables(MIA, "/doc.pdf").await, tables_before, "tables unchanged");
-    assert_eq!(w.used().await, 1_025_000);
 }
 
 /// A conversion's Markdown table of one column, `header` then `cell`

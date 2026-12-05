@@ -2011,6 +2011,7 @@ mod tests {
             text_len: 4,
             report: "1 images, 0 tables".into(),
             note: None,
+            converted_sha: None,
             images: vec![one_image(&image_sha)],
             tables: Vec::new(),
             headings: vec![crate::storage::meta::NewDocHeading {
@@ -2095,6 +2096,7 @@ mod tests {
             text_len: 4,
             report: "1 images, 0 tables".into(),
             note: None,
+            converted_sha: None,
             images: vec![one_image(new_sha)],
             tables: Vec::new(),
             headings: Vec::new(),

@@ -595,11 +595,11 @@ One row per section in `server_setting`, JSON of the serde struct, secrets split
 * **Tracker** table `conversion_job` (`storage/admin.rs`, SQL in `settings/conversion_jobs.rs`): `pending`,
   `done`, `failed`, `superseded`. `claimed_by`/`claimed_at` make two servers never both fetch a result (a claim
   older than 10 minutes is taken over); `result_json` keeps the one `/result` answer (files base64) until the
-  companion is written. A new submission of a file supersedes its pending row in the same transaction.
+  result stays until the conversion is stored as metadata. A new submission of a file supersedes its pending row in the same transaction.
 * **Poller** `conversion_poller.rs`: `Poller::cycle(state, force)` is the unit (tests call it); `spawn` runs the
   loop from `app.rs`, woken by `wake()` (a process wide `Notify`) when a row is added, idle recheck every 60 s.
   The write goes through `fs_ops::rebuild_companion` with `JobCause::Manual` and a `ReadyService` that holds the
-  fetched `Conversion`: same no clobber rule, origin record, artifacts, and `index_companion`. Errors that are
+  fetched `Conversion`: same artifact set, no file (SPEC-0130), then `index_converted`. Errors that are
   `ERR_NO_CLOBBER` or `ERR_NOT_SUPPORTED` fail the row; others retry from the kept result up to 10 attempts.
 * **Status** `conversion_poller::status_report` backs `GET /api/fs/{mount}/conversion-status` and the file
   metadata section; superseded rows are never reported.

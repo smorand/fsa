@@ -155,9 +155,8 @@ straight into an LLM context.
 
 An external, stateless document to Markdown converter, in two interchangeable
 forms. It backs the `trigger_documentation_service` flag on byte uploads and the
-`fs.documentize` tool: the companion lands at the exact path `fs.extract_text`
-looks at (`toto.pptx` -> `toto.md`), so it is then served as a cache hit by the
-built-in extractor. **Off by default**, so no existing deployment changes.
+`fs.documentize` tool: the converted text is kept as metadata of the document
+(SPEC-0130, no `.md` file) and `fs.extract_text` answers from it. **Off by default**, so no existing deployment changes.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|

@@ -73,6 +73,13 @@ fn held_past_cap(held: u64) {
     assert!(held <= HELD_MAX, "the answer held {held} bytes, more than {HELD_MAX}");
 }
 
+/// What the conversion of `/docs/deck.pptx` stored: the text a `.md` companion
+/// used to hold before SPEC-0130, now read from the metadata.
+async fn read_md(f: &Fixture, md: &str) -> Option<Vec<u8>> {
+    let c = f.state.stores.client(MOUNT).await.unwrap();
+    crate::core::fs_ops::converted_text_beside(&c, md).await.map(String::into_bytes)
+}
+
 /// An executable `sh` script in `home` that first writes `started`, its pid and
 /// its working folder to `home/marker` (outside the sandbox), then runs `body`.
 /// A flood ends in `exec perl` so the flooding process is the one killed.
@@ -228,13 +235,12 @@ async fn e2e_0089_003_text_mode_conversion_within_the_limit() {
 
     let v = ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    assert_eq!(v["md_path"], json!("/docs/deck.md"));
-    assert_eq!(v["bytes_written"], json!(2000));
-    assert_eq!(v["overwritten"], json!(false));
-    let md = read(&f, "/docs/deck.md").await.unwrap();
+    assert_eq!(v["path"], json!("/docs/deck.pptx"));
+    assert_eq!(v["characters"], json!(2000));
+    let md = read_md(&f, "/docs/deck.md").await.unwrap();
     assert_eq!(md, [b"# Deck".as_slice(), &vec![b'd'; 1994]].concat());
     let log = f.state.safety.audit(OWNER, MOUNT);
-    let lines = log.iter().filter(|e| e.op == "doc_service" && e.path == "/docs/deck.md");
+    let lines = log.iter().filter(|e| e.op == "doc_service" && e.path == "/docs/deck.pptx");
     assert_eq!(lines.count(), 1, "{log:?}");
 }
 
@@ -251,7 +257,7 @@ async fn e2e_0089_033_text_answer_of_exactly_the_converter() {
 
     ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    let md = read(&f, "/docs/deck.md").await.unwrap();
+    let md = read_md(&f, "/docs/deck.md").await.unwrap();
     assert_eq!(md.len() as u64, CAP);
 }
 
@@ -478,22 +484,6 @@ async fn e2e_0089_048_not_a_member_converter_flood() {
     assert!(!exists(&f, "/docs/deck.md").await);
 }
 
-#[tokio::test]
-async fn e2e_0089_049_companion_exists_without_overwrite_co() {
-    let f = converter_fixture().await;
-    seed(&f, "/docs/deck.md", b"old").await;
-    let home = tempfile::tempdir().unwrap();
-    let svc = cli(&stand_in(home.path(), FLOOD), CAP, 120);
-
-    let v = ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await;
-
-    let Err(e) = v else { panic!("must be refused: {v:?}") };
-    assert_eq!(e.code, code::NO_CLOBBER);
-    assert_eq!(e.message, "'/docs/deck.md' exists (pass overwrite=true)");
-    assert_eq!(read(&f, "/docs/deck.md").await.as_deref(), Some(b"old".as_slice()));
-    assert!(marker(home.path()).is_none(), "the converter must never start");
-}
-
 /// The most the diagnostic output may be held at: the 8 192 byte tail plus one chunk.
 const DIAGNOSTIC_MAX: u64 = 73_728;
 /// The most the discarded standard output of bundle mode may be held at: one chunk.
@@ -561,8 +551,8 @@ async fn e2e_0089_sec_017_standard_output_flood_in_bundle_m() {
 
     let v = ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    assert_eq!(v["md_path"], json!("/docs/deck.md"));
-    assert_eq!(read(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
+    assert_eq!(v["path"], json!("/docs/deck.pptx"));
+    assert_eq!(read_md(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
     let held = held_one().bundle_stdout;
     assert!(
         held <= BUNDLE_STDOUT_MAX,
@@ -586,7 +576,7 @@ async fn e2e_0089_004_bundle_mode_conversion_within_the_lim() {
     ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
     assert_eq!(
-        read(&f, "/docs/deck.md").await.as_deref(),
+        read_md(&f, "/docs/deck.md").await.as_deref(),
         Some(b"# Deck\n\n![Chart](figures/f1.png)\n".as_slice())
     );
     let images = crate::tools::artifacts::list_images(&f.state, MOUNT, "/docs/deck.pptx", None)
@@ -612,7 +602,7 @@ async fn e2e_0089_037_bundle_of_exactly_the_converter_limit() {
 
     ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    assert_eq!(read(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
+    assert_eq!(read_md(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
 }
 
 #[tokio::test]
@@ -753,9 +743,9 @@ async fn e2e_0089_005_web_endpoint_conversion_within_the_li() {
 
     let v = ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    assert_eq!(v["md_path"], json!("/docs/deck.md"));
-    assert_eq!(v["bytes_written"], json!(6), "{v}");
-    assert_eq!(read(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
+    assert_eq!(v["path"], json!("/docs/deck.pptx"));
+    assert_eq!(v["characters"], json!(6), "{v}");
+    assert_eq!(read_md(&f, "/docs/deck.md").await.as_deref(), Some(b"# Deck".as_slice()));
 }
 
 #[tokio::test]
@@ -766,7 +756,7 @@ async fn e2e_0089_035_web_answer_of_exactly_the_converter_l() {
 
     ask(&f, &svc, OWNER, "/docs/deck.pptx", false).await.unwrap();
 
-    let md = read(&f, "/docs/deck.md").await.unwrap();
+    let md = read_md(&f, "/docs/deck.md").await.unwrap();
     assert_eq!(md.len() as u64, CAP);
 }
 

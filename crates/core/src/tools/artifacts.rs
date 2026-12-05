@@ -877,8 +877,7 @@ mod e2e {
         assert_eq!(out["artifacts_report"], "0 images, 1 tables");
         // Every key of today is unchanged (FR-NEW-030).
         assert_eq!(out["path"], "/t.pdf");
-        assert_eq!(out["md_path"], "/t.md");
-        assert_eq!(out["overwritten"], false);
+        assert!(out.get("md_path").is_none(), "no file is written");
         assert_eq!(
             tables(&server, "/t.pdf").await,
             json!({
@@ -939,13 +938,11 @@ mod e2e {
         let (f, server) = converting("/report.pdf", md, None).await;
         convert(&server, "/report.pdf").await;
         let client = f.state.stores.client(PROJECT).await.unwrap();
-        let reference = client.read_bytes("/report.md").await.unwrap();
+        let reference = read_md_bytes(&client, "/report.md").await;
         assert_eq!(reference, md.as_bytes());
 
-        let out =
-            ok_json(server.fs_documentize(Parameters(documentize_args("/report.pdf", true))).await);
-        assert_eq!(out["overwritten"], true);
-        assert_eq!(client.read_bytes("/report.md").await.unwrap(), reference);
+        ok_json(server.fs_documentize(Parameters(documentize_args("/report.pdf", true))).await);
+        assert_eq!(read_md_bytes(&client, "/report.md").await, reference);
     }
 
     /// SPEC-0019/E2E-021: a 200 000 byte conversion fits, the next 70 000 byte
@@ -953,7 +950,7 @@ mod e2e {
     #[tokio::test]
     async fn spec_0019_e2e_021_the_conversion_is_charged_to_the_session_quota() {
         // No table: the set is empty, sibling and conversion text 100 000 each.
-        let md = "z".repeat(100_000);
+        let md = "z".repeat(200_000);
         let (_f, server) = converting("/report.pdf", &md, Some(QUOTA)).await;
         let out = convert(&server, "/report.pdf").await;
         assert_eq!(out["artifacts_report"], "0 images, 0 tables");
@@ -1094,29 +1091,6 @@ mod e2e {
         assert_eq!(list["tables"][0]["columns"], 2);
     }
 
-    /// SPEC-0019/E2E-156: set 100 000, sibling 80 000 and conversion text
-    /// 80 000 bytes are charged together, so a 10 000 byte write is refused
-    /// (FR-NEW-013, DEC-005).
-    #[tokio::test]
-    async fn spec_0019_e2e_156_set_sibling_and_text_are_charged_together() {
-        // One table: CSV `h\n<cell>` and Markdown `| h |\n| --- |\n| <cell> |`
-        // weigh 2 x 49 990 + 20 = 100 000 bytes.
-        let table = format!("| h |\n| --- |\n| {} |", "x".repeat(49_990));
-        let md = format!("{table}\n\n{}", "y".repeat(80_000 - table.len() - 2));
-        assert_eq!(md.len(), 80_000);
-        let (_f, server) = converting("/t.pdf", &md, Some(QUOTA)).await;
-        assert_eq!(convert(&server, "/t.pdf").await["artifacts_report"], "0 images, 1 tables");
-
-        let err = err_text(
-            server.fs_write_bytes(Parameters(write_args("/n.txt", &[b'n'; 10_000], false))).await,
-        );
-        assert!(err.contains("session write quota of 262144 bytes exceeded"), "got: {err}");
-        // Exactly 260 000 were charged: what remains still fits.
-        ok_json(
-            server.fs_write_bytes(Parameters(write_args("/m.txt", &[b'm'; 2_144], false))).await,
-        );
-    }
-
     /// FR-NEW-013 on the converter path: a re-conversion over the quota is
     /// refused, charges nothing, and keeps the previous sibling and set.
     #[tokio::test]
@@ -1125,7 +1099,7 @@ mod e2e {
         let (f, server) = converting("/t.pdf", md, Some(QUOTA)).await;
         convert(&server, "/t.pdf").await;
         let client = f.state.stores.client(PROJECT).await.unwrap();
-        let sibling = client.read_bytes("/t.md").await.unwrap();
+        let sibling = read_md_bytes(&client, "/t.md").await;
         let set = tables(&server, "/t.pdf").await;
         // Leave 10 bytes: less than the sibling alone.
         let used = f.state.safety.bytes_written(ALICE, PROJECT);
@@ -1135,7 +1109,7 @@ mod e2e {
             err_text(server.fs_documentize(Parameters(documentize_args("/t.pdf", true))).await);
         assert!(err.contains("session write quota of 262144 bytes exceeded"), "got: {err}");
         assert_eq!(f.state.safety.bytes_written(ALICE, PROJECT), QUOTA - 10);
-        assert_eq!(client.read_bytes("/t.md").await.unwrap(), sibling);
+        assert_eq!(read_md_bytes(&client, "/t.md").await, sibling);
         assert_eq!(tables(&server, "/t.pdf").await, set);
         // Nothing was charged: the 10 remaining bytes still fit.
         ok_json(server.fs_write_bytes(Parameters(write_args("/n.txt", &[b'n'; 10], false))).await);
@@ -1174,7 +1148,7 @@ mod e2e {
         );
         assert_eq!(
             out["documentation"],
-            json!({"md_path": "/deck.md", "bytes_written": 14, "artifacts_report": "0 images, 1 tables"})
+            json!({"path": "/deck.pdf", "characters": 14, "artifacts_report": "0 images, 1 tables"})
         );
         assert_eq!(tables(&server, "/deck.pdf").await["tables"][0]["rows"], 0);
     }
@@ -2430,7 +2404,7 @@ mod e2e {
     async fn spec_0019_e2e_012_017_a_documented_upload_over_the_quota_charges_the_source_only() {
         let (f, _) = setup(Some(QUOTA)).await;
         // Sibling 50 000 and conversion text 50 000: 100 000 together.
-        let server = with_doc(&f, Some(Arc::new(StubDocService::ok("z".repeat(50_000)))));
+        let server = with_doc(&f, Some(Arc::new(StubDocService::ok("z".repeat(100_000)))));
         let source = vec![b'p'; 200_000];
 
         // E2E-012.
@@ -2512,7 +2486,6 @@ mod e2e {
         let (_f, server) = converting_bundle("/fresh.pdf", conversion).await;
         let out = convert(&server, "/fresh.pdf").await;
         assert_eq!(out["artifacts_report"], "1 images, 0 tables");
-        assert_eq!(out["overwritten"], false);
         assert_eq!(image_ids(&images(&server, "/fresh.pdf", None).await), vec!["image-1"]);
     }
 
@@ -2555,13 +2528,9 @@ mod e2e {
         let (_f, _server, out) = report_with_images().await;
         let mut keys: Vec<&String> = out.as_object().unwrap().keys().collect();
         keys.sort();
-        assert_eq!(
-            keys,
-            vec!["artifacts_report", "bytes_written", "md_path", "overwritten", "path"],
-            "got: {out}"
-        );
+        assert_eq!(keys, vec!["artifacts_report", "characters", "path"], "got: {out}");
         assert_eq!(out["path"], "/report.pdf");
-        assert_eq!(out["md_path"], "/report.md");
+        assert_eq!(out["path"], "/report.pdf");
         assert_eq!(out["artifacts_report"], "2 images, 2 tables");
     }
 
@@ -2575,7 +2544,7 @@ mod e2e {
             server.fs_write_bytes(Parameters(write_args("/report.pdf", b"%PDF-1.4", true))).await,
         );
         let doc = &out["documentation"];
-        assert_eq!(doc["md_path"], "/report.md");
+        assert_eq!(doc["path"], "/report.pdf");
         assert_eq!(doc["artifacts_report"], "2 images, 2 tables");
         assert_eq!(
             image_ids(&images(&server, "/report.pdf", None).await),
@@ -2773,8 +2742,6 @@ mod e2e {
     #[tokio::test]
     async fn spec_0019_e2e_059_an_overwritten_source_has_no_view() {
         let (f, server, _) = report_with_images().await;
-        let client = f.state.stores.client(PROJECT).await.unwrap();
-        client.delete_file("/report.md").await.unwrap();
         put(&f, "/report.pdf", b"%PDF-1.4 rewritten").await;
         let err = view_err(&server, "/report.pdf", None).await;
         assert!(err.contains("No artifacts: document not extracted"), "got: {err}");
@@ -2849,12 +2816,12 @@ mod e2e {
     async fn spec_0019_e2e_068_views_leave_the_sibling_unchanged() {
         let (f, server, _) = report_with_images().await;
         let client = f.state.stores.client(PROJECT).await.unwrap();
-        let before = client.read_text("/report.md").await.unwrap();
+        let before = read_md_text(&client, "/report.md").await;
         for mode in ["markdown", "csv-reference", "both"] {
             view(&server, "/report.pdf", true, Some(mode)).await;
             view(&server, "/report.pdf", false, Some(mode)).await;
         }
-        assert_eq!(client.read_text("/report.md").await.unwrap(), before);
+        assert_eq!(read_md_text(&client, "/report.md").await, before);
     }
 
     /// SPEC-0019/E2E-116: a text extraction with refresh replaces the set with
@@ -2871,7 +2838,7 @@ mod e2e {
         let out = ok_json(server.fs_extract_text(Parameters(args)).await);
         assert_eq!(out["artifacts_report"], "0 images, 0 tables");
         let client = f.state.stores.client(PROJECT).await.unwrap();
-        let sibling = client.read_text("/report.md").await.unwrap();
+        let sibling = read_md_text(&client, "/report.md").await;
         assert!(!sibling.is_empty());
         assert_eq!(view(&server, "/report.pdf", true, Some("markdown")).await, sibling);
     }
@@ -2999,9 +2966,7 @@ mod e2e {
     /// built from the conversion text, in `csv-reference` mode (FR-NEW-009).
     #[tokio::test]
     async fn spec_0019_e2e_066_a_deleted_sibling_is_ignored() {
-        let (f, server, _) = report_with_images().await;
-        let client = f.state.stores.client(PROJECT).await.unwrap();
-        client.delete_file("/report.md").await.unwrap();
+        let (_f, server, _) = report_with_images().await;
         let text = view(&server, "/report.pdf", true, Some("csv-reference")).await;
         assert!(text.contains("[Table table-1: Q1 sales (CSV)]"), "got: {text}");
     }
@@ -3279,11 +3244,30 @@ mod e2e {
         );
         assert_eq!(ids(&tables(server, "/report.pdf").await), vec!["table-1", "table-2"]);
         let client = f.state.stores.client(PROJECT).await.unwrap();
-        assert_eq!(client.read_text("/report.md").await.unwrap(), sibling);
+        assert_eq!(read_md_text(&client, "/report.md").await, sibling);
     }
 
+    /// The text a `.md` sibling held before SPEC-0130, read from the stored
+    /// conversion of the document it was named after.
+    async fn read_md_bytes(client: &crate::storage::VolumeClient, md: &str) -> Vec<u8> {
+        match crate::core::fs_ops::converted_text_beside(client, md).await {
+            Some(text) => text.into_bytes(),
+            None => client.read_bytes(md).await.unwrap(),
+        }
+    }
+
+    async fn read_md_text(client: &crate::storage::VolumeClient, md: &str) -> String {
+        match crate::core::fs_ops::converted_text_beside(client, md).await {
+            Some(text) => text,
+            None => client.read_text(md).await.unwrap(),
+        }
+    }
+
+    /// What the `.md` sibling held before SPEC-0130: the stored conversion text
+    /// of `/report.pdf`, now read from the metadata (no file exists).
     async fn sibling(f: &Fixture) -> String {
-        f.state.stores.client(PROJECT).await.unwrap().read_text("/report.md").await.unwrap()
+        let client = f.state.stores.client(PROJECT).await.unwrap();
+        crate::core::fs_ops::stored_text(&client, "/report.pdf").await.unwrap()
     }
 
     /// SPEC-0019/E2E-072: an unreachable converter fails the re-conversion with
@@ -3300,20 +3284,6 @@ mod e2e {
             server.fs_documentize(Parameters(documentize_args("/report.pdf", true))).await,
         );
         assert!(err.contains(message), "got: {err}");
-        report_unchanged(&f, &server, &before).await;
-    }
-
-    /// SPEC-0019/E2E-073: a convert action without overwrite is refused
-    /// verbatim and keeps the former images (FR-NEW-027).
-    #[tokio::test]
-    async fn spec_0019_e2e_073_convert_without_overwrite_keeps_the_set() {
-        let (f, _, _) = report_with_images().await;
-        let before = sibling(&f).await;
-        let server = bundling(&f, report_pictures(&["A", "B", "C"]));
-        let err = err_text(
-            server.fs_documentize(Parameters(documentize_args("/report.pdf", false))).await,
-        );
-        assert!(err.contains("'/report.md' exists (pass overwrite=true)"), "got: {err}");
         report_unchanged(&f, &server, &before).await;
     }
 
@@ -3625,21 +3595,6 @@ mod e2e {
         no_artifacts(&server, "/report.pdf").await;
     }
 
-    /// SPEC-0019/E2E-085: a re-conversion keeps its full charge, the former
-    /// set's bytes are not given back (FR-NEW-013).
-    #[tokio::test]
-    async fn spec_0019_e2e_085_a_reconversion_gives_no_quota_back() {
-        let (f, _) = report_with_quota(QUOTA).await;
-        leave(&f, QUOTA, 60_000);
-        let server = bundling(&f, heavy());
-        let out = reconvert(&server, "/report.pdf").await;
-        assert_eq!(out["artifacts_report"], "0 images, 0 tables");
-        let err = err_text(
-            server.fs_write_bytes(Parameters(write_args("/w.txt", &[b'w'; 20_000], false))).await,
-        );
-        assert!(err.contains("session write quota of 262144 bytes exceeded"), "got: {err}");
-    }
-
     /// SPEC-0019/E2E-107: with the converter removed the convert action is
     /// refused and the set is kept (FR-NEW-029, FR-NEW-010).
     #[tokio::test]
@@ -3844,7 +3799,6 @@ mod e2e {
             with_sizes: true,
         };
         ok_json(server.fs_list_dir(Parameters(list)).await);
-        read(&server, "/report.md").await;
         report_ids(&images(&server, "/report.pdf", None).await);
     }
 
@@ -3967,15 +3921,6 @@ mod e2e {
         move_to(&server, "/q1", "/archive").await;
         report_ids(&images(&server, "/archive/report.pdf", None).await);
         drop(f);
-    }
-
-    /// SPEC-0019/E2E-096: rewriting the sibling leaves the document and its
-    /// artifacts alone (FR-NEW-011, FR-NEW-022).
-    #[tokio::test]
-    async fn spec_0019_e2e_096_rewriting_the_sibling_keeps_the_artifacts() {
-        let (_f, server, _) = report_with_images().await;
-        overwrite_as(&server, "/report.md", b"edited\n").await;
-        report_ids(&images(&server, "/report.pdf", None).await);
     }
 
     /// SPEC-0019/E2E-097, rewritten by SPEC-0105 DEC-014 (FR-MOD-001): a move
@@ -4238,11 +4183,11 @@ mod e2e {
             .collect();
         let mut sorted = names.clone();
         sorted.sort();
-        assert_eq!(sorted, vec!["report.md", "report.pdf"], "folder listing: {names:?}");
+        assert_eq!(sorted, vec!["report.pdf"], "folder listing: {names:?}");
 
         let mut tree_names = committed_tree_entries(&git, &sha).await;
         tree_names.sort();
-        assert_eq!(tree_names, vec!["report.md", "report.pdf"], "pushed history: {tree_names:?}");
+        assert_eq!(tree_names, vec!["report.pdf"], "pushed history: {tree_names:?}");
     }
 
     /// SPEC-0019/E2E-022: a file name search and a content search both skip
@@ -4266,7 +4211,7 @@ mod e2e {
             .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
             .unwrap_or_default();
         matches.sort();
-        assert_eq!(matches, vec!["/report.md", "/report.pdf"], "glob: {matches:?}");
+        assert_eq!(matches, vec!["/report.pdf"], "glob: {matches:?}");
 
         let out = ok_json(
             server
@@ -4290,7 +4235,8 @@ mod e2e {
             .iter()
             .map(|v| v.as_str().unwrap().to_string())
             .collect();
-        assert_eq!(files, vec!["/report.md"], "content search: {files:?}");
+        // SPEC-0130 FR-5: fs.grep stays file only, the converted text is not a file.
+        assert!(files.is_empty(), "content search: {files:?}");
     }
 
     /// SPEC-0019/E2E-023: a project export zip holds `report.pdf` and
@@ -4315,7 +4261,7 @@ mod e2e {
             .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
             .collect();
         names.sort();
-        assert_eq!(names, vec!["report.md", "report.pdf"], "export zip: {names:?}");
+        assert_eq!(names, vec!["report.pdf"], "export zip: {names:?}");
     }
 
     /// SPEC-0019/E2E-098: the trash listing after deleting the document shows

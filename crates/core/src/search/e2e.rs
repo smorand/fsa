@@ -1394,10 +1394,11 @@ mod scenarios {
         await_chunk_contains(h, mode, "kudu", "/keep.md", "original").await;
     }
 
-    // ── the Markdown companion ─────────────────────────────────────────
+    // ── the converted text (SPEC-0130: metadata, no companion file) ─────
 
-    /// `fs.documentize` writes a companion `.md` that no write hook covers. It is
-    /// text in the volume, so it must be findable BY ITS CONTENT.
+    /// `fs.documentize` stores the converted text as metadata of the source,
+    /// which no write hook covers. It must be findable BY ITS CONTENT, and the
+    /// result names the SOURCE document, never a `.md` (FR-3, FR-9).
     pub async fn the_markdown_companion_is_indexed(h: &E2eHarness, mode: &str) {
         h.set_mode(MOUNT, mode).await.expect("set_index_mode must succeed");
         seed_binary_document(h, "/docs/deck.pptx").await;
@@ -1406,9 +1407,10 @@ mod scenarios {
             .call("fs.documentize", json!({"mount_id": MOUNT, "path": "/docs/deck.pptx"}))
             .await
             .expect("fs.documentize must succeed");
-        assert_eq!(out["md_path"], "/docs/deck.md", "the companion path moved: {out}");
+        assert_eq!(out["path"], "/docs/deck.pptx", "{out}");
+        assert!(out.get("md_path").is_none(), "no companion file any more: {out}");
 
-        await_chunk_contains(h, mode, "ocelot", "/docs/deck.md", "ocelot").await;
+        await_chunk_contains(h, mode, "ocelot", "/docs/deck.pptx", "ocelot").await;
     }
 
     /// The same companion through the REST door.
@@ -1419,13 +1421,14 @@ mod scenarios {
         let (status, body) =
             h.rest_post(MOUNT, "documentize", json!({"path": "/docs/report.pdf"}), PERSON).await;
         assert_eq!(status, axum::http::StatusCode::OK, "REST documentize failed: {body}");
-        assert_eq!(body["md_path"], "/docs/report.md", "the companion path moved: {body}");
+        assert_eq!(body["path"], "/docs/report.pdf", "{body}");
+        assert!(body.get("md_path").is_none(), "no companion file any more: {body}");
 
-        await_chunk_contains(h, mode, "ocelot", "/docs/report.md", "ocelot").await;
+        await_chunk_contains(h, mode, "ocelot", "/docs/report.pdf", "ocelot").await;
     }
 
-    /// A documented upload writes two files: the source and its companion. Both
-    /// are text here, so both must be searchable.
+    /// A documented upload stores one file, the source, indexed from its
+    /// converted text under the source path.
     pub async fn a_documented_upload_indexes_source_and_companion(h: &E2eHarness, mode: &str) {
         h.set_mode(MOUNT, mode).await.expect("set_index_mode must succeed");
 
@@ -1433,11 +1436,10 @@ mod scenarios {
             .rest_upload_documented(MOUNT, "/", "talk.pptx", "source text about the bongo", PERSON)
             .await;
         assert_eq!(status, axum::http::StatusCode::OK, "REST documented upload failed: {body}");
-        assert_eq!(body["documentation"][0]["md_path"], "/talk.md", "no companion in {body}");
+        assert_eq!(body["documentation"][0]["path"], "/talk.pptx", "{body}");
 
-        h.await_chunks(MOUNT, 2).await;
-        await_chunk_contains(h, mode, "bongo", "/talk.pptx", "bongo").await;
-        await_chunk_contains(h, mode, "ocelot", "/talk.md", "ocelot").await;
+        h.await_chunks(MOUNT, 1).await;
+        await_chunk_contains(h, mode, "ocelot", "/talk.pptx", "ocelot").await;
     }
 
     /// Store a file the document service accepts, without going through a write

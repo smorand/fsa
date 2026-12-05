@@ -1345,6 +1345,13 @@ impl Fx {
 
     async fn read_in(&self, project: &str, path: &str) -> Option<String> {
         let client = self.state.stores.client(project).await.unwrap();
+        // SPEC-0130: a conversion writes no `.md`, so the former companion path
+        // reads the stored conversion of its document.
+        if path.ends_with(".md")
+            && let Some(text) = crate::core::fs_ops::converted_text_beside(&client, path).await
+        {
+            return Some(text);
+        }
         client.read_text(path).await.ok()
     }
 
@@ -1382,7 +1389,7 @@ async fn e2e_0106_009_the_project_converter_wins_over_the_default() {
     fx.set_default_converter_as(ALICE, &a).await.unwrap();
     fx.set_project_converter_as(ALICE, "proj", &b).await.unwrap();
     let out = fx.bob_writes_report(false).await.unwrap();
-    assert_eq!(out["documentation"]["md_path"], "/report.md", "{out}");
+    assert!(out["documentation"]["characters"].is_number(), "{out}");
     assert_eq!(fx.read_proj("/report.md").await.unwrap().trim(), "# From B");
 }
 
@@ -1394,7 +1401,7 @@ async fn e2e_0106_010_the_default_converter_applies_without_a_project_converter(
     let a = fx.stand_in_converter("Pandoc local", "A").await;
     fx.set_default_converter_as(ALICE, &a).await.unwrap();
     let out = fx.bob_writes_report(false).await.unwrap();
-    assert_eq!(out["documentation"]["md_path"], "/report.md", "{out}");
+    assert!(out["documentation"]["characters"].is_number(), "{out}");
     assert_eq!(fx.read_proj("/report.md").await.unwrap().trim(), "# From A");
 }
 

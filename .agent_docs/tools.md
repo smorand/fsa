@@ -46,8 +46,8 @@ unified diff of the change. Overwriting without `overwrite=true` is
 `base64` is the standard alphabet with padding, the one `fs.read_bytes` returns,
 and anything else is `ERR_INVALID_ARGUMENT`. With
 `trigger_documentation_service` the file is also converted to Markdown by the
-configured `doc_service` and the companion stored beside it (`deck.pptx` ->
-`deck.md`): `documentation` is then `{md_path, bytes_written}`, or
+configured `doc_service` and the result kept as metadata of the document, no
+`.md` file (SPEC-0130): `documentation` is then `{path, characters, artifacts_report}`, or
 `{error: {code, message}}` when the conversion failed, and `null` when the flag
 was off. Eligibility (PowerPoint, Word, PDF, audio, video) and the size cap are
 checked **before anything is written**, so a flag on a `.txt` is
@@ -499,13 +499,12 @@ Rules (2026-10-10, SPEC-0019):
 |---|---|---|---|---|---|
 | `fs.extract_text` | document to Markdown, stored as a companion `.md` | `path`, `max_chars:int=200000`, `preview_chars:int=4000`, `ocr:bool=true`, `refresh:bool=false` | `path`, `md_path`, `format`, `chars`, `cached`, `preview` (+ `note` on a PDF, see SPEC-0094 below) | !D,!RO,I,OW | member |
 | `fs.write_docx` | render Markdown into a `.docx` | `path`, `markdown`, `title=null`, `overwrite:bool=false` | `path`, `bytes_written`, `overwritten` | D,!RO,!I,!OW | member |
-| `fs.documentize` | convert a stored document through the external `doc_service` | `path`, `overwrite:bool=false` | `path`, `md_path`, `bytes_written`, `overwritten` | !D,!RO,I,OW | member |
+| `fs.documentize` | convert a stored document through the external `doc_service` | `path`, `overwrite:bool=false` (ignored) | `path`, `characters`, `artifacts_report` | !D,!RO,I,OW | member |
 
 `fs.documentize` is the retry surface of the document service: it reads the file
-already in the volume, converts it and writes the companion at the same path
-`fs.extract_text` uses, so the built-in extractor then answers `cached: true`.
-Unlike an upload it honours the caller's `overwrite`, so an existing companion is
-`ERR_NO_CLOBBER`. It answers `ERR_NOT_SUPPORTED` when `doc_service` is disabled or
+already in the volume, converts it and keeps text, images, tables and headings as
+metadata (SPEC-0130, no file), so `fs.extract_text` then answers `cached: true` from the
+metadata. There is no file to clobber: `overwrite` is accepted and ignored. It answers `ERR_NOT_SUPPORTED` when `doc_service` is disabled or
 the extension is not eligible, and `ERR_NOT_FOUND` when the path is not a file.
 (2026-10-19, SPEC-0041 US-0049.) A `.docx`/`.xlsx`/`.xlsm`/`.pptx`/`.pptm`/`.potx`/`.ppsx`
 whose parts disagree with its directory (`zip_check::ooxml_header_inconsistency`, keyed on

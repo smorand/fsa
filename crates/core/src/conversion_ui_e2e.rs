@@ -210,12 +210,12 @@ async fn e2e_0127_128_the_application_poller_finishes_a_job_by_itself() {
     fake.set_state("job0001", "Completed", None);
     let vol = state.stores.client("docs").await.unwrap();
     for _ in 0..100 {
-        if vol.exists("/a.md").await.unwrap() {
+        if crate::core::fs_ops::converted_text(&vol, "/a.pdf").await.unwrap().is_some() {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    panic!("the poller of the application never wrote the companion");
+    panic!("the poller of the application never stored the conversion");
 }
 
 // ── the browser side ────────────────────────────────────────────────────────

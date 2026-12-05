@@ -477,15 +477,15 @@ async fn spec_0047_e2e_031_history_exports_and_artifacts_are_not_counted() {
         trigger_documentation_service: true,
     };
     ok_json(w.as_with_doc(OLIVIA, doc).fs_write_bytes(Parameters(upload)).await);
-    // Only project files are listed: the pdf, its markdown, the text file.
+    // Only project files are listed: the pdf and the text file (SPEC-0130: the
+    // conversion writes no markdown).
     let mid = ok_json(w.read(OLIVIA, ATLAS, None).await);
     let paths: Vec<&str> =
         mid["entries"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
-    assert_eq!(mid["file_count"], 3, "got: {mid}");
+    assert_eq!(mid["file_count"], 2, "got: {mid}");
     assert!(paths.iter().all(|p| !p.contains("figures")), "got: {paths:?}");
-    // Remove the conversion's two files for good: the artifacts stay behind.
+    // Remove the converted file for good: the artifacts stay behind.
     w.delete(OLIVIA, "/e.pdf", false).await;
-    w.delete(OLIVIA, "/e.md", false).await;
     let out = ok_json(w.read(OLIVIA, ATLAS, None).await);
     assert_eq!(out["file_count"], 1);
     assert_eq!(out["used_bytes"], 10_000);

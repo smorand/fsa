@@ -688,7 +688,7 @@ pub async fn prepare_extraction(
     }))
 }
 
-fn doc_payload(
+pub(crate) fn doc_payload(
     source: &str,
     md_path: Option<&str>,
     fmt: &str,

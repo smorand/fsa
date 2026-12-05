@@ -322,7 +322,7 @@ fs.delete_chunk_set
   required: ['mount_id', 'path', 'set_id']
   annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 fs.documentize
-  desc: Generate the Markdown companion of a stored document.
+  desc: Convert a stored document through the document service and keep its text, images, tables and headings as metadata, no file is written. Returns path and characters.
   params: mount_id:string, path:string, overwrite:boolean=false
   required: ['mount_id', 'path']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=true
@@ -943,11 +943,11 @@ search.status
 
 === EXACT RETURN SHAPES (the contract this server keeps; sample values are illustrative) ===
 fs.write: {"path": "/a.txt", "bytes_written": 12, "overwritten": false, "diff": ""}
-fs.write_bytes: {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": {"md_path": "/deck.md", "bytes_written": 517, "artifacts_report": "0 images, 1 tables"}}
+fs.write_bytes: {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": {"path": "/deck.pptx", "characters": 517, "artifacts_report": "0 images, 1 tables"}}
 fs.write_bytes(flag off): {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": null}
 fs.write_bytes(conversion failed): {"path": "/deck.pptx", "bytes_written": 20480, "overwritten": false, "documentation": {"error": {"code": "ERR_INTERNAL_ERROR", "message": "document service exited with exit code 1: ..."}}}
-fs.documentize: {"path": "/report.pdf", "md_path": "/report.md", "bytes_written": 517, "overwritten": false, "artifacts_report": "0 images, 2 tables\ntable-2: malformed table"}
-fs.documentize (async doco converter, SPEC-0127): {"path": "/report.pdf", "status": "converting", "job_id": "cj-0123456789abcdef", "service_job_id": "<doco job id>"}; fs.write_bytes carries the same three keys, without path, under "documentation"; the companion is written when the job ends, `GET /api/fs/{mount}/conversion-status` reports it
+fs.documentize: {"path": "/report.pdf", "characters": 517, "artifacts_report": "0 images, 2 tables\ntable-2: malformed table"}
+fs.documentize (async doco converter, SPEC-0127): {"path": "/report.pdf", "status": "converting", "job_id": "cj-0123456789abcdef", "service_job_id": "<doco job id>"}; fs.write_bytes carries the same keys under "documentation"; the conversion is stored as metadata when the job ends, `GET /api/fs/{mount}/conversion-status` reports it
 fs.read: {"content": "1\thello\n2\tworld", "total_lines": 2, "truncated": false, "next_offset": null}
 fs.read_bytes: {"base64": "aGVsbG8Kd29ybGQK", "mime_type": "text/plain", "length": 12}
 fs.read_lines: {"content": "1\thello\n2\tworld", "total_lines": 2}
@@ -993,7 +993,7 @@ fs.get_chunk: {"chunks": [{"number": 5, "unit": 4, "heading_path": ["Guide", "Us
 fs.create_chunk_set: {"set_id": "set-5e6f7a8b", "strategy": "fixed", "settings": {"overlap_tokens": 200, "size_tokens": 1000}, "default": false, "chunk_count": 4, "token_count": 3600, "state": "current", "built_at": "2026-11-20T10:05:00Z"}
 fs.delete_chunk_set: {"deleted": true}
 fs.list_derived_jobs: {"jobs": [{"job_id": "<uuid>", "path": "/notes.md", "kind": "search_index", "state": "waiting", "cause": "change", "created_at": "2026-11-20T10:01:10Z", "seconds_left": 12}, {"job_id": "<uuid>", "path": "/a.md", "kind": "search_index", "state": "failed", "cause": "change", "created_at": "2026-11-20T10:00:00Z", "ended_at": "2026-11-20T10:00:31Z", "reason": "embedding service unreachable"}]}
-fs.recalculate: {"job_id": "<uuid>", "path": "/notes.md", "kind": "search_index", "state": "running", "cause": "manual", "created_at": "2026-11-20T10:01:10Z"} (kind "chunks" adds "set_id": "set-1a2b3c4d"; kind "conversion" rebuilds the companion Markdown, images and tables of a converted document, its path is the source)
+fs.recalculate: {"job_id": "<uuid>", "path": "/notes.md", "kind": "search_index", "state": "running", "cause": "manual", "created_at": "2026-11-20T10:01:10Z"} (kind "chunks" adds "set_id": "set-1a2b3c4d"; kind "conversion" rebuilds the converted text, images and tables of a converted document, its path is the source)
 fs.audit_log: {"entries": [{"timestamp": "<volatile>", "op": "edit", "path": "/a.txt", "detail": ""}, {"timestamp": "<volatile>", "op": "write", "path": "/dup.txt", "detail": "11 bytes"}, {"timestamp": "<volatile>", "op": "edit", "path": "/dup.txt", "detail": ""}, {"timestamp": "<volatile>", "op": "append", "path
 admin.list_projects: {"projects": [{"project_id": "parity-probe", "owner": "admin@example.com", "created_at": "<volatile>", "index_mode": "none", "is_owner": true}]}
 admin.list_all_projects: {"projects": [{"project_id": "docling-scripts", "owner": "seb.morand@gmail.com", "created_at": "<volatile>", "index_mode": "none"}, {"project_id": "fsa", "owner": "user", "created_at": "<volatile>", "index_mode": "none"}, {"project_id": "parity-probe", "owner": "admin@example.com", "created_at": "<volatile>", "index_mode": "none"}]}

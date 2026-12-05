@@ -223,10 +223,11 @@ because libgit2 needs a real working directory.
 
 ## Document as a service
 
-An upload can carry its own Markdown companion. Set `trigger_documentation_service` on a
+An upload can be converted on the way in. Set `trigger_documentation_service` on a
 byte upload and the file is stored **and** converted by an external, stateless document
-service, the result landing beside the source at the exact path `fs.extract_text` reads
-(`toto.pptx` -> `toto.md`), so the built-in extractor then serves it as a cache hit.
+service. The converted text, pictures, tables and headings are kept as metadata of the
+document: no `.md` file is written next to it. `fs.extract_text` answers from that text,
+and search finds the document by its own path.
 PowerPoint, Word, PDF, audio and video only. The feature is **off by default**:
 
 ```yaml
@@ -575,21 +576,18 @@ is the default set), kind `conversion` the converted version of a source documen
 
 #### A converted document follows its source (SPEC-0113)
 
-`fs.documentize` and an upload with the conversion flag leave a Markdown companion (`/a.pdf` gives
-`/a.md`), its images, its tables and its headings. Each conversion now records its **origin** on the
-companion (which source, the sha256 of the source and of the companion written). When the source is
-written again, a `conversion` job is queued like any rebuild and runs after the settle delay: the
-document is converted again by the project converter and the companion, images and tables are
-replaced. A companion written by hand, or edited since its conversion, or from before this version
-(no record) is **manual** and is never overwritten: a recalculation ends `failed` with the reason
-`'/a.md' was not made by conversion or was edited since, left untouched`. `/a.pdf` and `/a.docx`
-share `/a.md`: only the source that converted last triggers a rebuild. The conversion is charged as an
-upload is (project quota under the same admission lock; a refusal writes nothing and fails the job
-with the quota message); a failing converter fails the job and keeps the old companion; a source that
-changes while the conversion runs discards its result. `fs.documentize` or an upload with the flag
-during the delay cancels the waiting job; a source with the same bytes as the companion was made from
-never calls the converter; a moved or trashed source gets no new rebuild. Ask it by hand with
-`fs.recalculate` kind `conversion` (it always converts). It needs search enabled (the scheduler), not
+`fs.documentize` and an upload with the conversion flag keep the converted text, its images, its
+tables and its headings as metadata of the document (SPEC-0130: no `/a.md` is written; `fs.grep` and
+`fs.read` do not see the text, `fs.extract_text`, `search.*` and the File metadata screen do). When the
+source is written again, a `conversion` job is queued like any rebuild and runs after the settle delay:
+the document is converted again by the project converter and the metadata is replaced. A source written
+again with the very bytes it was converted from never calls the converter. The conversion weighs the
+session write budget once and never the project quota (a failing converter fails the job and keeps
+the former metadata until replaced; a source that changes while the conversion runs discards its result).
+`fs.documentize` or an upload with the flag during the delay cancels the waiting job; a moved or trashed
+source gets no new rebuild. Ask it by hand with `fs.recalculate` kind `conversion` (it always converts).
+At start the server settles the `.md` files of the previous version once: an untouched one is deleted,
+one edited by hand is kept as an ordinary file, one whose stored text is gone is kept and logged. It needs search enabled (the scheduler), not
 an active index mode. Details: `.agent_docs/search.md`, "Converted documents follow their source".
 
 ### Chunk sets (SPEC-0101)

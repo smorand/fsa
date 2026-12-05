@@ -677,18 +677,21 @@ pub async fn write_bytes_documented(
         Some(service) => {
             let converted = match ensure_well_formed(norm, data) {
                 Ok(()) => {
-                    write_companion(client, safety, service, person, mount_id, norm, data, true)
-                        .await
+                    write_companion(client, safety, service, person, mount_id, norm, data).await
                 }
                 Err(e) => Err(e),
             };
             match converted {
                 Ok(Written::Done(done)) => json!({
-                    "md_path": done.md_path,
-                    "bytes_written": done.bytes_written,
+                    "path": norm,
+                    "characters": done.characters,
                     "artifacts_report": done.report,
                 }),
-                Ok(Written::Deferred(job)) => deferred_report(&job),
+                Ok(Written::Deferred(job)) => {
+                    let mut report = deferred_report(&job);
+                    report["path"] = json!(norm);
+                    report
+                }
                 Err(e) => json!({ "error": { "code": e.code, "message": e.message } }),
             }
         }
@@ -713,7 +716,7 @@ pub async fn documentize(
     person: &str,
     mount_id: &str,
     norm: &str,
-    overwrite: bool,
+    _overwrite: bool,
 ) -> Result<Value> {
     if !client.is_file(norm).await? {
         return Err(ToolError::not_found(format!("not a file: {norm}")));
@@ -727,8 +730,7 @@ pub async fn documentize(
     ensure_well_formed(norm, &data)?;
     client.touch_atime(norm);
 
-    let done =
-        write_companion(client, safety, service, person, mount_id, norm, &data, overwrite).await?;
+    let done = write_companion(client, safety, service, person, mount_id, norm, &data).await?;
     safety.record_read(person, mount_id, norm);
     let done = match done {
         Written::Done(done) => done,
@@ -740,9 +742,7 @@ pub async fn documentize(
     };
     Ok(json!({
         "path": norm,
-        "md_path": done.md_path,
-        "bytes_written": done.bytes_written,
-        "overwritten": done.overwritten,
+        "characters": done.characters,
         "artifacts_report": done.report,
     }))
 }
@@ -757,31 +757,30 @@ fn deferred_report(job: &crate::docs::service::Submitted) -> Value {
     })
 }
 
-/// How a background rebuild of a companion ended (SPEC-0113).
+/// How a background rebuild of a conversion ended (SPEC-0113, SPEC-0130).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Rebuilt {
-    /// The companion, images and tables were replaced.
-    Done { md_path: String },
-    /// The source holds the bytes the companion was made from: nothing to do.
+    /// The converted text, images, tables and headings were replaced.
+    Done,
+    /// The source holds the bytes the conversion was made from: nothing to do.
     Unchanged,
     /// The source changed or went away meanwhile: nothing was written.
     Superseded,
     /// The converter took the document and will answer later (SPEC-0127): a
-    /// tracked job exists, the companion is written when it ends.
+    /// tracked job exists, the conversion is stored when it ends.
     Deferred,
 }
 
 /// The identity a background conversion is charged to (SPEC-0113 DEC-004).
 pub(crate) const CONVERSION_PERSON: &str = "system:conversion";
 
-/// Convert the stored `norm` again and replace its companion (SPEC-0113).
+/// Convert the stored `norm` again and replace its artifact set (SPEC-0113,
+/// SPEC-0130).
 ///
-/// The companion is replaced only when a conversion made it and it still holds
-/// what that conversion wrote (FR-NEW-005): a hand written or hand edited file
-/// is refused, never overwritten. With the cause `change`, a source holding the
-/// bytes the companion was made from is not converted again (FR-NEW-004), and a
-/// companion that another source has taken over is left to it. The charge is the
-/// one of an upload (the volume admission lock); its session part belongs to
+/// Nothing but metadata is written, so there is no file to protect from a hand
+/// edit. With the cause `change`, a source holding the bytes the stored
+/// conversion was made from is not converted again (FR-NEW-004). The charge is
+/// the one of an upload (the volume admission lock); its session part belongs to
 /// [`CONVERSION_PERSON`] and is refunded at once, a server job has no budget.
 /// `guard` is read after the converter answered: false drops the result.
 pub(crate) async fn rebuild_companion(
@@ -797,37 +796,21 @@ pub(crate) async fn rebuild_companion(
     let Some(node) = client.meta.get(norm).await?.filter(|n| n.is_file()) else {
         return Ok(Rebuilt::Superseded);
     };
-    let md = crate::docs::companion_md_path(norm);
-    let origin = converted_origin(client, &md).await?;
-    match (&origin, client.exists(&md).await?) {
-        (Some(o), _) if o.source_path != norm && cause == JobCause::Change => {
-            return Ok(Rebuilt::Superseded);
-        }
-        (Some(_), _) => {}
-        (None, true) => {
-            return Err(ToolError::no_clobber(format!(
-                "'{md}' was not made by conversion or was edited since, left untouched"
-            )));
-        }
-        (None, false) if cause == JobCause::Change => {
-            return Err(ToolError::not_found(format!("'{md}' is gone, not recreated")));
-        }
-        (None, false) => {}
-    }
     let service = ensure_documentable(service, norm)?;
     if cause == JobCause::Change
-        && origin.as_ref().is_some_and(|o| o.source_sha == node.sha256.clone().unwrap_or_default())
+        && let Some(store) = client.trash.as_deref()
+        && let Some(kept) = store.converted_set(norm).await?
+        && kept.converted_sha == node.sha256.clone().unwrap_or_default()
     {
+        if !kept.current {
+            store.restamp_converted_set(norm, &kept.converted_sha).await?;
+        }
         return Ok(Rebuilt::Unchanged);
     }
     let data = client.read_bytes(norm).await?;
     ensure_input_size(service, norm, data.len())?;
     service.preflight()?;
     ensure_well_formed(norm, &data)?;
-    let md_check = match &origin {
-        Some(o) => MdCheck::Holds(o.md_sha.as_str()),
-        None => MdCheck::Absent,
-    };
     let landed = write_companion_guarded(
         client,
         safety,
@@ -836,15 +819,13 @@ pub(crate) async fn rebuild_companion(
         mount_id,
         norm,
         &data,
-        true,
         Some(guard),
-        md_check,
     )
     .await;
     match landed {
         Ok(Landing::Done(done)) => {
             safety.refund_write(CONVERSION_PERSON, mount_id, done.charged);
-            Ok(Rebuilt::Done { md_path: done.md_path })
+            Ok(Rebuilt::Done)
         }
         Ok(Landing::Deferred(_)) => Ok(Rebuilt::Deferred),
         Ok(Landing::Dropped) => Ok(Rebuilt::Superseded),
@@ -858,23 +839,52 @@ pub(crate) async fn rebuild_companion(
 }
 
 /// The hex sha256 a node stores for `bytes`: empty for an empty file, which
-/// has no blob (SPEC-0113 keeps the origin shas in the node's own form).
+/// has no blob (SPEC-0113 keeps the shas in the node's own form).
 pub(crate) fn node_sha(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     if bytes.is_empty() { String::new() } else { hex::encode(Sha256::digest(bytes)) }
 }
 
-/// The origin of the companion `md` when it was made by a conversion and still
-/// holds the bytes that conversion wrote (SPEC-0113 FR-NEW-002); `None` for a
-/// manual companion (no record, no file, or edited since).
-pub(crate) async fn converted_origin(
-    client: &VolumeClient,
-    md: &str,
-) -> Result<Option<crate::storage::meta::CompanionOrigin>> {
+/// The text an external converter stored for `path`, while the node still
+/// carries the revision it was made from (SPEC-0130 FR-2, FR-3): the one
+/// reader of converted text, so `fs.extract_text` and the search index agree.
+/// `None` for a document never converted, converted from other bytes since, or
+/// only extracted by the built in readers.
+pub(crate) async fn converted_text(client: &VolumeClient, path: &str) -> Result<Option<String>> {
     let Some(store) = client.trash.as_deref() else { return Ok(None) };
-    let Some(origin) = store.companion_origin(md).await? else { return Ok(None) };
-    let current = client.meta.get(md).await?.filter(|n| n.is_file()).map(|n| n.sha256);
-    Ok(current.is_some_and(|sha| sha.unwrap_or_default() == origin.md_sha).then_some(origin))
+    let Some(set) = store.converted_set(path).await?.filter(|s| s.current) else {
+        return Ok(None);
+    };
+    let Some(sha) = set.text_sha else { return Ok(Some(String::new())) };
+    let bytes = client.blob.get(&sha, 0, None).await?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| ToolError::internal(format!("stored conversion text: {e}")))
+}
+
+/// Test seam of the SPEC-0130 migration of legacy assertions: the converted
+/// text of the document whose former companion would have been `md`, so a test
+/// that used to read `<doc>.md` reads the metadata instead. `None` when no
+/// converted document of the volume maps to `md`.
+#[cfg(test)]
+pub(crate) async fn converted_text_beside(client: &VolumeClient, md: &str) -> Option<String> {
+    for (path, _) in iter_files(client, "/", &[]).await.ok()? {
+        if crate::docs::companion_md_path(&path) == md
+            && let Ok(Some(text)) = converted_text(client, &path).await
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// Test seam: the text of the conversion pointed at by `path`, even when the
+/// node moved on since (the set stays until the sweep).
+#[cfg(test)]
+pub(crate) async fn stored_text(client: &VolumeClient, path: &str) -> Option<String> {
+    let set = client.trash.as_deref()?.converted_set(path).await.ok()??;
+    let bytes = client.blob.get(&set.text_sha?, 0, None).await.ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Refuse an OOXML document whose parts disagree with its directory before
@@ -937,33 +947,25 @@ enum Landing {
     Deferred(crate::docs::service::Submitted),
 }
 
-/// What [`write_companion`] wrote.
+/// What [`write_companion`] stored.
 pub(crate) struct Companion {
-    md_path: String,
-    bytes_written: usize,
-    overwritten: bool,
+    /// Characters of the converted text.
+    characters: usize,
     /// The conversion report (SPEC-0019 FR-NEW-030).
     report: String,
     /// What the conversion charged the session (refunded by a background run).
     charged: i64,
 }
 
-/// Convert `data` and store the Markdown beside its source, keeping the
-/// conversion's artifact set (SPEC-0019 FR-NEW-001).
+/// Convert `data` and keep the result as the document's artifact set: the
+/// text, pictures, tables and headings, no file (SPEC-0130 FR-1).
 ///
-/// The companion goes to [`crate::docs::companion_md_path`], the very path
-/// `fs.extract_text` looks at, so a doc service companion is served as a cache hit
-/// by the built-in extractor at no extra cost. It is audited like any write,
-/// under its own op so the audit log distinguishes it from a plain write.
-///
-/// One charge covers the set, the companion and the conversion text, taken
-/// before anything is written (DEC-005), so a refusal leaves no companion and
-/// no set. The source revision is read before converting: `data` is what the
-/// caller just read or wrote, so a write landing since makes the commit refuse
-/// rather than keep a set built from other bytes (DEC-008). The sibling write
-/// and the commit run under the document's artifact lock, so of overlapping
-/// conversions the one committing last also wrote the sibling (FR-NEW-010).
-#[allow(clippy::too_many_arguments)]
+/// One charge covers the set and the conversion text, taken before anything is
+/// stored (DEC-005), so a refusal leaves no set. The source revision is read
+/// before converting: `data` is what the caller just read or wrote, so a write
+/// landing since makes the commit refuse rather than keep a set built from
+/// other bytes (DEC-008). The commit runs under the document's artifact lock,
+/// so of overlapping conversions the one committing last wins (FR-NEW-010).
 async fn write_companion(
     client: &VolumeClient,
     safety: &SafetyManager,
@@ -972,13 +974,9 @@ async fn write_companion(
     mount_id: &str,
     norm: &str,
     data: &[u8],
-    overwrite: bool,
 ) -> Result<Written> {
-    let skip = MdCheck::Skip;
-    match write_companion_guarded(
-        client, safety, service, person, mount_id, norm, data, overwrite, None, skip,
-    )
-    .await?
+    match write_companion_guarded(client, safety, service, person, mount_id, norm, data, None)
+        .await?
     {
         Landing::Done(done) => Ok(Written::Done(done)),
         Landing::Deferred(job) => Ok(Written::Deferred(job)),
@@ -987,7 +985,7 @@ async fn write_companion(
 }
 
 /// [`write_companion`] with a guard read once the converter answered and before
-/// anything is charged or written: false returns `None`, nothing changed
+/// anything is charged or stored: false returns `Dropped`, nothing changed
 /// (SPEC-0113 FR-NEW-007).
 #[allow(clippy::too_many_arguments)]
 async fn write_companion_guarded(
@@ -998,24 +996,21 @@ async fn write_companion_guarded(
     mount_id: &str,
     norm: &str,
     data: &[u8],
-    overwrite: bool,
     guard: Option<&(dyn Fn() -> bool + Send + Sync)>,
-    md_check: MdCheck<'_>,
 ) -> Result<Landing> {
-    let md = crate::docs::companion_md_path(norm);
-    let overwritten = client.exists(&md).await?;
-    if overwritten && !overwrite {
-        return Err(ToolError::no_clobber(format!("'{md}' exists (pass overwrite=true)")));
-    }
-    // A client without the relational store (a test double) keeps no artifacts.
-    let store = client.trash.as_deref();
-    let rev = match store {
-        Some(s) => s.ensure_node_rev(norm).await?,
-        None => None,
-    };
+    // The set is the only home of a conversion now: a client without the
+    // relational store (a test double) has nowhere to keep it.
+    let store = client
+        .trash
+        .as_deref()
+        .ok_or_else(|| ToolError::internal("the volume keeps no document metadata"))?;
+    let rev = store
+        .ensure_node_rev(norm)
+        .await?
+        .ok_or_else(|| ToolError::not_found(format!("not a file: {norm}")))?;
     let file_name = norm.rsplit('/').next().unwrap_or(norm);
     // A service that runs on its own time takes the document and answers with a
-    // tracked job; the poller writes the companion when it ends (SPEC-0127).
+    // tracked job; the poller stores the conversion when it ends (SPEC-0127).
     let source =
         crate::docs::service::SourceRef { project: mount_id, path: norm, sha256: node_sha(data) };
     if let Some(job) = service.submit(data, file_name, &source).await? {
@@ -1025,86 +1020,31 @@ async fn write_companion_guarded(
     if guard.is_some_and(|g| !g()) {
         return Ok(Landing::Dropped);
     }
-    let markdown = conversion.markdown.as_str();
-    let set = crate::docs::artifacts::capture::PendingSet::converter(&conversion, norm);
-    let kept = store.zip(rev.as_deref());
-    let set_bytes = if kept.is_some() { set.bytes() } else { 0 };
-    let write = async {
-        client.write_bytes_atomic(&md, markdown.as_bytes()).await?;
-        client.touch_atime_mtime(&md);
-        Ok(())
-    };
-    let landing = kept.map(|(store, rev)| (store, rev, &set));
-    let charge = markdown.len() as i64 + set_bytes;
-    // The origin (SPEC-0113 FR-NEW-001), written by the landing itself.
-    let origin = crate::storage::meta::CompanionOrigin {
-        md_path: md.clone(),
-        source_path: norm.to_string(),
-        source_sha: node_sha(data),
-        md_sha: node_sha(markdown.as_bytes()),
-    };
+    let characters = conversion.markdown.chars().count();
+    let set = crate::docs::artifacts::capture::PendingSet::converter(&conversion, norm)
+        .with_converted_sha(node_sha(data));
+    // The set weighs its text, pictures, tables and titles: no file adds to it.
+    let charge = set.bytes();
     land_conversion(
         client,
         safety,
         person,
         mount_id,
         norm,
-        landing,
-        Some(&md),
-        markdown.len() as i64,
+        Some((store, rev.as_str(), &set)),
+        None,
+        0,
         charge,
-        md_check,
-        Some(&origin),
-        write,
+        std::future::ready(Ok(())),
     )
     .await?;
-    safety.record_audit(person, mount_id, "doc_service", &md, "");
-    // A fresh companion counts as read, so a follow-up edit passes the guard.
-    safety.record_read(person, mount_id, &md);
-    Ok(Landing::Done(Companion {
-        md_path: md,
-        bytes_written: markdown.len(),
-        overwritten,
-        report: set.report(),
-        charged: charge,
-    }))
+    safety.record_audit(person, mount_id, "doc_service", norm, "");
+    Ok(Landing::Done(Companion { characters, report: set.report(), charged: charge }))
 }
 
-/// What the companion must be at the instant a conversion lands (SPEC-0113
-/// FR-NEW-005), checked under the admission lock every ordinary write to it also
-/// takes, so a hand edit cannot slip in between the check and the write.
-#[derive(Clone, Copy)]
-enum MdCheck<'a> {
-    /// A first conversion or an upload: whatever is there is replaced.
-    Skip,
-    /// A background rebuild of a companion that did not exist.
-    Absent,
-    /// A background rebuild: the companion still holds the bytes of this sha256.
-    Holds(&'a str),
-}
-
-impl MdCheck<'_> {
-    async fn verify(self, client: &VolumeClient, md: Option<&str>) -> Result<()> {
-        let (Some(md), true) = (md, !matches!(self, MdCheck::Skip)) else { return Ok(()) };
-        let current = client.meta.get(md).await?.filter(|n| n.is_file());
-        let fits = match (self, current) {
-            (MdCheck::Absent, None) => true,
-            (MdCheck::Holds(sha), Some(n)) => n.sha256.unwrap_or_default() == sha,
-            _ => false,
-        };
-        if fits {
-            return Ok(());
-        }
-        Err(ToolError::no_clobber(format!(
-            "'{md}' was not made by conversion or was edited since, left untouched"
-        )))
-    }
-}
-
-/// The tail every conversion shares: charge, write the sibling, commit the
-/// set (DEC-005, DEC-008, FR-NEW-035). The origin of the companion is recorded
-/// inside the same locked window as its bytes, so a write hook never sees new
-/// bytes with the old origin (SPEC-0113 DEC-007).
+/// The tail every conversion shares: charge, write the sibling if any, commit
+/// the set (DEC-005, DEC-008, FR-NEW-035). Only the built in extraction still
+/// has a sibling `.md`; an external conversion passes none (SPEC-0130).
 ///
 /// With a set to keep, everything runs under the document's artifact lock, so
 /// of overlapping conversions the one committing last also wrote the sibling
@@ -1128,17 +1068,11 @@ async fn land_conversion(
     md: Option<&str>,
     md_len: i64,
     charge: i64,
-    md_check: MdCheck<'_>,
-    origin: Option<&crate::storage::meta::CompanionOrigin>,
     write_sibling: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     let Some((store, rev, set)) = landing else {
         let _project_admission =
             quota::admit_sibling(client, safety, person, mount_id, md, md_len, charge).await?;
-        if let Err(e) = md_check.verify(client, md).await {
-            safety.refund_write(person, mount_id, charge);
-            return Err(e);
-        }
         return write_sibling.await;
     };
     // Lock order (avoids deadlock, SPEC-0020 US-0017): the artifact lock is
@@ -1163,7 +1097,6 @@ async fn land_conversion(
     let _project_admission =
         quota::admit_sibling(client, safety, person, mount_id, md, md_len, charge).await?;
     let landed = async {
-        md_check.verify(client, md).await?;
         write_sibling.await?;
         set.commit(client, store, norm, rev).await
     }
@@ -1174,13 +1107,6 @@ async fn land_conversion(
         }
         safety.refund_write(person, mount_id, charge);
         return Err(e);
-    }
-    // Best effort: a missing record only makes the companion read as manual,
-    // which is never overwritten.
-    if let Some(origin) = origin
-        && let Err(e) = store.set_companion_origin(origin).await
-    {
-        tracing::warn!(path = norm, error = %e.message, "cannot record the origin of a companion");
     }
     Ok(())
 }
@@ -2075,6 +2001,12 @@ pub async fn extract_document(
     ocr: bool,
     refresh: bool,
 ) -> Result<Value> {
+    // A converted document answers from its metadata, no file read (SPEC-0130
+    // FR-2). `refresh` skips it, as it skips a cached companion.
+    if !refresh && let Some(text) = converted_text(client, norm).await? {
+        client.touch_atime(norm);
+        return Ok(crate::docs::extract::doc_payload(norm, None, "md", &text, preview_chars, true));
+    }
     let provider = crate::docs::provider_from_config(ocr_config);
     // A client without the relational store (a test double) keeps no artifacts.
     let store = client.trash.as_deref();
@@ -2127,8 +2059,6 @@ pub async fn extract_document(
         fresh.md_path(),
         sibling,
         total,
-        MdCheck::Skip,
-        None,
         fresh.write_sibling(client),
     )
     .await?;
@@ -4293,7 +4223,7 @@ mod tests {
 
     /// The whole feature in one test: both files stored, both charged, both audited.
     #[tokio::test]
-    async fn documented_write_stores_the_companion_and_accounts_for_both() {
+    async fn documented_write_stores_the_conversion_as_metadata_and_accounts_for_it() {
         let f = fixture().await;
         let stub = StubDocService::ok(MD);
         let payload = vec![7u8; 64];
@@ -4315,10 +4245,13 @@ mod tests {
 
         assert_eq!(s(&r, "path"), "/deck.pptx");
         assert_eq!(r["bytes_written"], 64);
-        assert_eq!(s(&r["documentation"], "md_path"), "/deck.md");
-        assert_eq!(r["documentation"]["bytes_written"], MD.len());
+        assert_eq!(s(&r["documentation"], "path"), "/deck.pptx");
+        assert_eq!(r["documentation"]["characters"], MD.chars().count());
+        assert!(r["documentation"].get("md_path").is_none());
         assert_eq!(f.v.read_bytes("/deck.pptx").await.unwrap(), payload);
-        assert_eq!(f.v.read_text("/deck.md").await.unwrap(), MD);
+        // SPEC-0130 FR-1: no file, the text lives in the metadata.
+        assert!(!f.v.exists("/deck.md").await.unwrap());
+        assert_eq!(converted_text(&f.v, "/deck.pptx").await.unwrap().as_deref(), Some(MD));
 
         // SPEC-0019 FR-NEW-013: the conversion text is charged beside the
         // companion; `MD` holds no table, so the set adds only the title of its
@@ -4327,15 +4260,15 @@ mod tests {
         let title = "converted by the stub".len() as i64;
         assert_eq!(
             f.s.bytes_written(P, M),
-            64 + 2 * MD.len() as i64 + title,
-            "both writes charged"
+            64 + MD.len() as i64 + title,
+            "the source and the conversion text are charged"
         );
         let log = f.s.audit(P, M);
         assert_eq!(log.len(), 2, "one entry per write: {log:?}");
         assert_eq!(log[0].op, "write");
         assert_eq!(log[0].path, "/deck.pptx");
         assert_eq!(log[1].op, "doc_service");
-        assert_eq!(log[1].path, "/deck.md");
+        assert_eq!(log[1].path, "/deck.pptx");
     }
 
     /// The pre-write validation is what is really under test: an ineligible
@@ -4443,25 +4376,25 @@ mod tests {
 
     /// `documentize` is the retry surface, so it honours the caller's `overwrite`.
     #[tokio::test]
-    async fn documentize_writes_the_companion_and_honours_no_clobber() {
+    async fn documentize_stores_the_conversion_and_replaces_it_each_time() {
         let f = fixture().await;
         let stub = StubDocService::ok(MD);
         f.v.write_bytes_atomic("/report.pdf", b"%PDF").await.unwrap();
 
         let r = documentize(&f.v, &f.s, Some(&stub), P, M, "/report.pdf", false).await.unwrap();
         assert_eq!(s(&r, "path"), "/report.pdf");
-        assert_eq!(s(&r, "md_path"), "/report.md");
-        assert_eq!(r["bytes_written"], MD.len());
-        assert_eq!(r["overwritten"], false);
-        assert_eq!(f.v.read_text("/report.md").await.unwrap(), MD);
+        assert_eq!(r["characters"], MD.chars().count());
+        assert!(r.get("md_path").is_none());
+        assert!(!f.v.exists("/report.md").await.unwrap(), "a conversion writes no file");
+        assert_eq!(converted_text(&f.v, "/report.pdf").await.unwrap().as_deref(), Some(MD));
 
-        let e = documentize(&f.v, &f.s, Some(&stub), P, M, "/report.pdf", false).await.unwrap_err();
-        assert_eq!(e.code, code::NO_CLOBBER);
-
+        // No file to clobber: a second conversion replaces the stored text.
         let second = StubDocService::ok("# rewritten\n");
-        let r2 = documentize(&f.v, &f.s, Some(&second), P, M, "/report.pdf", true).await.unwrap();
-        assert_eq!(r2["overwritten"], true);
-        assert_eq!(f.v.read_text("/report.md").await.unwrap(), "# rewritten\n");
+        documentize(&f.v, &f.s, Some(&second), P, M, "/report.pdf", false).await.unwrap();
+        assert_eq!(
+            converted_text(&f.v, "/report.pdf").await.unwrap().as_deref(),
+            Some("# rewritten\n")
+        );
     }
 
     /// A blob store that pauses the second put of `pause` (the first conversion's
@@ -4477,7 +4410,7 @@ mod tests {
     #[async_trait]
     impl crate::storage::traits::BlobBackend for PausingBlob {
         async fn put(&self, sha256: &str, data: &[u8]) -> Result<()> {
-            if sha256 == self.pause && self.puts.fetch_add(1, Ordering::SeqCst) == 1 {
+            if sha256 == self.pause && self.puts.fetch_add(1, Ordering::SeqCst) == 0 {
                 let paused = self.paused.lock().unwrap().take();
                 paused.unwrap().send(()).unwrap();
                 let release = self.release.lock().await.take();
@@ -4526,7 +4459,7 @@ mod tests {
     /// come from the same conversion; without the lock Bob's sibling would sit
     /// beside Alice's set.
     #[tokio::test]
-    async fn overlapping_conversions_keep_set_and_sibling_from_one_conversion() {
+    async fn overlapping_conversions_keep_the_set_of_the_last_commit() {
         const ALICE_MD: &str = "# alice\n";
         const BOB_MD: &str = "# bob\n";
         let meta =
@@ -4571,11 +4504,10 @@ mod tests {
         a.unwrap();
         b.unwrap();
 
-        let sibling = v.read_bytes("/report.md").await.unwrap();
+        assert!(!v.exists("/report.md").await.unwrap(), "a conversion writes no file");
         let set = meta.current_artifact_set("/report.pdf").await.unwrap().unwrap();
         let text = meta.artifact_text_sha(&set).await.unwrap();
-        assert_eq!(text, Some(VolumeClient::sha256_hex(&sibling)), "set and sibling disagree");
-        assert_eq!(sibling, BOB_MD.as_bytes(), "Bob committed last");
+        assert_eq!(text, Some(VolumeClient::sha256_hex(BOB_MD.as_bytes())), "Bob committed last");
     }
 
     /// Drive a conversion paused on its commit's text put (after the sibling
@@ -4607,7 +4539,6 @@ mod tests {
         let call = documentize(&v, &s, Some(&stub), P, M, "/report.pdf", true);
         let drive = async {
             paused.await.unwrap();
-            assert_eq!(v.read_bytes("/report.md").await.unwrap(), NEW_MD.as_bytes());
             v.write_bytes_atomic("/report.pdf", b"%PDF changed").await.unwrap();
             release.send(()).unwrap();
         };
@@ -4621,19 +4552,20 @@ mod tests {
         (e, left, s.bytes_written(P, M))
     }
 
-    /// FR-NEW-035 late refusal: the former sibling bytes are put back and the
-    /// charge is refunded.
+    /// FR-NEW-035 late refusal: a file of the same name as the former companion
+    /// is never touched (SPEC-0130: a conversion owns no file) and the charge is
+    /// refunded.
     #[tokio::test]
-    async fn a_late_refusal_restores_the_former_sibling_and_refunds() {
+    async fn a_late_refusal_leaves_a_file_of_the_companion_name_and_refunds() {
         let (e, left, charged) = late_refusal(Some(b"# former\n")).await;
         assert!(e.message.contains("Document changed during conversion"), "{}", e.message);
         assert_eq!(left.as_deref(), Some(&b"# former\n"[..]), "former sibling restored");
         assert_eq!(charged, 0, "charge refunded");
     }
 
-    /// FR-NEW-035 late refusal with no former sibling: the sibling is removed.
+    /// FR-NEW-035 late refusal with no such file: none is created.
     #[tokio::test]
-    async fn a_late_refusal_deletes_a_sibling_that_did_not_exist() {
+    async fn a_late_refusal_creates_no_file_and_refunds() {
         let (e, left, charged) = late_refusal(None).await;
         assert!(e.message.contains("Document changed during conversion"), "{}", e.message);
         assert_eq!(left, None, "no sibling left behind");
@@ -4670,7 +4602,7 @@ mod tests {
     impl crate::storage::traits::BlobBackend for RecordingBlob {
         async fn put(&self, sha256: &str, data: &[u8]) -> Result<()> {
             if self.pause.as_deref() == Some(sha256)
-                && self.puts.fetch_add(1, Ordering::SeqCst) == 1
+                && self.puts.fetch_add(1, Ordering::SeqCst) == 0
             {
                 let paused = self.paused.lock().unwrap().take();
                 paused.unwrap().send(()).unwrap();
@@ -4740,7 +4672,8 @@ mod tests {
         let blob = Arc::new(RecordingBlob {
             inner: crate::storage::blob::local::LocalBlobStore::new(d.path(), "b"),
             pause: refuse.then(|| text_sha.clone()),
-            puts: AtomicUsize::new(0),
+            // Past the pause while the seed copy is stored (reset below).
+            puts: AtomicUsize::new(usize::from(copy.is_some())),
             paused: StdMutex::new(Some(paused_tx)),
             release: tokio::sync::Mutex::new(Some(release_rx)),
             fail_deletes,
@@ -4753,6 +4686,8 @@ mod tests {
         v.write_bytes_atomic("/deck.pptx", b"PK deck").await.unwrap();
         if let Some(bytes) = copy {
             v.write_bytes_atomic("/copy.md", bytes).await.unwrap();
+            // The seed is not the put the pause waits for: the conversion's own.
+            blob.puts.store(0, Ordering::SeqCst);
         }
         let stub = StubDocService::bundle(conversion);
         let result = if refuse {
@@ -4846,7 +4781,7 @@ mod tests {
     /// The companion path is deliberately the one `fs.extract_text` looks at, so a
     /// doc service companion is served as a cache hit by the built-in extractor.
     #[tokio::test]
-    async fn the_companion_is_a_cache_hit_for_extract_text() {
+    async fn the_stored_conversion_answers_extract_text() {
         let f = fixture().await;
         let stub = StubDocService::ok(MD);
         write_bytes_documented(
@@ -4879,8 +4814,9 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(r["cached"], true, "the doc service companion must be reused");
-        assert_eq!(s(&r, "md_path"), "/report.md");
+        assert_eq!(r["cached"], true, "the stored conversion must answer");
+        assert_eq!(r["md_path"], Value::Null, "no file is read nor written");
+        assert!(!f.v.exists("/report.md").await.unwrap());
         assert_eq!(s(&r, "preview"), MD);
     }
 
@@ -5412,8 +5348,9 @@ mod tests {
         let stub = StubDocService::ok(MD);
         f.v.write_bytes_atomic("/docs/memo.docx", &memo()).await.unwrap();
         let r = documentize(&f.v, &f.s, Some(&stub), P, M, "/docs/memo.docx", false).await.unwrap();
-        assert_eq!(s(&r, "md_path"), "/docs/memo.md");
-        assert!(f.v.exists("/docs/memo.md").await.unwrap());
+        assert_eq!(s(&r, "path"), "/docs/memo.docx");
+        assert!(!f.v.exists("/docs/memo.md").await.unwrap());
+        assert!(converted_text(&f.v, "/docs/memo.docx").await.unwrap().is_some());
         assert_eq!(stub.calls(), 1);
     }
 

@@ -357,8 +357,8 @@ impl Poller {
         )
         .await;
         match landed {
-            Ok(Rebuilt::Done { md_path }) => {
-                crate::search::indexer::index_companion(state, &row.project_id, &md_path, volume)
+            Ok(Rebuilt::Done) => {
+                crate::search::indexer::index_converted(state, &row.project_id, &row.path, volume)
                     .await;
                 finish(store, row, DONE, None).await?;
             }

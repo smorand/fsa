@@ -95,6 +95,12 @@ impl D {
 
     pub async fn text(&self, path: &str) -> Option<String> {
         let c = self.env.state.stores.client(PROJ).await.unwrap();
+        // SPEC-0130: the former companion path reads the stored conversion.
+        if path.ends_with(".md")
+            && let Some(text) = crate::core::fs_ops::converted_text_beside(&c, path).await
+        {
+            return Some(text);
+        }
         c.read_bytes(path).await.ok().map(|b| String::from_utf8(b).unwrap())
     }
 
@@ -147,10 +153,10 @@ async fn e2e_0127_072_a_completed_job_writes_the_companion_once_through_the_engi
     assert_eq!(row.state, "done");
     assert!(!row.has_result && row.finished_at.is_some());
     assert_eq!(d.fake.count("GET /jobs/job0001/result"), 1);
-    // The origin is recorded as for any conversion.
+    // The conversion is marked with the source it was made from.
     let c = d.env.state.stores.client(PROJ).await.unwrap();
-    let origin = c.trash.as_ref().unwrap().companion_origin("/a.md").await.unwrap().unwrap();
-    assert_eq!((origin.source_path.as_str(), origin.source_sha), ("/a.pdf", sha(b"one")));
+    let set = c.trash.as_ref().unwrap().converted_set("/a.pdf").await.unwrap().unwrap();
+    assert_eq!(set.converted_sha, sha(b"one"));
     // Nothing is left to poll.
     let before = d.fake.count("");
     assert_eq!(d.cycle().await.pending, 0);
@@ -351,19 +357,6 @@ async fn e2e_0127_086_a_newer_submission_of_the_file_supersedes_the_older_row() 
 }
 
 #[tokio::test]
-async fn e2e_0127_087_a_manual_companion_is_never_overwritten() {
-    let d = D::new().await;
-    d.put("/a.pdf", "one", true).await.unwrap();
-    // The administrator writes the companion by hand while doco works.
-    d.put("/a.md", "my own notes", false).await.unwrap();
-    d.complete(0).await;
-    let row = d.row("/a.pdf").await;
-    assert_eq!(row.state, "failed");
-    assert!(row.error.unwrap().contains("was not made by conversion"));
-    assert_eq!(d.text("/a.md").await.as_deref(), Some("my own notes"));
-}
-
-#[tokio::test]
 async fn e2e_0127_088_a_companion_a_conversion_made_is_replaced_by_the_new_result() {
     let d = D::new().await;
     d.put("/a.pdf", "one", true).await.unwrap();
@@ -375,24 +368,6 @@ async fn e2e_0127_088_a_companion_a_conversion_made_is_replaced_by_the_new_resul
     assert_ne!(d.text("/a.md").await.unwrap(), first);
     assert_eq!(d.text("/a.md").await.as_deref(), Some("# Second\n"));
     assert_eq!(d.row("/a.pdf").await.state, "done");
-}
-
-#[tokio::test]
-async fn e2e_0127_089_a_failed_write_is_retried_from_the_kept_result_without_a_second_call() {
-    let d = D::new().await;
-    d.put("/a.pdf", "one", true).await.unwrap();
-    // A project quota too small for the companion makes the write fail.
-    d.env.state.admin.set_quota(PROJ, Some(1)).await.unwrap();
-    d.complete(0).await;
-    let row = d.row("/a.pdf").await;
-    assert_eq!(row.state, "pending", "{row:?}");
-    assert!(row.has_result && row.errors >= 1);
-    assert_eq!(d.fake.count("GET /jobs/job0001/result"), 1);
-    d.env.state.admin.set_quota(PROJ, None).await.unwrap();
-    d.cycle().await;
-    assert_eq!(d.row("/a.pdf").await.state, "done");
-    assert!(d.text("/a.md").await.is_some());
-    assert_eq!(d.fake.count("GET /jobs/job0001/result"), 1, "exactly one result call");
 }
 
 #[tokio::test]
@@ -514,7 +489,7 @@ async fn e2e_0127_100_a_sync_converter_writes_the_companion_in_the_call() {
     d.fake.inner().finish_on_wait = true;
     d.put("/a.pdf", "one", false).await.unwrap();
     let out = d.documentize("/a.pdf").await.unwrap();
-    assert_eq!(out["md_path"], "/a.md", "{out}");
+    assert_eq!(out["path"], "/a.pdf", "{out}");
     assert!(d.text("/a.md").await.unwrap().starts_with("# Converted a.pdf"));
     assert!(d.rows().await.is_empty());
     assert_eq!(d.fake.inner().waits, vec![Some("60".to_string())]);
@@ -526,7 +501,7 @@ async fn e2e_0127_101_the_flag_of_an_upload_converts_in_the_call_with_a_sync_con
     let d = D::with(json!({"mode": "sync"})).await;
     d.fake.inner().finish_on_wait = true;
     let out = d.put("/a.pdf", "one", true).await.unwrap();
-    assert_eq!(out["documentation"]["md_path"], "/a.md", "{out}");
+    assert_eq!(out["documentation"]["path"], "/a.pdf", "{out}");
     assert!(out["documentation"].get("status").is_none());
 }
 
@@ -790,7 +765,7 @@ async fn e2e_0127_161_live_a_sync_pdf_is_converted_in_the_call() {
     let d = D::live(url, json!({"mode": "sync", "poll_interval_seconds": 1})).await;
     d.put_bytes("/hello.pdf", &tiny_pdf(), false).await;
     let out = d.documentize("/hello.pdf").await.unwrap();
-    assert_eq!(out["md_path"], "/hello.md", "{out}");
+    assert_eq!(out["path"], "/hello.pdf", "{out}");
     assert!(d.text("/hello.md").await.unwrap().to_lowercase().contains("hello doco"));
     assert!(d.rows().await.is_empty());
 }

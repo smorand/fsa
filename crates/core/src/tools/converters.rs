@@ -67,7 +67,7 @@ const CREATE_PARAMS: [(&str, &str); 14] = [
     ("timeout_seconds", "Longest conversion in seconds, 1 to 86400. Default 900."),
     (
         "mode",
-        "Doco form: 'async' (default, the conversion is tracked and its companion written when doco is done) or 'sync' (the call waits for doco).",
+        "Doco form: 'async' (default, the conversion is tracked and its result stored when doco is done) or 'sync' (the call waits for doco).",
     ),
     (
         "poll_interval_seconds",

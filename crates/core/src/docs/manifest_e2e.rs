@@ -1810,6 +1810,7 @@ pub(crate) async fn old_set(f: &Fixture, doc: &str, caption: &str) {
         text_len: text.len() as i64,
         report: "1 images, 1 tables".into(),
         note: None,
+        converted_sha: None,
         images: vec![NewDocImage {
             seq: 1,
             caption: caption.into(),

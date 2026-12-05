@@ -18,6 +18,8 @@ use std::sync::Arc;
 pub mod bm25_pg;
 pub mod bm25_sqlite;
 #[cfg(test)]
+mod companion_migration_e2e;
+#[cfg(test)]
 mod conversion_e2e;
 pub mod derived;
 #[cfg(test)]

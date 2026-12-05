@@ -360,7 +360,7 @@ pub struct WriteBytesArgs {
     /// Create missing parent directories.
     #[serde(default = "def_true")]
     pub create_parents: bool,
-    /// Also generate the Markdown companion (path.md) through the configured document service.
+    /// Also convert the document through the configured document service and keep its text, images, tables and headings as metadata (no .md file is written).
     /// Supported for PowerPoint, Word, PDF, audio and video only.
     #[serde(default)]
     pub trigger_documentation_service: bool,
@@ -1260,7 +1260,7 @@ pub struct RecalculateArgs {
     pub mount_id: String,
     /// Absolute POSIX path of the file to rebuild.
     pub path: String,
-    /// What to rebuild: 'search_index' (the search entries), 'chunks' (one chunk set) or 'conversion' (the Markdown companion, images and tables of a converted document).
+    /// What to rebuild: 'search_index' (the search entries), 'chunks' (one chunk set) or 'conversion' (the converted text, images and tables of a converted document).
     pub kind: String,
     /// For kind 'chunks': the set to rebuild; empty means the default set.
     #[serde(default)]
@@ -1513,7 +1513,7 @@ pub struct DocumentizeArgs {
     pub mount_id: String,
     /// Absolute POSIX path of the stored document to convert. PowerPoint, Word, PDF, audio and video only.
     pub path: String,
-    /// Allow overwriting an existing companion .md (default no-clobber).
+    /// Ignored, kept for compatibility: a conversion replaces the stored metadata and writes no file.
     #[serde(default)]
     pub overwrite: bool,
 }
@@ -1672,7 +1672,7 @@ pub struct CreateConverterArgs {
     /// Longest conversion in seconds, 1 to 86400. Default 900.
     #[serde(default)]
     pub timeout_seconds: Option<serde_json::Value>,
-    /// Doco form: 'async' (default, the conversion is tracked and its companion written when doco is done) or 'sync' (the call waits for doco).
+    /// Doco form: 'async' (default, the conversion is tracked and its result stored when doco is done) or 'sync' (the call waits for doco).
     #[serde(default)]
     pub mode: Option<serde_json::Value>,
     /// Doco form: seconds between two polls of doco, 1 to 3600. Default 5.
@@ -3313,7 +3313,7 @@ impl McpServer {
 
     #[tool(
         name = "fs.documentize",
-        description = "Generate the Markdown companion of a stored document."
+        description = "Convert a stored document through the document service and keep its text, images, tables and headings as metadata, no file is written. Returns path and characters."
     )]
     pub(crate) async fn fs_documentize(
         &self,
@@ -5273,7 +5273,10 @@ mod tests {
         ("fs.read_bytes", "Read raw bytes (base64) with MIME type."),
         ("fs.glob", "Find files by glob pattern, newest first (cap 100)."),
         ("fs.grep", "Search file contents (files|content|count modes)."),
-        ("fs.documentize", "Generate the Markdown companion of a stored document."),
+        (
+            "fs.documentize",
+            "Convert a stored document through the document service and keep its text, images, tables and headings as metadata, no file is written. Returns path and characters.",
+        ),
         (
             "admin.create_project",
             "Create a project for a designated owner and provision its volume (platform admin only).",

@@ -14,6 +14,7 @@ pub mod app;
 pub mod app_shell;
 pub mod chunking;
 pub mod cli;
+pub mod companion_migration;
 pub mod config;
 pub mod conversion_poller;
 #[cfg(test)]

@@ -96,7 +96,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
     );
 
     reg.add(
-        ToolSchema::new("fs.documentize", "Generate the Markdown companion of a stored document.")
+        ToolSchema::new("fs.documentize", "Convert a stored document through the document service and keep its text, images, tables and headings as metadata, no file is written. Returns path and characters.")
             .req_str("mount_id", "Project/volume id the operation targets.")
             .req_str(
                 "path",
@@ -106,7 +106,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .opt_bool(
                 "overwrite",
                 false,
-                "Allow overwriting an existing companion .md (default no-clobber).",
+                "Ignored, kept for compatibility: a conversion replaces the stored metadata and writes no file.",
             )
             .read_only(false)
             .destructive(false)
@@ -340,20 +340,20 @@ mod tests {
             r#"{"type":"object","properties":{
                  "mount_id":{"description":"Project/volume id the operation targets.","type":"string"},
                  "path":{"description":"Absolute POSIX path of the stored document to convert. PowerPoint, Word, PDF, audio and video only.","type":"string"},
-                 "overwrite":{"description":"Allow overwriting an existing companion .md (default no-clobber).","type":"boolean","default":false}},
+                 "overwrite":{"description":"Ignored, kept for compatibility: a conversion replaces the stored metadata and writes no file.","type":"boolean","default":false}},
                "required":["mount_id","path"]}"#,
         );
         assert_description(
             register,
             "fs.documentize",
-            "Generate the Markdown companion of a stored document.",
+            "Convert a stored document through the document service and keep its text, images, tables and headings as metadata, no file is written. Returns path and characters.",
         );
     }
 
     /// The retry surface: it converts what is already stored and, unlike an
     /// upload, honours the caller's `overwrite` on the companion.
     #[tokio::test]
-    async fn documentize_writes_the_companion_and_is_no_clobber() {
+    async fn documentize_stores_the_conversion_as_metadata() {
         let h = harness_with_doc_service(|_| {}, Some(Arc::new(StubDocService::ok(STUB_MD)))).await;
         h.client().await.write_bytes_atomic("/report.pdf", b"%PDF").await.unwrap();
 
@@ -362,25 +362,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r["path"], "/report.pdf");
-        assert_eq!(r["md_path"], "/report.md");
-        assert_eq!(r["bytes_written"], STUB_MD.len());
-        assert_eq!(r["overwritten"], false);
-        assert_eq!(h.client().await.read_text("/report.md").await.unwrap(), STUB_MD);
+        assert_eq!(r["characters"], STUB_MD.chars().count());
+        assert!(r.get("md_path").is_none());
+        let c = h.client().await;
+        assert!(!c.exists("/report.md").await.unwrap(), "a conversion writes no file");
+        assert_eq!(
+            crate::core::fs_ops::converted_text(&c, "/report.pdf").await.unwrap().as_deref(),
+            Some(STUB_MD)
+        );
 
-        let err = h
+        // No file to clobber: converting again simply replaces the stored text.
+        let again = h
             .call("fs.documentize", json!({"mount_id": MOUNT, "path": "/report.pdf"}))
             .await
-            .unwrap_err();
-        assert_eq!(err.code, code::NO_CLOBBER);
-
-        let again = h
-            .call(
-                "fs.documentize",
-                json!({"mount_id": MOUNT, "path": "/report.pdf", "overwrite": true}),
-            )
-            .await
             .unwrap();
-        assert_eq!(again["overwritten"], true);
+        assert_eq!(again["characters"], STUB_MD.chars().count());
     }
 
     /// The companion lands where `fs.extract_text` looks, so the built-in

@@ -751,8 +751,12 @@ impl Scheduler {
         guard: &(dyn Fn() -> bool + Send + Sync),
     ) -> crate::errors::Result<Option<usize>> {
         let Ok(client) = self.stores.client(project).await else { return Ok(Some(0)) };
+        // The stored conversion of a converted document is its text, under the
+        // source path (SPEC-0130 FR-3); the bytes of any other file.
+        let converted = crate::core::fs_ops::converted_text(&client, path).await.ok().flatten();
         let Ok(bytes) = client.read_bytes(path).await else { return Ok(Some(0)) };
-        if let Ok(text) = String::from_utf8(bytes) {
+        let text = converted.or_else(|| String::from_utf8(bytes).ok());
+        if let Some(text) = text {
             return crate::search::indexer::index_default_set(
                 &*self.backend,
                 &*client.meta,

@@ -504,8 +504,8 @@ const REST_ONLY_PARAMS: &[(&str, &str, &str)] = &[
     (
         "upload",
         "trigger_documentation_service",
-        "'true' or '1' to also generate the Markdown companion (path.md) of every \
-         file through the configured document service. Supported for PowerPoint, \
+        "'true' or '1' to also convert every file through the configured document \
+         service and keep its text as metadata (no .md file is written). Supported for PowerPoint, \
          Word, PDF, audio and video only, and the whole upload is refused before \
          anything is written when one file is not.",
     ),
@@ -2344,7 +2344,7 @@ mod tests {
         assert_eq!(trigger["type"], "string");
         assert_eq!(trigger["default"], "false");
         assert!(
-            trigger["description"].as_str().unwrap().contains("Markdown companion"),
+            trigger["description"].as_str().unwrap().contains("keep its text as metadata"),
             "{trigger}"
         );
     }

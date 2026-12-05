@@ -232,7 +232,7 @@ pub async fn full_index(
         if is_trash_path(&path, trash_dir) {
             continue;
         }
-        let Some(text) = read_utf8(client, &path).await else { continue };
+        let Some(text) = index_text(client, &path).await else { continue };
         let indexed =
             index_default_set(&**backend, &*client.meta, volume_id, &path, text, d, false, &|| {
                 true
@@ -246,6 +246,15 @@ pub async fn full_index(
         }
     }
     Ok(chunks)
+}
+
+/// What a file is indexed from: the stored conversion of a converted document
+/// (SPEC-0130 FR-3), else its content when it reads as UTF-8, else nothing.
+pub(crate) async fn index_text(client: &VolumeClient, path: &str) -> Option<String> {
+    match fs_ops::converted_text(client, path).await {
+        Ok(Some(text)) => Some(text),
+        _ => read_utf8(client, path).await,
+    }
 }
 
 /// A file's content as text, or `None` when it cannot be read as UTF-8.
@@ -289,10 +298,14 @@ pub async fn after_write(state: &AppState, volume_id: &str, path: &str, text: &s
             Some(s) => s.schedule(volume_id, path, JobCause::Change).await,
             None => match state.stores.client(volume_id).await {
                 Ok(client) => {
+                    // A converted document is indexed from its stored conversion,
+                    // never from its own bytes (SPEC-0130 FR-3): the two would
+                    // race for the same path otherwise.
+                    let converted = fs_ops::converted_text(&client, path).await.ok().flatten();
                     drop(ProjectIndexer::new(backend, state.config.search.chunking()).on_write(
                         volume_id,
                         path,
-                        text,
+                        converted.as_deref().unwrap_or(text),
                         client.meta.clone(),
                     ))
                 }
@@ -322,37 +335,23 @@ pub async fn after_write_reread(
     }
 }
 
-/// SPEC-0113 FR-NEW-003: a file was written. When it is the source of a
-/// converted companion, its conversion is scheduled, or a waiting one is
-/// cancelled when the companion already holds this very content (the upload
-/// flag converted inside the request). Independent of the index mode, it needs
-/// the rebuild scheduler only. Cost: without a scheduler nothing; else one read
-/// of the origin of the companion path, two more when it exists.
+/// SPEC-0113 FR-NEW-003, SPEC-0130: a file was written. When it is a converted
+/// document, its conversion is scheduled, or a waiting one is cancelled when
+/// the stored conversion was made from this very content (the upload flag
+/// converted inside the request, or the same bytes written again, in which case
+/// the stored set is pointed at the new revision). Independent of the index
+/// mode, it needs the rebuild scheduler only. Cost: without a scheduler
+/// nothing; else one read of the pointer row of the path.
 async fn follow_source(state: &AppState, volume_id: &str, path: &str) {
     let Some(scheduler) = state.search.as_ref().and_then(|b| b.scheduler()) else { return };
-    let md = crate::docs::companion_md_path(path);
-    if md == path {
-        return;
-    }
     let Ok(client) = state.stores.client(volume_id).await else { return };
-    // Cheap first read: most files have no companion record at all.
+    // Cheap first read: most files were never converted.
     let Some(store) = client.trash.as_deref() else { return };
-    match store.companion_origin(&md).await {
-        Ok(Some(o)) if o.source_path == path => {}
-        Ok(_) => return,
+    let kept = match store.converted_set(path).await {
+        Ok(Some(kept)) => kept,
+        Ok(None) => return,
         Err(e) => {
-            tracing::warn!(volume_id, path, error = %e.message, "cannot read the origin of a companion");
-            return;
-        }
-    }
-    // Under the admission lock a landing conversion holds while it writes the
-    // companion and its origin, so this reads both or neither (SPEC-0113 DEC-007).
-    let _window = client.admission.clone().lock_owned().await;
-    let origin = match fs_ops::converted_origin(&client, &md).await {
-        Ok(Some(o)) if o.source_path == path => o,
-        Ok(_) => return,
-        Err(e) => {
-            tracing::warn!(volume_id, path, error = %e.message, "cannot read the origin of a companion");
+            tracing::warn!(volume_id, path, error = %e.message, "cannot read the conversion of a document");
             return;
         }
     };
@@ -360,11 +359,16 @@ async fn follow_source(state: &AppState, volume_id: &str, path: &str) {
         Ok(Some(node)) => node.sha256.unwrap_or_default(),
         _ => return,
     };
-    if sha == origin.source_sha {
-        scheduler.cancel_conversion(volume_id, path).await;
-    } else {
+    if sha != kept.converted_sha {
         scheduler.schedule_conversion(volume_id, path, JobCause::Change).await;
+        return;
     }
+    if !kept.current
+        && let Err(e) = store.restamp_converted_set(path, &kept.converted_sha).await
+    {
+        tracing::warn!(volume_id, path, error = %e.message, "cannot keep the conversion of a rewritten document");
+    }
+    scheduler.cancel_conversion(volume_id, path).await;
 }
 
 /// [`after_write_reread`] once the mode is known active, so a batch checks it once.
@@ -415,17 +419,20 @@ async fn index_now(
     client: &VolumeClient,
     d: ChunkDefaults,
 ) {
-    if let Some(text) = read_utf8(client, path).await {
+    if let Some(text) = index_text(client, path).await {
         drop(ProjectIndexer::new(backend, d).on_write(volume_id, path, &text, client.meta.clone()));
     }
 }
 
-/// Index the Markdown companion a document tool just wrote, if it wrote one.
+/// Index the conversion a document tool just stored, if it stored one.
 ///
-/// The companion is real text in the volume and is what RAG is for, but the
-/// engine writes it rather than a write tool, so no write hook covers it.
-/// Accepts both payload shapes: a top level `md_path`, and the nested
-/// `documentation.md_path` that the documented write returns.
+/// The converted text lives in the metadata of the source document and is what
+/// RAG is for, but the engine stores it rather than a write tool, so no write
+/// hook covers it. Accepts both payload shapes: a top level report, and the
+/// nested `documentation` one that the documented write returns. A report with
+/// `characters` is an external conversion, indexed under the SOURCE path
+/// (SPEC-0130 FR-3); one with `md_path` is a built in extraction that wrote a
+/// Markdown file, indexed under that file as before.
 pub async fn after_companion(
     state: &AppState,
     volume_id: &str,
@@ -433,49 +440,53 @@ pub async fn after_companion(
     client: &VolumeClient,
 ) {
     // A documented write nests its report and reports a failed conversion as an
-    // `error` key instead of a path: there is no companion to index then.
+    // `error` key instead of a path: there is nothing to index then.
     let report = match &payload["documentation"] {
         Value::Object(map) if map.contains_key("error") => return,
         report @ Value::Object(_) => report,
-        // No nested report at all, so the top level shape: `md_path` directly,
-        // which is null for a source that has no companion (a plain text file).
         _ => payload,
     };
+    if report["characters"].is_number()
+        && let Some(path) = report["path"].as_str()
+    {
+        // A conversion just stored: the waiting rebuild of its source has
+        // nothing left to do (SPEC-0113 FR-NEW-009).
+        cancel_waiting_for(state, volume_id, path).await;
+        index_converted(state, volume_id, path, client).await;
+        return;
+    }
     let Some(md_path) = report["md_path"].as_str() else { return };
-    // A conversion just landed this companion: the waiting rebuild of its source
-    // has nothing left to do (SPEC-0113 FR-NEW-009).
-    cancel_waiting_for(state, volume_id, md_path, client).await;
-    index_companion(state, volume_id, md_path, client).await;
+    index_text_file(state, volume_id, md_path, client).await;
 }
 
-/// Indexes the Markdown companion at `md_path` at once, never scheduled:
-/// SPEC-0100 leaves the companion out (DEC-015). Its sets are cut again first,
-/// its default set included (SPEC-0101 FR-NEW-021).
-pub async fn index_companion(
-    state: &AppState,
-    volume_id: &str,
-    md_path: &str,
-    client: &VolumeClient,
-) {
+/// Indexes the text of the file `path` at once, never scheduled: SPEC-0100
+/// leaves the Markdown written by the built in extraction out (DEC-015). Its
+/// sets are cut again first, its default set included (SPEC-0101 FR-NEW-021).
+async fn index_text_file(state: &AppState, volume_id: &str, path: &str, client: &VolumeClient) {
     if let Some(backend) = active_backend(state, volume_id).await
-        && let Some(text) = read_utf8(client, md_path).await
+        && let Some(text) = read_utf8(client, path).await
     {
         let indexer = ProjectIndexer::new(backend, state.config.search.chunking());
-        drop(indexer.spawn_index(volume_id, md_path, &text, client.meta.clone(), true));
+        drop(indexer.spawn_index(volume_id, path, &text, client.meta.clone(), true));
     }
 }
 
-/// Drops the waiting conversion of the source that made the companion `md_path`.
-async fn cancel_waiting_for(
-    state: &AppState,
-    volume_id: &str,
-    md_path: &str,
-    client: &VolumeClient,
-) {
-    let Some(scheduler) = state.search.as_ref().and_then(|b| b.scheduler()) else { return };
-    let Some(store) = client.trash.as_deref() else { return };
-    if let Ok(Some(origin)) = store.companion_origin(md_path).await {
-        scheduler.cancel_conversion(volume_id, &origin.source_path).await;
+/// Indexes the stored conversion of the source `path` at once, never
+/// scheduled, under the source path (SPEC-0130 FR-3). Its sets are cut again
+/// first, its default set included (SPEC-0101 FR-NEW-021).
+pub async fn index_converted(state: &AppState, volume_id: &str, path: &str, client: &VolumeClient) {
+    if let Some(backend) = active_backend(state, volume_id).await
+        && let Ok(Some(text)) = fs_ops::converted_text(client, path).await
+    {
+        let indexer = ProjectIndexer::new(backend, state.config.search.chunking());
+        drop(indexer.spawn_index(volume_id, path, &text, client.meta.clone(), true));
+    }
+}
+
+/// Drops the waiting conversion of the source `path`.
+async fn cancel_waiting_for(state: &AppState, volume_id: &str, path: &str) {
+    if let Some(scheduler) = state.search.as_ref().and_then(|b| b.scheduler()) {
+        scheduler.cancel_conversion(volume_id, path).await;
     }
 }
 
@@ -729,7 +740,8 @@ async fn files_under(client: &VolumeClient, path: &str) -> Vec<String> {
 /// Index every file that has just arrived at `root`, by re-reading it.
 ///
 /// The counterpart of [`paths_under`]: that one enumerates before a removal,
-/// this one after an arrival. Non UTF-8 files are skipped like everywhere else.
+/// this one after an arrival. A converted document is read from its stored
+/// conversion; other non UTF-8 files are skipped like everywhere else.
 async fn index_tree(
     backend: &Arc<dyn SearchBackend>,
     volume_id: &str,
@@ -743,7 +755,7 @@ async fn index_tree(
         if is_trash_path(&path, trash_dir) {
             continue;
         }
-        let Some(text) = read_utf8(client, &path).await else { continue };
+        let Some(text) = index_text(client, &path).await else { continue };
         drop(indexer.on_write(volume_id, &path, &text, client.meta.clone()));
     }
 }

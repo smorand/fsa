@@ -75,6 +75,9 @@ pub(crate) struct PendingSet<'a> {
     v2: bool,
     /// The extraction's damage note, kept with the set (SPEC-0094 DEC-005).
     note: Option<String>,
+    /// The sha256 of the source an external converter turned into this set
+    /// (SPEC-0130); `None` for a built in extraction.
+    converted_sha: Option<String>,
 }
 
 impl<'a> PendingSet<'a> {
@@ -111,11 +114,19 @@ impl<'a> PendingSet<'a> {
             heading_lines: Vec::new(),
             v2: false,
             note: None,
+            converted_sha: None,
         }
     }
 
     /// The same set carrying `note`, committed in the set's own transaction so
     /// a cached answer can repeat it (SPEC-0094 DEC-005).
+    /// The same set marked as the conversion of a source holding `sha`
+    /// (SPEC-0130): the mark is what tells a converted document from one the
+    /// built in readers extracted.
+    pub(crate) fn with_converted_sha(self, sha: String) -> Self {
+        Self { converted_sha: Some(sha), ..self }
+    }
+
     pub(crate) fn with_note(self, note: Option<String>) -> Self {
         Self { note, ..self }
     }
@@ -187,6 +198,7 @@ impl<'a> PendingSet<'a> {
             heading_lines,
             v2,
             note: None,
+            converted_sha: None,
         }
     }
 
@@ -305,6 +317,7 @@ impl<'a> PendingSet<'a> {
             text_len: self.text.len() as i64,
             report: self.report(),
             note: self.note.clone(),
+            converted_sha: self.converted_sha.clone(),
             images,
             tables,
             headings,

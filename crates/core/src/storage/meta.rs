@@ -258,6 +258,7 @@ pub fn schema() -> SchemaSet {
                     Column::new("superseded_at", ColumnType::BigInt),
                     Column::required("created_at", ColumnType::BigInt),
                     Column::new("note", ColumnType::Text),
+                    Column::new("converted_sha", ColumnType::Text),
                 ],
                 vec!["volume_id", "set_id"],
             ),
@@ -415,6 +416,16 @@ pub fn schema() -> SchemaSet {
         not_null: false,
         default: "NULL",
     })
+    // SPEC-0130 DEC-001: the sha256 of the source bytes an external converter
+    // turned into this set, empty for an empty source. NULL marks a built in
+    // extraction or a set stored before the column existed, never a conversion.
+    .column_migration(ColumnMigration {
+        table: "doc_artifact_sets",
+        column: "converted_sha",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
     // SPEC-0103 DEC-006: the text read inside a picture. Images stored before
     // the column existed keep NULL, read back as no OCR text.
     .column_migration(ColumnMigration {
@@ -542,6 +553,9 @@ pub(crate) struct NewArtifactSet {
     pub report: String,
     /// The note of the extraction that stored the set (SPEC-0094 DEC-005).
     pub note: Option<String>,
+    /// Set by an external conversion: the sha256 of the source it converted
+    /// (SPEC-0130). `None` for a built in extraction.
+    pub converted_sha: Option<String>,
     pub images: Vec<NewDocImage>,
     pub tables: Vec<NewDocTable>,
     pub headings: Vec<NewDocHeading>,
@@ -606,6 +620,7 @@ pub struct CompanionOrigin {
 }
 
 impl RelationalMetaStore {
+    #[cfg(test)]
     /// Records `origin`, replacing the record of the same companion path
     /// (FR-NEW-001): the last conversion to write a companion owns it.
     pub(crate) async fn set_companion_origin(&self, origin: &CompanionOrigin) -> Result<()> {
@@ -639,30 +654,168 @@ impl RelationalMetaStore {
         .await
     }
 
-    /// The record of the companion `md_path`, whatever its file holds now
-    /// (the caller compares `md_sha`, see `fs_ops::converted_origin`).
-    pub(crate) async fn companion_origin(&self, md_path: &str) -> Result<Option<CompanionOrigin>> {
+    /// Every recorded companion, in path order: what the SPEC-0130 migration
+    /// walks. Rows are dropped as they are handled, so a rerun finds none.
+    pub(crate) async fn list_companion_origins(&self) -> Result<Vec<CompanionOrigin>> {
+        let rows = self
+            .db
+            .query(
+                &Query::new(
+                    "SELECT md_path, source_path, source_sha, md_sha FROM companion_origin \
+                     WHERE volume_id=?1 ORDER BY md_path",
+                )
+                .bind(&self.volume_id),
+            )
+            .await?;
+        rows.iter()
+            .map(|r| {
+                Ok(CompanionOrigin {
+                    md_path: r.text(0)?,
+                    source_path: r.text(1)?,
+                    source_sha: r.text(2)?,
+                    md_sha: r.text(3)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Marks the current set of `path` as the conversion of a source holding
+    /// `source_sha`, provided that set exists for the node as it is and its
+    /// text is the one of sha256 `text_sha` (empty for an empty text): the
+    /// SPEC-0130 migration proves the stored text is the converter's before it
+    /// lets the Markdown file go. Answers whether the set was marked.
+    pub(crate) async fn stamp_converted_set(
+        &self,
+        path: &str,
+        source_sha: &str,
+        text_sha: &str,
+    ) -> Result<bool> {
+        let Some(set_id) = self.current_artifact_set(path).await? else { return Ok(false) };
+        let stored = self.artifact_text_sha(&set_id).await?.unwrap_or_default();
+        if stored != text_sha {
+            return Ok(false);
+        }
+        self.db
+            .execute(
+                &Query::new(
+                    "UPDATE doc_artifact_sets SET converted_sha=?1 WHERE volume_id=?2 AND set_id=?3",
+                )
+                .bind(source_sha)
+                .bind(&self.volume_id)
+                .bind(&set_id),
+            )
+            .await?;
+        Ok(true)
+    }
+
+    /// Test seam: makes the current set of `path` read as one stored before
+    /// SPEC-0130 (no converter mark), the state the migration starts from.
+    #[cfg(test)]
+    pub(crate) async fn clear_converted_for_test(&self, path: &str) -> Result<()> {
+        self.db
+            .execute(
+                &Query::new(
+                    "UPDATE doc_artifact_sets SET converted_sha=NULL WHERE volume_id=?1 AND path=?2",
+                )
+                .bind(&self.volume_id)
+                .bind(path),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Forgets the record of the companion `md_path` (SPEC-0130 migration).
+    pub(crate) async fn drop_companion_origin(&self, md_path: &str) -> Result<()> {
+        self.db
+            .execute(
+                &Query::new("DELETE FROM companion_origin WHERE volume_id=?1 AND md_path=?2")
+                    .bind(&self.volume_id)
+                    .bind(md_path),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The conversion of `path` made by an external converter, the pointer row
+    /// whatever the node revision (SPEC-0130 FR-1): `current` tells whether the
+    /// node still carries the revision the set was built from. `None` when the
+    /// document was never converted or only extracted by the built in readers.
+    pub(crate) async fn converted_set(&self, path: &str) -> Result<Option<ConvertedSet>> {
         let row = self
             .db
             .query_opt(
                 &Query::new(
-                    "SELECT source_path, source_sha, md_sha FROM companion_origin \
-                     WHERE volume_id=?1 AND md_path=?2",
+                    "SELECT s.set_id, s.text_sha, s.converted_sha, \
+                     CAST(CASE WHEN n.rev = c.node_rev THEN 1 ELSE 0 END AS BIGINT) \
+                     FROM doc_artifact_current c \
+                     JOIN doc_artifact_sets s ON s.volume_id=c.volume_id AND s.set_id=c.set_id \
+                     LEFT JOIN nodes n ON n.volume_id=c.volume_id AND n.path=c.path \
+                     WHERE c.volume_id=?1 AND c.path=?2 AND s.converted_sha IS NOT NULL",
                 )
                 .bind(&self.volume_id)
-                .bind(md_path),
+                .bind(path),
             )
             .await?;
         row.map(|r| {
-            Ok(CompanionOrigin {
-                md_path: md_path.to_string(),
-                source_path: r.text(0)?,
-                source_sha: r.text(1)?,
-                md_sha: r.text(2)?,
+            Ok(ConvertedSet {
+                set_id: r.text(0)?,
+                text_sha: r.opt_text(1)?,
+                converted_sha: r.text(2)?,
+                current: r.i64(3)? == 1,
             })
         })
         .transpose()
     }
+
+    /// Points the converted set of `path` at the node's present revision, for a
+    /// document written again with the very bytes it was converted from: the set
+    /// is as valid as before, only its revision token moved (SPEC-0130 FR-1).
+    pub(crate) async fn restamp_converted_set(
+        &self,
+        path: &str,
+        converted_sha: &str,
+    ) -> Result<()> {
+        let Some(rev) = self.ensure_node_rev(path).await? else { return Ok(()) };
+        let volume = self.volume_id.as_str();
+        let mut tx = self.db.begin().await?;
+        tx.execute(
+            &Query::new(
+                "UPDATE doc_artifact_sets SET node_rev=?1 WHERE volume_id=?2 AND set_id IN \
+                 (SELECT set_id FROM doc_artifact_current WHERE volume_id=?2 AND path=?3) \
+                 AND converted_sha=?4",
+            )
+            .bind(&rev)
+            .bind(volume)
+            .bind(path)
+            .bind(converted_sha),
+        )
+        .await?;
+        tx.execute(
+            &Query::new(
+                "UPDATE doc_artifact_current SET node_rev=?1 WHERE volume_id=?2 AND path=?3 \
+                 AND set_id IN (SELECT set_id FROM doc_artifact_sets WHERE volume_id=?2 \
+                 AND converted_sha=?4)",
+            )
+            .bind(&rev)
+            .bind(volume)
+            .bind(path)
+            .bind(converted_sha),
+        )
+        .await?;
+        tx.commit().await
+    }
+}
+
+/// The conversion an external converter made of one document (SPEC-0130).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConvertedSet {
+    pub set_id: String,
+    /// The conversion text blob, `None` when the text was empty.
+    pub text_sha: Option<String>,
+    /// The sha256 of the source bytes converted, empty for an empty file.
+    pub converted_sha: String,
+    /// The node still carries the revision the set was built from.
+    pub current: bool,
 }
 
 impl RelationalMetaStore {
@@ -1113,8 +1266,8 @@ impl RelationalMetaStore {
         tx.execute(
             &Query::new(
                 "INSERT INTO doc_artifact_sets (volume_id, set_id, path, node_rev, text_sha, \
-                 text_len, report, superseded_at, created_at, note) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 text_len, report, superseded_at, created_at, note, converted_sha) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )
             .bind(volume)
             .bind(&set.set_id)
@@ -1125,7 +1278,8 @@ impl RelationalMetaStore {
             .bind(&set.report)
             .bind(None::<i64>)
             .bind(now)
-            .bind(set.note.clone()),
+            .bind(set.note.clone())
+            .bind(set.converted_sha.clone()),
         )
         .await?;
         let insert_table = format!(
@@ -1287,7 +1441,7 @@ impl RelationalMetaStore {
             let source = tx
                 .query_opt(
                     &Query::new(
-                        "SELECT c.set_id, s.text_sha, s.text_len, s.report, s.note \
+                        "SELECT c.set_id, s.text_sha, s.text_len, s.report, s.note, s.converted_sha \
                          FROM doc_artifact_current c \
                          JOIN nodes n ON n.volume_id=c.volume_id AND n.path=c.path \
                          JOIN doc_artifact_sets s ON s.volume_id=c.volume_id AND s.set_id=c.set_id \
@@ -1327,8 +1481,8 @@ impl RelationalMetaStore {
             tx.execute(
                 &Query::new(
                     "INSERT INTO doc_artifact_sets (volume_id, set_id, path, node_rev, text_sha, \
-                     text_len, report, superseded_at, created_at, note) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                     text_len, report, superseded_at, created_at, note, converted_sha) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 )
                 .bind(volume)
                 .bind(&new_id)
@@ -1339,7 +1493,8 @@ impl RelationalMetaStore {
                 .bind(source.text(3)?)
                 .bind(None::<i64>)
                 .bind(now)
-                .bind(source.opt_text(4)?),
+                .bind(source.opt_text(4)?)
+                .bind(source.opt_text(5)?),
             )
             .await?;
             for (table, cols) in [

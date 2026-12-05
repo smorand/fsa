@@ -55,7 +55,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .req_str("path", "Absolute POSIX path of the file to rebuild.")
             .req_str(
                 "kind",
-                "What to rebuild: 'search_index' (the search entries), 'chunks' (one chunk set) or 'conversion' (the Markdown companion, images and tables of a converted document).",
+                "What to rebuild: 'search_index' (the search entries), 'chunks' (one chunk set) or 'conversion' (the converted text, images and tables of a converted document).",
             )
             .opt_str(
                 "set_id",

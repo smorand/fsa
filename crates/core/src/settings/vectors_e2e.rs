@@ -570,6 +570,7 @@ impl World {
             text_len: 0,
             report: format!("{} images, 0 tables", pictures.len()),
             note: None,
+            converted_sha: None,
             images,
             tables: Vec::new(),
             headings: vec![NewDocHeading { seq: 1, level: 1, title: "T".into(), page: None }],

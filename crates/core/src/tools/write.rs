@@ -118,8 +118,9 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .opt_bool(
                 "trigger_documentation_service",
                 false,
-                "Also generate the Markdown companion (path.md) through the configured \
-                 document service. Supported for PowerPoint, Word, PDF, audio and video only.",
+                "Also convert the document through the configured \
+                 document service and keep its text, images, tables and headings as metadata \
+                 (no .md file is written). Supported for PowerPoint, Word, PDF, audio and video only.",
             )
             .destructive(true)
             .read_only(false)
@@ -385,7 +386,7 @@ mod tests {
                  "base64":{"description":"File content, base64 encoded.","type":"string"},
                  "overwrite":{"description":"Allow overwriting an existing file (default no-clobber).","type":"boolean","default":false},
                  "create_parents":{"description":"Create missing parent directories.","type":"boolean","default":true},
-                 "trigger_documentation_service":{"description":"Also generate the Markdown companion (path.md) through the configured document service. Supported for PowerPoint, Word, PDF, audio and video only.","type":"boolean","default":false}},
+                 "trigger_documentation_service":{"description":"Also convert the document through the configured document service and keep its text, images, tables and headings as metadata (no .md file is written). Supported for PowerPoint, Word, PDF, audio and video only.","type":"boolean","default":false}},
                "required":["mount_id","path","base64"]}"#,
         );
         assert_description(register, "fs.write_bytes", "Write raw bytes (base64) to a file.");
@@ -414,10 +415,10 @@ mod tests {
         assert!(!h.client().await.exists("/deck.md").await.unwrap());
     }
 
-    /// The flag on: the source and its companion are both stored, and the
-    /// companion sits at the path `fs.extract_text` reads.
+    /// The flag on: the source is stored and its conversion is kept as metadata,
+    /// no companion file is written (SPEC-0130).
     #[tokio::test]
-    async fn write_bytes_with_the_flag_stores_the_markdown_companion() {
+    async fn write_bytes_with_the_flag_stores_the_conversion_as_metadata() {
         let h = harness_with_doc_service(|_| {}, Some(Arc::new(StubDocService::ok(STUB_MD)))).await;
 
         let r = h
@@ -429,9 +430,14 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(r["documentation"]["md_path"], "/slides/deck.md");
-        assert_eq!(r["documentation"]["bytes_written"], STUB_MD.len());
-        assert_eq!(h.client().await.read_text("/slides/deck.md").await.unwrap(), STUB_MD);
+        assert_eq!(r["documentation"]["path"], "/slides/deck.pptx");
+        assert_eq!(r["documentation"]["characters"], STUB_MD.chars().count());
+        let c = h.client().await;
+        assert!(!c.exists("/slides/deck.md").await.unwrap());
+        assert_eq!(
+            crate::core::fs_ops::converted_text(&c, "/slides/deck.pptx").await.unwrap().as_deref(),
+            Some(STUB_MD)
+        );
 
         let log = h.state.safety.audit(PERSON, MOUNT);
         assert_eq!(log.last().unwrap().op, "doc_service");

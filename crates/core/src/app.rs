@@ -245,6 +245,9 @@ pub(crate) async fn build_with_install(
     // The conversion host first, then the recovery: a recovered job that is due
     // at once finds its host (SPEC-0113 AUTO-035). A failure stops the boot.
     crate::search::derived::conversion::attach(&state);
+    // SPEC-0130 FR-7: converted text lives in the metadata, the old `.md` files
+    // go once. The records are the work list, so a rerun finds nothing.
+    crate::companion_migration::run(&state).await;
     // Runs only while a doco conversion is pending (SPEC-0127 FR-6).
     crate::conversion_poller::spawn(&state);
     if let Some(scheduler) = state.search.as_ref().and_then(|s| s.scheduler()) {

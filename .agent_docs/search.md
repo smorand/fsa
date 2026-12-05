@@ -94,16 +94,16 @@ its `fs.*` twin calls, so the two doors index the same thing for write, append,
 edit, multi-edit, search-replace, insert-at-line, apply-patch, write-bytes,
 write-docx, extract-text, documentize, delete, move, copy and upload.
 
-#### The Markdown companion
+#### The converted text (SPEC-0130)
 
-`fs.extract_text`, `fs.documentize` and a `trigger_documentation_service` write
-store a Markdown COMPANION next to the source, and that companion is the text
-RAG exists for: the source itself is a PDF or a zip the reread skips. It is
-indexed by `indexer::after_companion`, the one helper that decodes both payload
-shapes (a top level `md_path`, and the nested `documentation.md_path` a
-documented write returns). A null companion or a failed conversion indexes
-nothing. A documented upload indexes BOTH the source, when it is text, and the
-companion.
+`fs.documentize` and a `trigger_documentation_service` write store the converted text as the
+artifact set of the source (no `.md` file). The search entries of a converted document are keyed
+by the SOURCE path and cut from `fs_ops::converted_text` (`indexer::index_text`, the scheduler
+`rebuild_text`, `index_converted` right after a conversion, which recuts every set). The
+helper `indexer::after_companion` decodes both payload shapes: a report with `characters` and
+`path` (external conversion, indexed under the path) or with `md_path` (the built in extraction
+of `fs.extract_text`, which still writes its `.md`, indexed as before). A failed conversion
+indexes nothing. A converted text file (a utf8 source) is indexed from its conversion, not its bytes.
 
 The work never sits on the write path (`search/indexer.rs`): the write returns as soon
 as the bytes are committed. A write, edit, patch or upload goes through the rebuild
@@ -527,30 +527,28 @@ Before this, a file written by a git operation or an extraction was indexed only
   PostgreSQL needs `MCPFS_TEST_PG_DSN`). Git tests put volume files with raw writes and align the index by
   hand (`G::align`), so a test reads only what the operation did.
 
-## Converted documents follow their source (SPEC-0113, BL-0176, 2026-11-26)
+## Converted documents follow their source (SPEC-0113, BL-0176, reshaped by SPEC-0130, 2026-12-05)
 
-Before this, replacing `/a.pdf` left its companion `/a.md`, images and tables as the old bytes made them.
-- Origin: `write_companion` (every conversion: `fs.documentize`, the upload flag, the background job) records in
-  the volume table `companion_origin(volume_id, md_path, source_path, source_sha, md_sha, created_at)` after the
-  landing. `fs_ops::converted_origin(client, md)` returns it only while the companion still holds `md_sha`;
-  no row, no file or a different sha is manual. Shas are the node form (`fs_ops::node_sha`, empty for an empty
-  file). A database from before has no rows: the table is created at open, every companion is manual (AUTO-030).
-  Two sources of one companion path: the last conversion owns the row, so only it triggers a rebuild.
-- Trigger: `indexer::follow_source` (from `after_write`, `after_write_reread`, `after_git_changes`, so archive
-  extraction too) reads the origin of `companion_md_path(path)` once per write (only with a scheduler, whatever
-  the index mode). Origin names this source and a different source sha: `Scheduler::schedule_conversion`;
-  same sha: `cancel_waiting_conversion`. `after_companion` cancels the waiting job of the source of the
-  companion it just indexed (`fs.documentize`). Delete forgets the job, move drops it (SPEC-0105: no rebuild).
+SPEC-0130: no companion file, no `companion_origin` row for a new conversion.
+- Mark: `doc_artifact_sets.converted_sha` (nullable column, `ColumnMigration`) holds the node sha of the source an
+  external converter converted (empty for an empty file); NULL is a built in extraction. `converted_set(path)` reads
+  the pointer row whatever the node revision (`current` says whether the node still carries it);
+  `fs_ops::converted_text` serves the text only while `current`. `restamp_converted_set` repoints a set at the new
+  revision when the same bytes are written again.
+- Trigger: `indexer::follow_source` reads `converted_set(path)` once per write (only with a scheduler). A different
+  sha: `Scheduler::schedule_conversion`; same sha: `cancel_conversion` and restamp. `after_companion` cancels the
+  waiting job of the source it just indexed. Delete forgets the job, move drops it (SPEC-0105: no rebuild).
 - Run: `JobKind::Conversion` (key = source) goes through the same slot, delay, stale flag and recovery as the
-  other kinds; `Scheduler::rebuild_conversion` calls the `ConversionHost` (`search/derived/conversion.rs`,
-  `attach(&state)` in `app.rs` before `recover()`, a `Weak<AppState>` to avoid a cycle), which resolves the project
-  converter (SPEC-0106) and calls `fs_ops::rebuild_companion`: file gone or companion of another source
-  (cause change) is `Superseded`; a manual or absent companion is a `failed` job with a reason; cause `change`
-  with an unchanged source sha is `Unchanged`; the conversion runs under `system:conversion` through
-  `write_companion_guarded` (admission lock, artifact commit, origin), the guard being read after the converter
-  answered; the session charge is refunded; then `indexer::index_companion` indexes the new text.
-- Images and tables of a changed source are unreadable between the change and the rebuild (SPEC-0019: a
-  changed document loses its artifacts); a failed rebuild leaves them so, only the companion stays.
-- Landing window: `land_conversion` checks the companion still holds the recorded sha (`MdCheck`, under the admission lock every ordinary write also takes: an edit made while the converter ran is kept, the job fails with the note) and writes the origin row inside the same locked window; `follow_source` reads origin and companion under that lock (only after a cheap unlocked read finds a row). A cancel (`cancel_conversion`) also stales a running job.
-- Tests: `cargo test -p fsa-core --lib -- e2e_0113_` (26, `search/conversion_e2e.rs`, a scripted converter on the
+  other kinds; `Scheduler::rebuild_conversion` calls the `ConversionHost` which resolves the project converter
+  (SPEC-0106) and calls `fs_ops::rebuild_companion`: file gone is `Superseded`; cause `change` with an unchanged
+  source sha is `Unchanged`; otherwise `write_companion_guarded` converts under `system:conversion` (artifact lock,
+  admission lock, set commit), the guard read after the converter answered; the session charge is refunded; then
+  `indexer::index_converted` indexes the new text under the source path. No project quota applies (no file).
+- Images and tables of a changed source are unreadable between the change and the rebuild (SPEC-0019); a failed
+  rebuild leaves them so.
+- Migration (FR-7): `companion_migration::run` at boot, after `conversion::attach`. For every `companion_origin` row:
+  stamp the current set of the source when its text sha equals the recorded `md_sha`; delete the `.md` (hard delete,
+  under the admission lock, never trash, index entries dropped) when it still holds `md_sha`; keep it when edited or
+  when the set no longer holds the text (logged); always drop the row, so a rerun finds nothing.
+- Tests: `cargo test -p fsa-core --lib -- e2e_0113_ e2e_0130_` (e2e_0130 in `search/companion_migration_e2e.rs`; 0113:  `search/conversion_e2e.rs`, a scripted converter on the
   SPEC-0100 `Env`, paused clock; 021 and 023 PostgreSQL need `MCPFS_TEST_PG_DSN`, 021 on the real clock).

@@ -54,9 +54,9 @@ impl ConversionHost for StateHost {
         )
         .await?;
         match done {
-            Rebuilt::Done { md_path } => {
-                // The companion is text worth indexing, as after `fs.documentize`.
-                crate::search::indexer::index_companion(&state, project, &md_path, &client).await;
+            Rebuilt::Done => {
+                // The converted text is worth indexing, as after `fs.documentize`.
+                crate::search::indexer::index_converted(&state, project, path, &client).await;
                 Ok(Some(1))
             }
             Rebuilt::Unchanged | Rebuilt::Deferred => Ok(Some(0)),

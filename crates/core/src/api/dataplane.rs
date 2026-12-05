@@ -3234,7 +3234,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_bytes_with_the_flag_stores_the_companion() {
+    async fn write_bytes_with_the_flag_stores_the_conversion_as_metadata() {
         let h = Harness::with_doc_service(stubbed()).await;
         let (status, v) = h
             .post(
@@ -3244,11 +3244,12 @@ mod tests {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["documentation"]["md_path"], "/deck.md");
+        assert_eq!(v["documentation"]["path"], "/deck.pptx");
+        assert_eq!(v["documentation"]["characters"], STUB_MD.chars().count());
 
-        let (status, read) = h.get(&u("read?path=/deck.md&line_numbered=false")).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(read["content"], STUB_MD.trim_end());
+        // SPEC-0130: no file, `fs.read` stays file only (FR-5).
+        let (_, exists) = h.get(&u("exists?path=/deck.md")).await;
+        assert_eq!(exists["exists"], false);
     }
 
     /// The pre-write gate, over REST: an ineligible extension is refused and the
@@ -3271,23 +3272,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn documentize_converts_a_stored_file_and_is_no_clobber() {
+    async fn documentize_converts_a_stored_file_into_metadata() {
         let h = Harness::with_doc_service(stubbed()).await;
         h.post(&u("write-bytes"), json!({"path": "/report.pdf", "base64": b64(b"%PDF")})).await;
 
         let (status, v) = h.post(&u("documentize"), json!({"path": "/report.pdf"})).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["md_path"], "/report.md");
-        assert_eq!(v["overwritten"], false);
+        assert_eq!(v["path"], "/report.pdf");
+        assert_eq!(v["characters"], STUB_MD.chars().count());
+        let (_, exists) = h.get(&u("exists?path=/report.md")).await;
+        assert_eq!(exists["exists"], false);
 
+        // No file to clobber: a second conversion simply replaces the text.
         let (status, v) = h.post(&u("documentize"), json!({"path": "/report.pdf"})).await;
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(v["error"], code::NO_CLOBBER);
-
-        let (status, v) =
-            h.post(&u("documentize"), json!({"path": "/report.pdf", "overwrite": true})).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(v["overwritten"], true);
+        assert_eq!(v["characters"], STUB_MD.chars().count());
     }
 
     #[tokio::test]
@@ -3310,11 +3309,11 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(v["count"], 2);
-        assert_eq!(v["documentation"][0]["md_path"], "/a.md");
-        assert_eq!(v["documentation"][1]["md_path"], "/b.md");
+        assert_eq!(v["documentation"][0]["path"], "/a.pptx");
+        assert_eq!(v["documentation"][1]["path"], "/b.pdf");
         for path in ["/a.md", "/b.md"] {
             let (_, exists) = h.get(&u(&format!("exists?path={path}"))).await;
-            assert_eq!(exists["exists"], true, "{path} is missing");
+            assert_eq!(exists["exists"], false, "{path} must not be written");
         }
     }
 

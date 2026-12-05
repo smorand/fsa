@@ -458,12 +458,12 @@ mod tests {
             (
                 "storage::meta",
                 Dialect::Sqlite,
-                "e4c11194f33ea713d558a2ffd52683ad8153350723182dcec3bf43778885d177",
+                "eca5e2ff45043ffc2ed71bb8a7202fed7331fa2e8badf0cdf0e217e22aa02c4a",
             ),
             (
                 "storage::meta",
                 Dialect::Postgres,
-                "8b1ea5eb40adbbce42dbaccc9f0e3855fc45d3f60ed1e86cfeb18b5b4ed49a06",
+                "99805cbec64b4ccc2ed6b460eb3fda6ae347b61e4e8ae4299db186e41f7232a6",
             ),
             (
                 "storage::admin",
