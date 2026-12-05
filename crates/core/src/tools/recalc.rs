@@ -106,6 +106,9 @@ pub(crate) async fn recalculate_start(
     };
     let (job, already_running) =
         scheduler.start_vectors(project_id, &scope, JobCause::Manual).await?;
+    if !already_running {
+        state.safety.record_audit(person, project_id, "recalculate", &scope, "vectors");
+    }
     Ok(json!({
         "project_id": project_id,
         "job": job.to_json(None),
@@ -140,6 +143,9 @@ pub(crate) async fn recalculate_cancel(
         Some(s) => s.cancel_vectors(project_id),
         None => false,
     };
+    if cancelled {
+        state.safety.record_audit(person, project_id, "recalculate_cancel", "/", "vectors");
+    }
     Ok(json!({"project_id": project_id, "cancelled": cancelled}))
 }
 

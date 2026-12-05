@@ -227,7 +227,7 @@ async fn restore_entry(
     trash_path: &str,
 ) -> Result<()> {
     state.authorize(mount_id, person).await?;
-    trash::trash_restore(state, mount_id, trash_path).await?;
+    trash::trash_restore_by(state, person, mount_id, trash_path).await?;
     Ok(())
 }
 

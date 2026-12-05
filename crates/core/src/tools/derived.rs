@@ -235,6 +235,7 @@ pub(crate) async fn recalculate(
     set_id: &str,
 ) -> Result<Value> {
     state.authorize(mount_id, person).await?;
+    let kind_name = kind.to_string();
     let kind: JobKind = kind.parse()?;
     let path = state.safety.normalize_path(path)?;
     let client = state.stores.client(mount_id).await?;
@@ -245,13 +246,16 @@ pub(crate) async fn recalculate(
     if path == "/" || client.is_dir(&path).await? {
         return Err(ToolError::invalid_argument("path must be a file"));
     }
-    match kind {
+    let out = match kind {
         JobKind::SearchIndex => recalculate_search_index(state, mount_id, &path, set_id).await,
         JobKind::Chunks => recalculate_chunks(state, &client, mount_id, &path, set_id).await,
         JobKind::Conversion => recalculate_conversion(state, mount_id, &path, set_id).await,
         // Never parsed from the argument: `admin.recalculate_start` owns this kind.
         JobKind::Vectors => Err(ToolError::invalid_argument(crate::search::derived::KIND_REFUSAL)),
-    }
+    }?;
+    // One row per accepted request, none for a refusal (SPEC-0133 FR-2).
+    state.safety.record_audit(person, mount_id, "recalculate", &path, &kind_name);
+    Ok(out)
 }
 
 /// The kind `conversion` (SPEC-0113 FR-NEW-010): the same refusals as

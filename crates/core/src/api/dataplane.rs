@@ -911,7 +911,8 @@ async fn trash_restore_route(
 ) -> Response {
     guarded_json(state, headers, mount, |r| async move {
         let a = body_args(&body)?;
-        crate::tools::trash::trash_restore(&r.state, &r.mount, &a.str("trash_path")?).await
+        crate::tools::trash::trash_restore_by(&r.state, &r.person, &r.mount, &a.str("trash_path")?)
+            .await
     })
     .await
 }

@@ -9,6 +9,9 @@
 //! from; it is never a reason to keep or change behaviour.
 
 pub mod accounts;
+pub mod activity;
+#[cfg(test)]
+mod activity_e2e;
 pub mod api;
 pub mod app;
 pub mod app_shell;

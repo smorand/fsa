@@ -50,3 +50,7 @@ One tooltip: the white bubble of `web/assets/js/tips.js`, after `DELAY_MS = 1000
 - The new folder modal replaces the inline form: one name, slashes make levels (`mkdir` parents and exist_ok), the same rules checked in the browser and by the server.
 - CSS in `fsa.css` (`.bulk-bar`, `.sel-col`, `.pk-*` with one indent class per depth, global `[hidden]`). No inline script or style; tooltips are `data-tip`.
 - The JS cannot run in the Rust suite: tests check the served text (`e2e_0132_008` to `010`); `node -e "new Function(...)"` on each file checks the syntax.
+
+## Change logs (SPEC-0133, 2026-12-05)
+
+`/app/change-logs` (`models_screen.rs::changes_page`, platform admin only, 403 page otherwise) is now a shell: a Search button opens a modal (from, to, users, actions, projects, target regex with a help tip and a case box, type), `web/assets/js/changelogs.js` reads `GET /api/admin/activity` and `/api/admin/activity/facets`, fills the table (When, Who, Action, Project, Target, Details, Type), shows active filters as removable chips, loads more with the marker and says when a regex scan was truncated. Every value goes through `textContent`; no inline script or style; tooltips are `data-tip`. Tests: `cargo test -p fsa-core --lib -- e2e_0133`.

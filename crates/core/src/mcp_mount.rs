@@ -21,6 +21,8 @@ pub(crate) const ROUTES: &[&str] = &[
     "/api/docs/",
     "/api/docs/{*asset}",
     "/api/swagger.json",
+    "/api/admin/activity",
+    "/api/admin/activity/facets",
     "/api/admin/converter-default",
     "/api/admin/converters",
     "/api/admin/converters/{converter_id}",

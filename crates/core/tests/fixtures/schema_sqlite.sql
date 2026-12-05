@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS "default_model" ("kind" TEXT NOT NULL, "model_id" TEX
 
 CREATE TABLE IF NOT EXISTS "setting_change" ("change_id" TEXT NOT NULL, "at" TEXT NOT NULL, "person" TEXT NOT NULL, "action" TEXT NOT NULL, "target_kind" TEXT NOT NULL, "target_id" TEXT NOT NULL, "target_name" TEXT NOT NULL, "fields" TEXT NOT NULL, PRIMARY KEY ("change_id"))
 
+CREATE TABLE IF NOT EXISTS "activity_log" ("id" TEXT NOT NULL, "at" TEXT NOT NULL, "person" TEXT NOT NULL, "project" TEXT NOT NULL, "op" TEXT NOT NULL, "path" TEXT NOT NULL, "detail" TEXT NOT NULL, "source" TEXT NOT NULL, PRIMARY KEY ("id"))
+
 CREATE TABLE IF NOT EXISTS "converter" ("name_key" TEXT NOT NULL, "converter_id" TEXT NOT NULL, "name" TEXT NOT NULL, "form" TEXT NOT NULL, "command" TEXT, "url" TEXT, "auth_header" TEXT, "secret_enc" BLOB, "file_field" TEXT, "response_field" TEXT, "extensions" TEXT NOT NULL, "max_input_bytes" INTEGER NOT NULL, "timeout_seconds" INTEGER NOT NULL, "created_at" TEXT NOT NULL, "updated_at" TEXT NOT NULL, PRIMARY KEY ("name_key"))
 
 CREATE TABLE IF NOT EXISTS "conversion_job" ("job_id" TEXT NOT NULL, "project_id" TEXT NOT NULL, "path" TEXT NOT NULL, "source_sha256" TEXT NOT NULL, "converter_id" TEXT NOT NULL, "doco_job_id" TEXT NOT NULL, "state" TEXT NOT NULL, "doco_state" TEXT, "attempts" INTEGER NOT NULL, "errors" INTEGER NOT NULL, "error" TEXT, "result_json" TEXT, "claimed_by" TEXT, "claimed_at" TEXT, "created_at" TEXT NOT NULL, "updated_at" TEXT NOT NULL, "finished_at" TEXT, PRIMARY KEY ("job_id"))
@@ -77,6 +79,14 @@ CREATE INDEX IF NOT EXISTS "idx_pat_prefix" ON "personal_access_token" ("prefix"
 CREATE INDEX IF NOT EXISTS "idx_pat_owner" ON "personal_access_token" ("email_key")
 
 CREATE INDEX IF NOT EXISTS "idx_local_session_user" ON "local_session" ("email_key")
+
+CREATE INDEX IF NOT EXISTS "idx_activity_at" ON "activity_log" ("at")
+
+CREATE INDEX IF NOT EXISTS "idx_activity_person" ON "activity_log" ("person", "at")
+
+CREATE INDEX IF NOT EXISTS "idx_activity_project" ON "activity_log" ("project", "at")
+
+CREATE INDEX IF NOT EXISTS "idx_activity_op" ON "activity_log" ("op", "at")
 
 CREATE INDEX IF NOT EXISTS "idx_provider_id" ON "provider" ("provider_id")
 

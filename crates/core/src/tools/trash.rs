@@ -81,7 +81,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
         handler(|ctx, a| async move {
             let mount = authorize_only(&ctx, &a).await?;
             let trash_path = a.str("trash_path")?;
-            trash_restore(&ctx.state, &mount, &trash_path).await
+            trash_restore_by(&ctx.state, &ctx.person, &mount, &trash_path).await
         }),
     );
 }
@@ -183,6 +183,26 @@ fn reconstruct_legacy_entry(name: &str) -> (String, String) {
         .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, false))
         .unwrap_or_else(crate::util::now_iso);
     (original_path, deleted_at)
+}
+
+/// [`trash_restore`] for a known caller: the one entry every transport calls, so a restore
+/// leaves exactly one activity row (SPEC-0133 FR-2). The restored path is the audited path.
+pub(crate) async fn trash_restore_by(
+    state: &AppState,
+    person: &str,
+    mount_id: &str,
+    trash_path: &str,
+) -> Result<Value> {
+    let out = trash_restore(state, mount_id, trash_path).await?;
+    let restored = out["restored_path"].as_str().unwrap_or(trash_path);
+    state.safety.record_audit(
+        person,
+        mount_id,
+        "trash_restore",
+        restored,
+        &format!("from {trash_path}"),
+    );
+    Ok(out)
 }
 
 /// `fs.trash_restore(mount_id, trash_path)` (FR-NEW-009/010).

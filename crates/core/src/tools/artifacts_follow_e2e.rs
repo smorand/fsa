@@ -1606,7 +1606,7 @@ async fn e2e_0105_055_the_audit_log_keeps_its_entries() {
     copy_ok(&server, "/docs/a.pdf", "/docs/b.pdf", false).await;
     let t = trash(&server, "/docs/a.pdf", false).await;
     restored_path(&server, &t).await;
-    assert_eq!(ops_logged(&f)[base.len()..], ["move", "copy", "delete"]);
+    assert_eq!(ops_logged(&f)[base.len()..], ["move", "copy", "delete", "trash_restore"]);
     assert_eq!(ops_logged(&f)[..base.len()], base[..]);
 }
 

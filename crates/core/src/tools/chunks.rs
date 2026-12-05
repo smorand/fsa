@@ -281,6 +281,7 @@ pub(crate) async fn create_chunk_set(
         .clone()
         .ok_or_else(|| ToolError::internal("volume has no relational meta store attached"))?;
     let set = service::create_set(state, &f.client, &store, mount_id, &f.path, &f.sha, req).await?;
+    state.safety.record_audit(person, mount_id, "create_chunk_set", &f.path, strategy);
     Ok(set.to_json(&f.sha))
 }
 
@@ -303,5 +304,6 @@ pub(crate) async fn delete_chunk_set(
         // Deleted by someone else between the lookup and the delete.
         return Err(ToolError::not_found(format!("chunk set not found: {set_id}")));
     }
+    state.safety.record_audit(person, mount_id, "delete_chunk_set", &f.path, set_id);
     Ok(json!({"deleted": true}))
 }

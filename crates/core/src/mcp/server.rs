@@ -3047,7 +3047,13 @@ impl McpServer {
     ) -> Result<CallToolResult, ErrorData> {
         let out = async {
             self.authorize_only(&a.mount_id).await?;
-            crate::tools::trash::trash_restore(&self.state, &a.mount_id, &a.trash_path).await
+            crate::tools::trash::trash_restore_by(
+                &self.state,
+                &self.person,
+                &a.mount_id,
+                &a.trash_path,
+            )
+            .await
         }
         .await;
         to_call_result("fs.trash_restore", out)
@@ -3379,6 +3385,13 @@ impl McpServer {
                 let _ = self.state.admin.delete_project(&a.project_id).await;
                 return Err(e);
             }
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &project.id,
+                "project.create",
+                &format!("owner {}", project.owner),
+            );
             Ok(serde_json::json!({
                 "project_id": project.id,
                 "owner": project.owner,
@@ -3407,6 +3420,13 @@ impl McpServer {
                 self.state.search.as_ref(),
             )
             .await?;
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.delete",
+                "",
+            );
             Ok(serde_json::json!({"project_id": a.project_id, "deleted": true}))
         }
         .await;
@@ -3511,6 +3531,13 @@ impl McpServer {
         let out = async {
             self.state.require_owner_or_admin(&a.project_id, &self.person).await?;
             self.state.admin.undelete_project(&a.project_id).await?;
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.undelete",
+                "",
+            );
             Ok(serde_json::json!({"project_id": a.project_id, "undeleted": true}))
         }
         .await;
@@ -3645,7 +3672,7 @@ impl McpServer {
         name = "admin.add_member",
         description = "Add a person to a project (owner or platform admin)."
     )]
-    async fn admin_add_member(
+    pub(crate) async fn admin_add_member(
         &self,
         Parameters(a): Parameters<ProjectPersonArgs>,
     ) -> Result<CallToolResult, ErrorData> {
@@ -3653,6 +3680,13 @@ impl McpServer {
             self.state.require_owner_or_admin(&a.project_id, &self.person).await?;
             let member =
                 self.state.admin.add_member(&a.project_id, &a.person, &self.person).await?;
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.member_add",
+                &a.person,
+            );
             Ok(serde_json::json!({
                 "project_id": a.project_id,
                 "person": member.person,
@@ -3667,13 +3701,20 @@ impl McpServer {
         name = "admin.remove_member",
         description = "Remove a person from a project (owner or platform admin)."
     )]
-    async fn admin_remove_member(
+    pub(crate) async fn admin_remove_member(
         &self,
         Parameters(a): Parameters<ProjectPersonArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let out = async {
             self.state.require_owner_or_admin(&a.project_id, &self.person).await?;
             self.state.admin.remove_member(&a.project_id, &a.person).await?;
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.member_remove",
+                &a.person,
+            );
             Ok(serde_json::json!({
                 "project_id": a.project_id,
                 "person": a.person,
@@ -3782,6 +3823,13 @@ impl McpServer {
                 project_retention_days: a.project_retention_days.map(i64::from),
             };
             self.state.admin.set_purge_config(&a.project_id, config).await?;
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.purge_config",
+                "",
+            );
             Ok(serde_json::json!({
                 "project_id": a.project_id,
                 "autopurge_enabled": a.autopurge_enabled,
@@ -3813,6 +3861,14 @@ impl McpServer {
             }
             let quota_bytes = a.max_mb.map(|m| i64::from(m) * 1_048_576);
             self.state.admin.set_quota(&a.project_id, quota_bytes).await?;
+            let detail = quota_bytes.map_or("unlimited".to_string(), |b| format!("{b} bytes"));
+            crate::tools::admin::record_project_op(
+                &self.state,
+                &self.person,
+                &a.project_id,
+                "project.quota",
+                &detail,
+            );
             Ok(serde_json::json!({
                 "project_id": a.project_id,
                 "max_mb": a.max_mb,

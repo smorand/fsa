@@ -374,6 +374,14 @@ pub const FIELDS: &[FieldSpec] = &[
         unit: Some("bytes"),
         helper: "Maximum size of each file accepted by fs.diff_files (empty disables the cap). Too high can exhaust memory on giant files.",
     },
+    FieldSpec {
+        section: "safety",
+        path: "activity_retention_days",
+        label: "Activity log retention",
+        kind: FieldKind::Int,
+        unit: Some("days"),
+        helper: "Days the change log keeps file and project activity before the daily purge deletes it. Zero keeps every row and lets the table grow.",
+    },
     // ── api ───────────────────────────────────────────────────────────────────
     FieldSpec {
         section: "api",

@@ -31,9 +31,6 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// How many changes the page lists, newest first.
-const CHANGES_SHOWN: usize = 100;
-
 /// The models screen router, always mounted. Owns its own [`CsrfStore`].
 pub fn router(state: Arc<AppState>) -> Router {
     let screen = Screen { app: state, csrf: Arc::new(CsrfStore::default()) };
@@ -67,11 +64,10 @@ async fn show_changes(State(s): State<Screen>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(e) => return unauthorized(&e),
     };
-    match models::list_setting_changes(&s.app, &person, "").await {
-        Ok(changes) => {
-            let rows: Vec<Value> = changes["changes"].as_array().cloned().unwrap_or_default();
+    match s.app.require_admin(&person) {
+        Ok(()) => {
             let viewer = Viewer::load(&s.app, &person).await;
-            html(StatusCode::OK, changes_page(&viewer, &rows))
+            html(StatusCode::OK, changes_page(&viewer))
         }
         Err(e) => refused_page(&s.app, &person, &e).await,
     }
@@ -698,30 +694,58 @@ fn page(
     app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert: banner })
 }
 
-/// The change log: who changed which platform setting and when, newest first.
-fn changes_page(viewer: &Viewer, changes: &[Value]) -> String {
-    let mut out = String::from(
-        "<div class=\"card\"><div class=\"table-wrap\"><table>\n<thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Fields</th></tr></thead><tbody>\n",
+/// The change log (SPEC-0133 FR-5): the shell of the screen. The rows come from
+/// `GET /api/admin/activity` through `changelogs.js`, so a filter reloads the table
+/// without a page post; the page itself holds no data and no inline script or style.
+fn changes_page(viewer: &Viewer) -> String {
+    let multi = |id: &str, label: &str| {
+        format!(
+            "<div class=\"field\"><label for=\"{id}\">{label}</label>\
+             <select id=\"{id}\" class=\"select\" name=\"{id}\" multiple size=\"5\"></select></div>"
+        )
+    };
+    let regex_tip = app_shell::tip(
+        "A regular expression tested against project:path, for example ^docs:/reports/.*\\.pdf$. \
+         Case insensitive unless the box is ticked. At most 200 characters.",
     );
-    for c in changes.iter().take(CHANGES_SHOWN) {
-        let fields: Vec<&str> = c["fields"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} {}</td><td>{}</td></tr>\n",
-            text(c, "at"),
-            text(c, "person"),
-            text(c, "action"),
-            text(c, "target_kind"),
-            text(c, "target_name"),
-            escape_html(&fields.join(", ")),
-        ));
-    }
-    out.push_str("</tbody>\n</table></div></div>\n");
-    if changes.is_empty() {
-        out = app_shell::empty_state("clock", "No change yet", "Platform changes appear here.");
-    }
+    let form = format!(
+        "<form id=\"cl-form\" autocomplete=\"off\">\
+         <div class=\"row\"><div class=\"field\"><label for=\"cl-from\">From</label>\
+         <input id=\"cl-from\" class=\"input\" type=\"date\" name=\"from\"></div>\
+         <div class=\"field\"><label for=\"cl-to\">To</label>\
+         <input id=\"cl-to\" class=\"input\" type=\"date\" name=\"to\"></div></div>\
+         {}{}{}\
+         <div class=\"field\"><label for=\"cl-target\">Target {regex_tip}</label>\
+         <input id=\"cl-target\" class=\"input\" type=\"text\" name=\"target\" maxlength=\"200\">\
+         <label class=\"check\"><input id=\"cl-case\" type=\"checkbox\" name=\"case\" value=\"1\"> Case sensitive</label></div>\
+         <div class=\"field\"><label for=\"cl-kind\">Type</label>\
+         <select id=\"cl-kind\" class=\"select\" name=\"kind\"><option value=\"all\">All</option>\
+         <option value=\"file\">File activity</option><option value=\"setting\">Setting changes</option></select></div>\
+         <div class=\"row\"><button type=\"submit\" class=\"btn primary\">Apply</button>\
+         <button type=\"button\" id=\"cl-reset\" class=\"btn\">Reset</button></div></form>",
+        multi("cl-person", "Users"),
+        multi("cl-op", "Actions"),
+        multi("cl-project", "Projects"),
+    );
+    let mut out = format!(
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Change logs</h2>{}</div>\
+         <div class=\"card-b\" id=\"cl-root\" data-endpoint=\"/api/admin/activity\" data-facets=\"/api/admin/activity/facets\">\
+         <div id=\"cl-chips\" class=\"row\"></div>\
+         <div class=\"table-wrap\"><table id=\"cl-table\"><thead><tr><th>When</th><th>Who</th><th>Action</th>\
+         <th>Project</th><th>Target</th><th>Details</th><th>Type</th></tr></thead><tbody id=\"cl-body\"></tbody></table></div>\
+         <div id=\"cl-empty\" hidden>{}</div>\
+         <p id=\"cl-trunc\" class=\"muted\" hidden>Only part of the history was scanned for this pattern. Load more to continue.</p>\
+         <button type=\"button\" id=\"cl-more\" class=\"btn\" hidden>Load more</button></div></div>\n",
+        app_shell::modal_trigger(
+            "m-search-logs",
+            "Search",
+            "btn primary",
+            "Filter the log by date, user, action, project and target"
+        ),
+        app_shell::empty_state("clock", "No entry", "No activity matches these filters."),
+    );
+    out.push_str(&app_shell::modal_box("m-search-logs", "Search the change logs", &form));
+    out.push_str("<script src=\"/app/assets/js/changelogs.js\" defer></script>");
     app_shell::page(
         viewer,
         Page { screen: Nav::ChangeLogs, title: "Change logs", body: out, alert: None },

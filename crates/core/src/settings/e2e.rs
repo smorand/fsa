@@ -18,8 +18,8 @@ use base64::Engine;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
-const ALICE: &str = "admin@example.com";
-const BOB: &str = "bob@example.com";
+pub(super) const ALICE: &str = "admin@example.com";
+pub(super) const BOB: &str = "bob@example.com";
 const PROJ: &str = "proj";
 const SECRET: &str = "sk-test-123";
 pub(crate) const KEY: [u8; 32] = [42u8; 32];
@@ -2622,7 +2622,7 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
 
 impl Fx {
     /// One router, so its one time tokens live across the calls of a test.
-    fn screen(&self) -> axum::Router {
+    pub(super) fn screen(&self) -> axum::Router {
         crate::models_screen::router(self.state.clone())
     }
 
@@ -3153,7 +3153,11 @@ async fn e2e_0128_e2e004_change_logs_have_their_own_screen_after_settings() {
     let router = fx.screen();
     let (s, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/change-logs", None).await;
     assert_eq!(s, axum::http::StatusCode::OK, "{html}");
-    assert!(html.contains("Change logs") && html.contains("create_provider"), "{html}");
+    assert!(html.contains("Change logs") && html.contains("id=\"cl-root\""), "{html}");
+    // The rows come from the merged REST listing, setting changes included.
+    let (s, rows) = fx.rest(ALICE, "GET", "/api/admin/activity?kind=setting", None).await;
+    assert_eq!(s, axum::http::StatusCode::OK);
+    assert!(rows.to_string().contains("create_provider"), "{rows}");
     // The sidebar lists it right after Settings.
     let settings = html.find("href=\"/app/settings\"").expect("settings link");
     let logs = html.find("href=\"/app/change-logs\"").expect("change logs link");

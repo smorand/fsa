@@ -1014,6 +1014,8 @@ async fn write_companion_guarded(
     let source =
         crate::docs::service::SourceRef { project: mount_id, path: norm, sha256: node_sha(data) };
     if let Some(job) = service.submit(data, file_name, &source).await? {
+        // The request is the change a caller made; the poller lands the text later.
+        safety.record_audit(person, mount_id, "doc_service", norm, "deferred");
         return Ok(Landing::Deferred(job));
     }
     let conversion = service.convert(data, file_name).await?;
@@ -2163,8 +2165,9 @@ pub async fn apply_patch(
                 client.touch_atime_mtime(&norm);
                 // Two audit entries per updated file, because the C# writes one
                 // inside its shared Commit helper and one in the loop tail. The
-                // duplicate is observable through fs.audit_log, so it is kept.
-                safety.record_audit(person, mount, "apply_patch", &norm, "");
+                // duplicate is observable through fs.audit_log, so it is kept in the
+                // session log only; the activity log gets the one at the loop tail.
+                safety.record_session_audit(person, mount, "apply_patch", &norm, "");
                 match &op.move_to {
                     Some(target) => {
                         let dst = safety.normalize_path(target)?;

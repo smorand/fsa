@@ -174,6 +174,14 @@ pub(crate) async fn build_with_install(
     let safety = Arc::new(SafetyManager::new(config.safety.clone()));
     // Every write admission reads the project's storage limit here (SPEC-0020).
     safety.attach_limits(admin.clone());
+    // Every audit entry also reaches the persistent activity log (SPEC-0133 FR-1); the
+    // writer is flushed after the server drains, below.
+    if let Some(store) = admin.activity() {
+        let writer = crate::activity::ActivityWriter::new(store, crate::activity::QUEUE_CAP);
+        // Detached on purpose: it ends with the runtime, and the stop path flushes.
+        drop(writer.spawn());
+        safety.attach_activity(writer);
+    }
     let identity = Arc::new(IdentityResolver::new(&config.auth));
     // A configured algorithm this build cannot verify would otherwise be ignored in
     // silence, leaving the operator believing a policy is in force when it is not.
@@ -400,6 +408,7 @@ pub async fn serve_with_install(
         scheduler.stop();
     }
     let _ = purge_stop.send(());
+    state_for_stop.safety.flush_activity().await;
     if tokio::time::timeout(std::time::Duration::from_secs(10), purge_handle).await.is_err() {
         tracing::warn!("purge loop did not stop within the shutdown grace period");
     }

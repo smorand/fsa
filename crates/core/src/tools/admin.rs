@@ -391,6 +391,19 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
 
 // ── implementations ─────────────────────────────────────────────────────────
 
+/// One activity log line for a successful project operation (SPEC-0133 FR-2). Called by the
+/// engine functions below and by the MCP handlers that do not go through them, so a screen,
+/// the REST plane and an MCP call each leave exactly one row.
+pub(crate) fn record_project_op(
+    state: &crate::state::AppState,
+    person: &str,
+    project_id: &str,
+    op: &str,
+    detail: &str,
+) {
+    state.safety.record_audit(person, project_id, op, "/", detail);
+}
+
 pub(crate) async fn provision_project(
     state: &crate::state::AppState,
     project_id: &str,
@@ -418,7 +431,9 @@ pub(crate) async fn create_own_project(
     if !state.is_admin(person) && !state.allow_project_creation().await {
         return Err(ToolError::forbidden("project creation is disabled by the administrator"));
     }
-    provision_project(state, project_id, person).await
+    let project = provision_project(state, project_id, person).await?;
+    record_project_op(state, person, project_id, "project.create", &format!("owner {person}"));
+    Ok(project)
 }
 
 pub(crate) async fn add_member_for(
@@ -432,7 +447,9 @@ pub(crate) async fn add_member_for(
     if trimmed.is_empty() {
         return Err(ToolError::invalid_argument("member email is required"));
     }
-    state.admin.add_member(project_id, trimmed, actor).await
+    let member = state.admin.add_member(project_id, trimmed, actor).await?;
+    record_project_op(state, actor, project_id, "project.member_add", trimmed);
+    Ok(member)
 }
 
 pub(crate) async fn remove_member_for(
@@ -452,7 +469,9 @@ pub(crate) async fn remove_member_for(
             "cannot remove the project owner: transfer ownership first",
         ));
     }
-    state.admin.remove_member(project_id, member).await
+    state.admin.remove_member(project_id, member).await?;
+    record_project_op(state, actor, project_id, "project.member_remove", member);
+    Ok(())
 }
 
 pub(crate) async fn transfer_owner_for(
@@ -462,7 +481,9 @@ pub(crate) async fn transfer_owner_for(
     new_owner: &str,
 ) -> Result<crate::storage::traits::Project> {
     state.require_owner_or_admin(project_id, actor).await?;
-    state.admin.transfer_project_ownership(project_id, new_owner, actor).await
+    let project = state.admin.transfer_project_ownership(project_id, new_owner, actor).await?;
+    record_project_op(state, actor, project_id, "project.owner_transfer", new_owner);
+    Ok(project)
 }
 
 pub(crate) async fn set_quota_for(
@@ -474,6 +495,8 @@ pub(crate) async fn set_quota_for(
     state.require_owner_or_admin(project_id, actor).await?;
     let bytes = max_mb.map(|mb| i64::from(mb) * 1024 * 1024);
     state.admin.set_quota(project_id, bytes).await?;
+    let detail = bytes.map_or("unlimited".to_string(), |b| format!("{b} bytes"));
+    record_project_op(state, actor, project_id, "project.quota", &detail);
     Ok(bytes)
 }
 
@@ -518,6 +541,7 @@ pub(crate) async fn set_index_mode_for(
             .on_mode_change(project_id, old_mode, new_mode, client, &trash_dir)
             .await?;
 
+    record_project_op(state, person, project_id, "project.index_mode", &new_mode.to_string());
     Ok(json!({
         "project_id": project_id,
         "index_mode": new_mode,
@@ -549,6 +573,7 @@ pub(crate) async fn set_purge_config_for(
         project_retention_days,
     };
     state.admin.set_purge_config(project_id, config).await?;
+    record_project_op(state, person, project_id, "project.purge_config", "");
     Ok(json!({
         "project_id": project_id,
         "autopurge_enabled": config.autopurge_enabled,
@@ -572,7 +597,9 @@ pub(crate) async fn delete_project_for(
         state.search.as_ref(),
         None,
     )
-    .await
+    .await?;
+    record_project_op(state, actor, project_id, "project.delete", "");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -691,6 +718,7 @@ pub(crate) async fn list_deleted_projects(ctx: &ToolCtx) -> Result<Value> {
 pub(crate) async fn undelete_project(ctx: &ToolCtx, project_id: &str) -> Result<Value> {
     ctx.state.require_owner_or_admin(project_id, &ctx.person).await?;
     ctx.state.admin.undelete_project(project_id).await?;
+    record_project_op(&ctx.state, &ctx.person, project_id, "project.undelete", "");
     Ok(json!({"project_id": project_id, "undeleted": true}))
 }
 

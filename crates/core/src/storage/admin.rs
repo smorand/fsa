@@ -162,6 +162,23 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["change_id"],
             ),
+            // SPEC-0133 FR-1: the persistent activity log, one row per successful
+            // mutation. `at` is an ISO UTC string with milliseconds, so the text order is
+            // the time order; `source` is `file` (the settings side lives in setting_change).
+            Table::new(
+                "activity_log",
+                vec![
+                    Column::required("id", ColumnType::Text),
+                    Column::required("at", ColumnType::Text),
+                    Column::required("person", ColumnType::Text),
+                    Column::required("project", ColumnType::Text),
+                    Column::required("op", ColumnType::Text),
+                    Column::required("path", ColumnType::Text),
+                    Column::required("detail", ColumnType::Text),
+                    Column::required("source", ColumnType::Text),
+                ],
+                vec!["id"],
+            ),
             // SPEC-0106 DEC-003: the document converters. As for `provider`, the
             // primary key on the caseless name keeps two equal names out on both
             // engines; `command` and `extensions` are JSON lists, the http columns
@@ -343,6 +360,18 @@ pub fn schema() -> SchemaSet {
                 table: "local_session",
                 columns: vec!["email_key"],
             },
+            Index { name: "idx_activity_at", table: "activity_log", columns: vec!["at"] },
+            Index {
+                name: "idx_activity_person",
+                table: "activity_log",
+                columns: vec!["person", "at"],
+            },
+            Index {
+                name: "idx_activity_project",
+                table: "activity_log",
+                columns: vec!["project", "at"],
+            },
+            Index { name: "idx_activity_op", table: "activity_log", columns: vec!["op", "at"] },
             Index { name: "idx_provider_id", table: "provider", columns: vec!["provider_id"] },
             Index { name: "idx_model_id", table: "model", columns: vec!["model_id"] },
             Index { name: "idx_converter_id", table: "converter", columns: vec!["converter_id"] },
@@ -659,6 +688,10 @@ impl AdminBackend for RelationalAdminStore {
     fn settings(&self) -> Option<crate::settings::SettingsStore> {
         let key = *self.master_key.lock().expect("master key mutex");
         Some(crate::settings::SettingsStore::new(self.db.clone(), key))
+    }
+
+    fn activity(&self) -> Option<crate::activity::ActivityStore> {
+        Some(crate::activity::ActivityStore::new(self.db.clone()))
     }
 
     fn set_master_key(&self, key: Option<[u8; 32]>) {

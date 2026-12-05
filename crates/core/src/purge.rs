@@ -217,6 +217,19 @@ pub async fn run_cycle(
     run_cycle_at(now_unix(), stores, admin, safety, search).await
 }
 
+/// Delete the activity log rows older than `retention_days` before `now`, in batches
+/// (SPEC-0133 FR-3). `0` keeps every row. Returns the number deleted.
+pub async fn sweep_activity(
+    now: f64,
+    admin: &dyn AdminBackend,
+    retention_days: i64,
+) -> Result<u64> {
+    let (Some(store), true) = (admin.activity(), retention_days > 0) else { return Ok(0) };
+    let cutoff_secs = now as i64 - retention_days.saturating_mul(86_400);
+    let Some(cutoff) = chrono::DateTime::from_timestamp(cutoff_secs, 0) else { return Ok(0) };
+    store.purge_before(&cutoff.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).await
+}
+
 /// Same as [`run_cycle`], but with an explicit `now`, so the orphan sweep's
 /// once-a-day gate (SPEC-0034/DR-007) can be driven by a test clock instead
 /// of the wall clock (DEC-010).
@@ -235,6 +248,9 @@ async fn run_cycle_at(
         if let Err(e) = accounts.purge_failures(now - 86_400, now).await {
             tracing::warn!(error = %e, "the sign in failure sweep failed");
         }
+    }
+    if let Err(e) = sweep_activity(now, admin, safety.activity_retention_days()).await {
+        tracing::warn!(error = %e, "the activity log sweep failed");
     }
     for project in admin.list_all_projects().await? {
         // An old volume was reported once at start (SPEC-0119 FR-NEW-014); no line per cycle.

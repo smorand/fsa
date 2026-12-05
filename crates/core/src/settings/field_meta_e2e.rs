@@ -47,6 +47,7 @@ fn e2e_0125_ut002_form_patch_booleans_numbers_lists_and_maps() {
     safety.insert("f.max_read_lines".into(), "500".into());
     safety.insert("f.purge_interval_secs".into(), "3600".into());
     safety.insert("f.project_purge_grace_days".into(), "14".into());
+    safety.insert("f.activity_retention_days".into(), "180".into());
     safety.insert("f.max_diff_file_bytes".into(), "".into());
 
     let patch = build_patch_from_form("safety", &safety).unwrap();
@@ -285,7 +286,7 @@ async fn e2e_0125_e2e002_settings_screen_typed_form_save_validation_and_reset() 
     let body = format!(
         "section=safety&csrf_token={csrf}&f.write_quota_bytes=52428800&f.trash_dir=.mcp_trash\
          &f.read_guard=1&f.max_read_lines=450&f.purge_interval_secs=3600\
-         &f.project_purge_grace_days=30&f.max_diff_file_bytes=5242880"
+         &f.project_purge_grace_days=30&f.activity_retention_days=180&f.max_diff_file_bytes=5242880"
     );
     let (st, hm, resp) = send_http(
         &app,
@@ -313,7 +314,7 @@ async fn e2e_0125_e2e002_settings_screen_typed_form_save_validation_and_reset() 
     let csrf2 = csrf_of(&html2);
     let bad = format!(
         "section=safety&csrf_token={csrf2}&f.write_quota_bytes=52428800&f.trash_dir=.mcp_trash\
-         &f.max_read_lines=notanumber&f.purge_interval_secs=3600&f.project_purge_grace_days=30"
+         &f.max_read_lines=notanumber&f.purge_interval_secs=3600&f.project_purge_grace_days=30&f.activity_retention_days=180"
     );
     let (st, _, err_html) = send_http(
         &app,

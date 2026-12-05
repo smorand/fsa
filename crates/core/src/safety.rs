@@ -39,6 +39,8 @@ pub struct SafetyManager {
     limits: OnceLock<LimitsSource>,
     /// Where documents decode, one ceiling per server (SPEC-0091 DEC-005).
     decode_places: crate::docs::extract::DecodePlaces,
+    /// Where each audit entry is also sent to outlive the process (SPEC-0133).
+    activity: OnceLock<Arc<dyn crate::activity::ActivitySink>>,
 }
 
 /// Where project limits come from, once a composition has decided.
@@ -55,7 +57,25 @@ impl SafetyManager {
             sessions: Mutex::new(HashMap::new()),
             limits: OnceLock::new(),
             decode_places: crate::docs::extract::DecodePlaces::new(),
+            activity: OnceLock::new(),
         }
+    }
+
+    /// Write the queued activity rows (graceful stop).
+    pub async fn flush_activity(&self) {
+        if let Some(sink) = self.activity.get() {
+            sink.flush().await;
+        }
+    }
+
+    /// Days the activity log keeps a row, `0` for forever (SPEC-0133 FR-3).
+    pub fn activity_retention_days(&self) -> i64 {
+        self.config.activity_retention_days
+    }
+
+    /// Attach the persistent sink, once, at composition. A second call is ignored.
+    pub fn attach_activity(&self, sink: Arc<dyn crate::activity::ActivitySink>) {
+        let _ = self.activity.set(sink);
     }
 
     /// The places where documents decode.
@@ -199,6 +219,22 @@ impl SafetyManager {
     }
 
     pub fn record_audit(&self, person: &str, project: &str, op: &str, path: &str, detail: &str) {
+        if let Some(sink) = self.activity.get() {
+            sink.record(crate::activity::ActivityRow::now(person, project, op, path, detail));
+        }
+        self.record_session_audit(person, project, op, path, detail);
+    }
+
+    /// The session log only, never the persistent one. For the one place that keeps a
+    /// duplicate entry for `fs.audit_log` compatibility: the persistent log holds one row.
+    pub fn record_session_audit(
+        &self,
+        person: &str,
+        project: &str,
+        op: &str,
+        path: &str,
+        detail: &str,
+    ) {
         self.with_session(person, project, |s| {
             s.audit.push_back(AuditEntry {
                 timestamp: now_unix(),

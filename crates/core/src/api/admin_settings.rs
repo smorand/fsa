@@ -36,6 +36,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/admin/defaults", get(get_defaults))
         .route("/api/admin/defaults/{kind}", axum::routing::put(set_default).delete(clear_default))
         .route("/api/admin/setting-changes", get(list_changes))
+        .route("/api/admin/activity", get(list_activity))
+        .route("/api/admin/activity/facets", get(activity_facets))
         .route("/api/admin/settings", get(list_settings))
         .route("/api/admin/settings/{section}", get(get_setting).put(set_setting))
         .with_state(state)
@@ -236,6 +238,34 @@ async fn list_changes(
     let q = Q(q);
     run(state, headers, |state, person| async move {
         models::list_setting_changes(&state, &person, q.str_or("marker", "")).await
+    })
+    .await
+}
+
+/// SPEC-0133 FR-4: the merged activity and setting change listing. A bad filter is a 400
+/// (`ERR_INVALID_ARGUMENT`), and the admin rule has been applied by `run` before.
+async fn list_activity(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    run(state, headers, |state, _person| async move {
+        let filters = crate::activity::Filters::from_pairs(&q)?;
+        let marker = q.iter().find(|(k, _)| k == "marker").map_or("", |(_, v)| v.as_str());
+        let store = state.admin.activity().ok_or_else(|| {
+            crate::errors::ToolError::not_supported("no activity log in this store")
+        })?;
+        store.search(&filters, marker).await
+    })
+    .await
+}
+
+async fn activity_facets(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    run(state, headers, |state, _person| async move {
+        let store = state.admin.activity().ok_or_else(|| {
+            crate::errors::ToolError::not_supported("no activity log in this store")
+        })?;
+        store.facets().await
     })
     .await
 }

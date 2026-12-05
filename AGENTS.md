@@ -75,6 +75,8 @@ Server settings in the database (SPEC-0114, `settings/server_settings*.rs`, `too
 
 Git tokens under the key and setup code (SPEC-0120 US-0370, `accounts/git_key_e2e.rs`, `accounts/start_e2e.rs`, `crates/fsa/tests/first_start_e2e.rs`): the registry carries the resolved master key, `announce_setup` prints `setup code: <code> open <url>/setup` once at start. Tests: `cargo test -p fsa-core --lib -- e2e_0120_`.
 
+Persistent activity log (SPEC-0133, `activity.rs`): `SafetyManager::record_audit` also feeds an `ActivitySink` (bounded queue, batching writer, admin table `activity_log`), coverage is at the engine level (`core::fs_ops`, `tools::admin::record_project_op`, `tools::trash::trash_restore_by`, `tools::derived`, `tools::recalc`), `purge::sweep_activity` applies `safety.activity_retention_days`, `GET /api/admin/activity[/facets]` searches it merged with `setting_change` (regex on `project:path`, linear `regex` crate, bounded scan) and `/app/change-logs` (`web/assets/js/changelogs.js`) shows it. No new MCP tool, the 155 tool contract is unchanged. Tests: `cargo test -p fsa-core --lib -- activity_e2e e2e_0133`. Details in `.agent_docs/architecture.md`, "Persistent activity log".
+
 Platform settings live in the admin store (SPEC-0102, `settings/`): model providers and their models (`admin.create_model`, `update_model`, `delete_model`, `list_models`) with write only
 secrets encrypted under `FSA_TOKEN_KEY` (checked at boot: a malformed key stops `serve`), and the record
 of changes (`setting_change`). `settings::Registry` is the one implementation; the `admin.*_provider`, `admin.*_model`
