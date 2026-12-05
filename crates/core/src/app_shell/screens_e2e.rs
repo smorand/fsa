@@ -366,7 +366,7 @@ fn e2e_0118_068_to_075_the_confirmation_modal() {
         assert_eq!(n, ids.len());
         // 071: the form posts as it did without script; the nojs sheet is linked and served.
         assert!(
-            b.contains("<noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css\">")
+            b.contains("<noscript><link rel=\"stylesheet\" href=\"/app/assets/css/nojs.css?v=")
         );
         let css = k.get("/app/assets/css/nojs.css", None, false).await;
         assert!(

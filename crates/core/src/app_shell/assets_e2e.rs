@@ -159,3 +159,15 @@ fn e2e_0118_032_sync_script_is_idempotent_and_refuses_a_missing_source() {
     let after = std::fs::read(root.join("crates/core/web/assets/css/app.css")).unwrap();
     assert_eq!(before, after);
 }
+
+#[test]
+fn e2e_0129_e2e002_script_and_style_links_carry_the_version() {
+    let html = super::versioned(
+        "<script src=\"/app/assets/js/x.js\"></script><link href=\"/app/assets/css/y.css\"><img src=\"/app/assets/sprite.svg\"><a href=\"/app/assets/js/z.js?v=1\">".to_string(),
+    );
+    let v = env!("CARGO_PKG_VERSION");
+    assert!(html.contains(&format!("/app/assets/js/x.js?v={v}\"")), "{html}");
+    assert!(html.contains(&format!("/app/assets/css/y.css?v={v}\"")), "{html}");
+    assert!(html.contains("/app/assets/sprite.svg\""), "images keep their address");
+    assert!(html.contains("z.js?v=1\""), "an address with a query is left alone");
+}

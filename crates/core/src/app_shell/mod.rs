@@ -260,9 +260,33 @@ fn person_menu(v: &Viewer) -> String {
     )
 }
 
+/// Adds the server version to every script and style link, so a browser never keeps a script
+/// of the previous version (assets are cached for an hour): an upgrade changes every address.
+fn versioned(html: String) -> String {
+    const ROOT: &str = "/app/assets/";
+    let mut out = String::with_capacity(html.len() + 256);
+    let mut rest = html.as_str();
+    while let Some(at) = rest.find(ROOT) {
+        let end = rest[at..].find('"').map_or(rest.len(), |e| at + e);
+        out.push_str(&rest[..end]);
+        let link = &rest[at..end];
+        if (link.ends_with(".js") || link.ends_with(".css")) && !link.contains('?') {
+            out.push_str("?v=");
+            out.push_str(env!("CARGO_PKG_VERSION"));
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A page with no sidebar, for the pages a visitor sees (setup, login): the same head, the
 /// design's centred card.
 pub fn bare(title: &str, body: String, alert: Option<String>) -> String {
+    versioned(bare_raw(title, body, alert))
+}
+
+fn bare_raw(title: &str, body: String, alert: Option<String>) -> String {
     let title = escape_html(title);
     let alert = alert.unwrap_or_default();
     format!(
@@ -295,6 +319,10 @@ pub fn notice(message: &str) -> String {
 
 /// The whole document of a screen.
 pub fn page(v: &Viewer, p: Page<'_>) -> String {
+    versioned(page_raw(v, p))
+}
+
+fn page_raw(v: &Viewer, p: Page<'_>) -> String {
     let title = escape_html(p.title);
     let alert = p.alert.unwrap_or_default();
     format!(
