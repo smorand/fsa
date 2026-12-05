@@ -863,6 +863,24 @@ const OPERATIONS: &[Op] = &[
         body: "",
     },
     Op {
+        method: "POST",
+        sub: "recalculate",
+        path: "/api/fs/{mount_id}/recalculate",
+        tool: "",
+        params: &[
+            Param { name: "path", required: true, ty: "string", format: "", default: Def::Absent },
+            Param { name: "kind", required: true, ty: "string", format: "", default: Def::Absent },
+            Param {
+                name: "set_id",
+                required: false,
+                ty: "string",
+                format: "",
+                default: Def::Absent,
+            },
+        ],
+        body: "",
+    },
+    Op {
         method: "GET",
         sub: "conversion-status",
         path: "/api/fs/{mount_id}/conversion-status",

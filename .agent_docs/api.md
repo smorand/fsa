@@ -272,3 +272,5 @@ choices and the latest 20 converter changes.
 ## Server settings routes and screen (SPEC-0114, 2026-11-26)
 
 `GET /api/admin/settings`, `GET /api/admin/settings/{section}`, `PUT /api/admin/settings/{section}` with body `{"value": {...}}` (same answers and refusals as the tools, platform admin only, 403 otherwise). The screen `GET /app/settings` and `POST /app/settings/set` (form `section`, `value` a JSON object, `csrf_token`) is `settings_screen.rs`: sections with source and restart flag, secrets as `set, ends with ....`, one form per section, the latest 20 changes of kind `setting`. A refused value renders the page again with the refusal (400); a used or absent token is 403 for a cookie request.
+
+`POST /api/fs/{mount_id}/recalculate?path=..&kind=search_index|chunks|conversion` (optional `set_id`, v0.38.0) is the REST face of `fs.recalculate`, called by the explorer row icons (search entries, convert again). The file metadata screen shows its recalculate buttons first, on one line.

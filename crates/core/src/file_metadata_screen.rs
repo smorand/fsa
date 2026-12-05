@@ -271,7 +271,8 @@ async fn read_page(
     body.push_str(&jobs_section(app, mount, &path).await?);
     // Issued once everything is read, so a refused read leaves no token behind.
     let token = s.csrf.issue(person);
-    body.push_str(&actions_section(&token, mount, &path, shown_set.as_deref()));
+    // The recalculate buttons come first, on one line, so they are in reach before the long sections.
+    body.insert_str(0, &actions_section(&token, mount, &path, shown_set.as_deref()));
     let projects: Vec<String> =
         app.admin.list_projects_for(person).await?.into_iter().map(|p| p.id).collect();
     let head = format!(
@@ -600,15 +601,13 @@ fn actions_section(token: &str, mount: &str, path: &str, set_id: Option<&str>) -
              <input type=\"hidden\" name=\"mount_id\" value=\"{}\">\
              <input type=\"hidden\" name=\"path\" value=\"{}\">\
              <input type=\"hidden\" name=\"kind\" value=\"{kind}\">{set}\
-             <button type=\"submit\" class=\"btn\">{label}</button></form>\n",
+             <button type=\"submit\" class=\"btn sm\">{label}</button></form>\n",
             escape_html(token),
             escape_html(mount),
             escape_html(path),
         )
     };
-    let mut out = String::from(
-        "<section class=\"card\" data-section=\"actions\">\n<div class=\"card-h\"><h3>Recalculate</h3></div><div class=\"card-b\">\n",
-    );
+    let mut out = String::from("<section class=\"row actions-row\" data-section=\"actions\">\n");
     out.push_str(&form("search_index", "Recalculate the search entries", None));
     if crate::docs::service::eligible(path) {
         out.push_str(&form("conversion", "Convert the document again", None));
@@ -616,7 +615,7 @@ fn actions_section(token: &str, mount: &str, path: &str, set_id: Option<&str>) -
     if let Some(id) = set_id {
         out.push_str(&form("chunks", "Recalculate the chunk set shown", Some(id)));
     }
-    out.push_str("</div></section>\n");
+    out.push_str("</section>\n");
     out
 }
 

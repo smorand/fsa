@@ -19,3 +19,5 @@
 td.actions{text-align:right;white-space:nowrap;width:1%}
 td.actions .row{justify-content:flex-end;flex-wrap:nowrap;gap:2px}
 td.actions form.inline{display:inline}
+.actions-row{flex-wrap:nowrap;gap:8px;margin-bottom:var(--sp-4)}
+.actions-row form{margin:0}

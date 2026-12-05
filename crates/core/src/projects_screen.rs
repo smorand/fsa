@@ -946,7 +946,7 @@ async fn render_project_tab(
     }
     let links = format!(
         "<div class=\"row\"><a class=\"btn sm\" href=\"/app/trash?mount_id={mid_esc}\">Trash</a>\
-         <a class=\"btn sm\" href=\"/app/file-metadata?mount_id={mid_esc}\">File metadata</a></div>"
+</div>"
     );
     let all = if is_admin {
         s.app.admin.list_all_projects().await.unwrap_or_default()

@@ -167,6 +167,9 @@
   }
 
   var fileSizes = {};
+  /* The documents a converter is offered (the server's built in list; it refuses the rest). */
+  var CONVERTIBLE = /\.(pptx|pptm|potx|ppsx|ppt|docx|doc|pdf|mp3|m4a|wav|ogg|flac|aac|opus|wma|mp4|mov|mkv|webm|avi|m4v|mpeg|mpg)$/i;
+  function isConvertible(name) { return CONVERTIBLE.test(name); }
   function renderEntries(entries) {
     if (!tbodyEl) return;
     if (!entries.length) {
@@ -197,6 +200,8 @@
           iconLink(downloadHref, "download", "Download") +
           (isDir ? "" : iconBtn("data-preview", full, "eye", "Preview")) +
           (isDir ? "" : iconBtn("data-meta", full, "file-text", "File metadata")) +
+          (isDir ? "" : iconBtn("data-recalc-index", full, "database", "Recalculate the search entries")) +
+          (isDir || !isConvertible(e.name) ? "" : iconBtn("data-recalc-conv", full, "refresh", "Convert the document again")) +
           iconBtn("data-rename", full, "edit", "Rename") +
           iconBtn("data-move", full, "arrow-right", "Move") +
           iconBtn("data-copy", full, "copy", "Copy") +
@@ -323,7 +328,7 @@
 
   panel.addEventListener("click", async function (ev) {
     var t = ev.target && ev.target.closest
-      ? ev.target.closest("[data-nav],[data-preview],[data-meta],[data-rename],[data-move],[data-copy],[data-delete]")
+      ? ev.target.closest("[data-nav],[data-preview],[data-meta],[data-recalc-index],[data-recalc-conv],[data-rename],[data-move],[data-copy],[data-delete]")
       : null;
     if (!t) return;
     if (t.hasAttribute("data-nav")) {
@@ -333,6 +338,14 @@
       openFile(pvPath, fileSizes[pvPath] || Number(t.getAttribute("data-size") || "0"));
     } else if (t.hasAttribute("data-meta")) {
       openFile(t.getAttribute("data-meta"), 0, "meta");
+    } else if (t.hasAttribute("data-recalc-index") || t.hasAttribute("data-recalc-conv")) {
+      var conv = t.hasAttribute("data-recalc-conv");
+      var rpath = t.getAttribute(conv ? "data-recalc-conv" : "data-recalc-index");
+      try {
+        await apiJson("POST", "recalculate", "path=" + encodeURIComponent(rpath) + "&kind=" + (conv ? "conversion" : "search_index"));
+        showAlert(conv ? "Conversion requested: " + rpath : "Search entries queued: " + rpath, false);
+        await loadDir(currentPath);
+      } catch (e) { showAlert(e.message, true); }
     } else if (t.hasAttribute("data-rename")) {
       var src = t.getAttribute("data-rename");
       var base = src.split("/").pop();

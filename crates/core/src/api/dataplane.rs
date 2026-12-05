@@ -112,6 +112,8 @@ pub const REST_ROUTES: &[(&str, &str)] = &[
     ("GET", "folder-usage"),
     // SPEC-0127 FR-8: the state of the conversions a doco converter runs on its own time.
     ("GET", "conversion-status"),
+    // The explorer icons: `fs.recalculate` for one file (`kind` search_index, chunks or conversion).
+    ("POST", "recalculate"),
     // SPEC-0045 DEC-010: `/api/fs/diff`, outside `{mount_id}`, the same
     // function as `fs.diff_files`.
     ("GET", "diff"),
@@ -185,6 +187,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/fs/{mount_id}/tail", get(tail))
         .route("/api/fs/{mount_id}/stat", get(stat))
         .route("/api/fs/{mount_id}/conversion-status", get(conversion_status))
+        .route("/api/fs/{mount_id}/recalculate", post(recalculate_route))
         .route("/api/fs/{mount_id}/exists", get(exists))
         .route("/api/fs/{mount_id}/hash", get(hash))
         .route("/api/fs/{mount_id}/count-lines", get(count_lines))
@@ -1324,6 +1327,30 @@ async fn conversion_status(
     guarded_json(state, headers, mount, |r| async move {
         let paths = q.all("path").iter().map(|p| r.norm(p)).collect::<Result<Vec<_>>>()?;
         crate::conversion_poller::status_report(&r.state, &r.mount, &paths).await
+    })
+    .await
+}
+
+/// `POST /api/fs/{mount_id}/recalculate?path=..&kind=..` (optional `set_id`): the REST face of
+/// `fs.recalculate`, for the row icons of the explorer.
+async fn recalculate_route(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded_json(state, headers, mount, |r| async move {
+        let norm = r.norm(q.req_str("path")?)?;
+        crate::tools::derived::recalculate(
+            &r.state,
+            &r.person,
+            &r.mount,
+            &norm,
+            q.req_str("kind")?,
+            q.opt("set_id").unwrap_or_default(),
+        )
+        .await
     })
     .await
 }
@@ -3034,8 +3061,8 @@ mod tests {
         // added images and image, 45 since US-0008 added document-view, 46 since
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
-        // 79 since SPEC-0127 added conversion-status.
-        assert_eq!(REST_ROUTES.len(), 79);
+        // 79 since SPEC-0127 added conversion-status, 80 with recalculate.
+        assert_eq!(REST_ROUTES.len(), 80);
         assert!(REST_ROUTES.contains(&("GET", "conversion-status")));
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));
         assert!(REST_ROUTES.contains(&("GET", "disk-usage")));

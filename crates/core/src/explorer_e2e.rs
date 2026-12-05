@@ -299,3 +299,31 @@ async fn e2e_0124_e2e003_full_explorer_flow_over_api_fs_with_session_cookie() {
     assert_eq!(st, StatusCode::OK);
     assert!(String::from_utf8(b).unwrap().contains("renamed.txt"));
 }
+
+#[tokio::test]
+async fn e2e_0129_e2e003_row_icons_recalculate_through_one_rest_route() {
+    use axum::http::{Method, StatusCode};
+    let (app, state, _dir) = setup(false).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    let bob = sign_in_cookie(&state, "bob@x.io", false).await;
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    let url = "/api/fs/docs/recalculate?path=/a.txt&kind=conversion";
+    // A non member is refused; a member asking for a file that is not there gets a plain refusal.
+    let (st, _, _) = req(&app, Method::POST, url, &[("Cookie", &bob)], vec![]).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, body) = req(&app, Method::POST, url, &[("Cookie", &ann)], vec![]).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{}", String::from_utf8_lossy(&body));
+    let (st, _, _) = req(
+        &app,
+        Method::POST,
+        "/api/fs/docs/recalculate?path=/a.txt&kind=magic",
+        &[("Cookie", &ann)],
+        vec![],
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    // The script offers the icons.
+    let (_, _, js) = req(&app, Method::GET, "/app/assets/js/explorer.js", &[], vec![]).await;
+    let js = String::from_utf8(js).unwrap();
+    assert!(js.contains("data-recalc-index") && js.contains("data-recalc-conv"));
+}
