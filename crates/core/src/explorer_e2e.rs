@@ -147,7 +147,8 @@ async fn e2e_0124_e2e001_explorer_asset_served_and_zero_external_urls() {
         "\"download\"",
         "\"download-zip\"",
         "\"preview\"",
-        "\"mkdir\"",
+        // SPEC-0132: "mkdir" moved to folderpicker.js with the new folder modal.
+        "exp-mkdir-btn",
         "\"move\"",
         "\"copy\"",
         "\"delete\"",

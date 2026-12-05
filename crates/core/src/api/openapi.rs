@@ -882,6 +882,14 @@ const OPERATIONS: &[Op] = &[
     },
     Op {
         method: "GET",
+        sub: "selection-info",
+        path: "/api/fs/{mount_id}/selection-info",
+        tool: "",
+        params: PATH_REQ,
+        body: "",
+    },
+    Op {
+        method: "GET",
         sub: "conversion-status",
         path: "/api/fs/{mount_id}/conversion-status",
         tool: "",

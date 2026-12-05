@@ -21,3 +21,19 @@ td.actions .row{justify-content:flex-end;flex-wrap:nowrap;gap:2px}
 td.actions form.inline{display:inline}
 .actions-row{flex-wrap:nowrap;gap:8px;margin-bottom:var(--sp-4)}
 .actions-row form{margin:0}
+/* Explorer selection and bulk bar (SPEC-0132). */
+[hidden]{display:none!important}
+.bulk-bar{flex-wrap:wrap;padding:8px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface-2)}
+.sel-col{width:1%;padding-right:0;white-space:nowrap}
+.sel-col input{cursor:pointer}
+#exp-tbody .row{gap:2px}
+/* Folder picker: one indent class per depth, no inline style. */
+.pk-tree{max-height:50vh;overflow:auto;border:1px solid var(--border);border-radius:var(--r);padding:4px}
+.pk-item{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:var(--r);cursor:pointer;outline-offset:-2px}
+.pk-item:hover{background:var(--surface-2)}
+.pk-item:focus-visible{outline:2px solid var(--primary-text)}
+.pk-item.sel{background:var(--primary-soft);color:var(--primary-text)}
+.pk-item.off{color:var(--text-faint);cursor:not-allowed}
+.pk-item .ico{width:16px;height:16px;flex:none}
+.pk-twist{display:inline-grid;place-items:center;width:18px;height:18px;flex:none}
+.pk-d0{padding-left:8px}.pk-d1{padding-left:26px}.pk-d2{padding-left:44px}.pk-d3{padding-left:62px}.pk-d4{padding-left:80px}.pk-d5{padding-left:98px}.pk-d6{padding-left:116px}.pk-d7{padding-left:134px}.pk-d8{padding-left:152px}.pk-d9{padding-left:170px}.pk-d10{padding-left:188px}.pk-d11{padding-left:206px}.pk-d12{padding-left:224px}

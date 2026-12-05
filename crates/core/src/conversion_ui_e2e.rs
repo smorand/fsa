@@ -322,3 +322,21 @@ async fn e2e_0127_135_an_upload_with_the_flag_answers_a_tracked_job_per_file() {
     let (_, all) = ui.status(&ui.ann, "docs", "").await;
     assert_eq!(all["files"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn e2e_0132_008_a_convertible_file_is_up_to_date_only_once_converted() {
+    let ui = Ui::new().await;
+    ui.put("docs", ANN, "/a.pdf", "one").await;
+    let vol = ui.state.stores.client("docs").await.unwrap();
+    vol.write_bytes_atomic("/n.txt", b"plain").await.unwrap();
+    let uri = "/api/fs/docs/selection-info?path=/a.pdf&path=/n.txt";
+    let (st, v) = get_json(&ui, uri).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    // The text file needs no conversion; the pdf has none yet.
+    assert_eq!((v["files"].as_u64(), v["up_to_date"].as_u64()), (Some(2), Some(1)), "{v}");
+}
+
+async fn get_json(ui: &Ui, uri: &str) -> (StatusCode, Value) {
+    let (st, _, b) = req(&ui.app, Method::GET, uri, &[("Cookie", &ui.ann)], vec![]).await;
+    (st, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}

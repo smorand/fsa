@@ -831,9 +831,7 @@ async fn render_project_tab(
              <input id=\"exp-upload-input\" class=\"input\" type=\"file\" multiple>\
              </div></div>\
              <div class=\"row\">\
-             <form id=\"exp-mkdir-form\" class=\"row\">\
-             <input id=\"exp-mkdir-name\" class=\"input\" type=\"text\" placeholder=\"New folder name\" required>\
-             <button type=\"submit\" class=\"btn sm\" data-tip=\"Create a folder with this name in the folder shown above\">Create folder</button></form>\
+             <button type=\"button\" id=\"exp-mkdir-btn\" class=\"btn sm\" data-tip=\"Create a folder in the folder shown above; a slash in the name makes sub folders\">New folder</button>\
              <form id=\"exp-search-form\" class=\"row\">\
              <select id=\"exp-search-mode\" class=\"select\">\
              <option value=\"glob\">File name (glob)</option>\
@@ -843,12 +841,24 @@ async fn render_project_tab(
              <button type=\"submit\" class=\"btn sm\" data-tip=\"Search this project with the chosen mode\">Search</button></form>\
              </div>\
              <div id=\"exp-search-results\"></div>\
+             <div id=\"exp-bulk\" class=\"row bulk-bar\" hidden>\
+             <strong id=\"exp-bulk-count\" aria-live=\"polite\">0 selected</strong>\
+             <button type=\"button\" class=\"btn sm ghost\" data-bulk=\"clear\" data-tip=\"Untick every item\">Clear</button>\
+             <button type=\"button\" class=\"btn sm danger\" data-bulk=\"delete\" data-tip=\"Move the selected items to the trash\">Delete</button>\
+             <button type=\"button\" class=\"btn sm\" data-bulk=\"info\" data-tip=\"Count the files, the size and the state of the metadata of the selection\">Info</button>\
+             <button type=\"button\" class=\"btn sm\" data-bulk=\"download\" data-tip=\"Download the selected items together as one zip file\">Download all</button>\
+             <button type=\"button\" class=\"btn sm\" data-bulk=\"move\" data-tip=\"Move the selected items to another folder\">Move</button>\
+             <button type=\"button\" class=\"btn sm\" data-bulk=\"reconvert\" data-tip=\"Convert the selected documents to Markdown again\">Reconvert</button>\
+             <button type=\"button\" class=\"btn sm\" data-bulk=\"reindex\" data-tip=\"Rebuild the search entries of the selected files now\">Recalculate search</button>\
+             </div>\
              <div class=\"table-wrap\"><table><thead><tr>\
+             <th class=\"sel-col\"><input type=\"checkbox\" id=\"exp-select-all\" aria-label=\"Select all the items shown\" data-tip=\"Select every item shown in this folder\"></th>\
              <th>Name</th><th>Size</th><th>Modified</th><th>Actions</th>\
              </tr></thead><tbody id=\"exp-tbody\"></tbody></table></div>\
              </div></div>\
              <script src=\"/app/assets/js/conversion.js\" defer></script>\
-             <script src=\"/app/assets/js/explorer.js\" defer></script>"
+             <script src=\"/app/assets/js/explorer.js\" defer></script>\
+             <script src=\"/app/assets/js/folderpicker.js\" defer></script>"
         ));
     } else {
         body.push_str(

@@ -114,6 +114,8 @@ pub const REST_ROUTES: &[(&str, &str)] = &[
     ("GET", "conversion-status"),
     // The explorer icons: `fs.recalculate` for one file (`kind` search_index, chunks or conversion).
     ("POST", "recalculate"),
+    // SPEC-0132 FR-3: totals of an explorer selection, folders expanded to their files.
+    ("GET", "selection-info"),
     // SPEC-0045 DEC-010: `/api/fs/diff`, outside `{mount_id}`, the same
     // function as `fs.diff_files`.
     ("GET", "diff"),
@@ -188,6 +190,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/fs/{mount_id}/stat", get(stat))
         .route("/api/fs/{mount_id}/conversion-status", get(conversion_status))
         .route("/api/fs/{mount_id}/recalculate", post(recalculate_route))
+        .route("/api/fs/{mount_id}/selection-info", get(selection_info_route))
         .route("/api/fs/{mount_id}/exists", get(exists))
         .route("/api/fs/{mount_id}/hash", get(hash))
         .route("/api/fs/{mount_id}/count-lines", get(count_lines))
@@ -565,7 +568,9 @@ async fn mkdir(
 ) -> Response {
     guarded_json(state, headers, mount, |r| async move {
         let a = body_args(&body)?;
-        let norm = r.norm(&a.str("path")?)?;
+        let raw = a.str("path")?;
+        check_folder_name(&raw)?;
+        let norm = r.norm(&raw)?;
         fs_ops::mkdir(
             &r.client,
             r.safety(),
@@ -578,6 +583,37 @@ async fn mkdir(
         .await
     })
     .await
+}
+
+/// Longest name one path segment may have, in characters.
+const MAX_SEGMENT_CHARS: usize = 255;
+
+/// The names the new folder modal promises to refuse (SPEC-0132 FR-5), judged on the path as
+/// typed. `normalize_path` would silently fold `a/../b` or `a//b` into another folder, so the
+/// refusal has to look at the raw text, before anything is created. A trailing `/` is allowed.
+fn check_folder_name(raw: &str) -> Result<()> {
+    let body = raw.strip_suffix('/').unwrap_or(raw);
+    let body = body.strip_prefix('/').unwrap_or(body);
+    if body.is_empty() {
+        return Err(ToolError::invalid_argument("folder name is empty"));
+    }
+    for segment in body.split('/') {
+        let bad = if segment.is_empty() {
+            Some("a name has an empty part (two slashes in a row)".to_string())
+        } else if segment == "." || segment == ".." {
+            Some(format!("'{segment}' is not a folder name (dot segments are refused)"))
+        } else if segment.chars().any(char::is_control) {
+            Some("a name has control characters".to_string())
+        } else if segment.chars().count() > MAX_SEGMENT_CHARS {
+            Some(format!("a name is longer than {MAX_SEGMENT_CHARS} characters"))
+        } else {
+            None
+        };
+        if let Some(why) = bad {
+            return Err(ToolError::invalid_argument(why));
+        }
+    }
+    Ok(())
 }
 
 /// Delete a path, with the same `recursive` and `trash` semantics as the tool.
@@ -1327,6 +1363,27 @@ async fn conversion_status(
     guarded_json(state, headers, mount, |r| async move {
         let paths = q.all("path").iter().map(|p| r.norm(p)).collect::<Result<Vec<_>>>()?;
         crate::conversion_poller::status_report(&r.state, &r.mount, &paths).await
+    })
+    .await
+}
+
+/// `GET /api/fs/{mount_id}/selection-info?path=..&path=..` (SPEC-0132 FR-3): counts, bytes,
+/// up to date and searchable files of a selection, at most 500 paths. Members only.
+async fn selection_info_route(
+    State(state): State<Arc<AppState>>,
+    Path(mount): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<Vec<(String, String)>>,
+) -> Response {
+    let q = Q(q);
+    guarded_json(state, headers, mount, |r| async move {
+        // The count is judged before any path is resolved, so an oversized request costs nothing.
+        let given = q.all("path");
+        if given.len() > crate::tools::selection_info::MAX_PATHS {
+            return crate::tools::selection_info::selection_info(&r.state, &r.mount, &given).await;
+        }
+        let paths = given.iter().map(|p| r.norm(p)).collect::<Result<Vec<_>>>()?;
+        crate::tools::selection_info::selection_info(&r.state, &r.mount, &paths).await
     })
     .await
 }
@@ -3061,8 +3118,9 @@ mod tests {
         // added images and image, 45 since US-0008 added document-view, 46 since
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
-        // 79 since SPEC-0127 added conversion-status, 80 with recalculate.
-        assert_eq!(REST_ROUTES.len(), 80);
+        // 79 since SPEC-0127 added conversion-status, 80 with recalculate, 81 with selection-info.
+        assert_eq!(REST_ROUTES.len(), 81);
+        assert!(REST_ROUTES.contains(&("GET", "selection-info")));
         assert!(REST_ROUTES.contains(&("GET", "conversion-status")));
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));
         assert!(REST_ROUTES.contains(&("GET", "disk-usage")));

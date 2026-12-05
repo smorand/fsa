@@ -1078,7 +1078,7 @@ stored in the relational database.
 
 ## Documentation
 
-Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, move, copy, delete, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
+Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, select and bulk actions (delete, info, download all, move, reconvert, recalculate search), a folder picker for move and copy, a new folder window, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
 
 `AGENTS.md` is the compact index. Details live in [`.agent_docs/`](.agent_docs/):
 architecture, tools, api, git, config, backends, testing, lineage, agent.
@@ -1086,3 +1086,7 @@ architecture, tools, api, git, config, backends, testing, lineage, agent.
 ## License
 
 MIT
+
+### Explorer selection and bulk actions
+
+Tick rows (or ctrl and cmd click) in the project file list: a bar offers Delete (to the trash, after a confirmation), Info, Download all (one zip), Move (folder picker), Reconvert and Recalculate search. Each action reports `N requested, S skipped, F failed: reason` and never stops at the first failure. Info calls `GET /api/fs/{mount_id}/selection-info?path=..&path=..` (members only, at most 500 paths, folders expanded to their files) and shows files, folders, bytes, files up to date, searchable files and missing paths. Move and Copy open a folder picker (tree, keyboard, New folder inside). The New folder button opens a window: `a/b/c` creates every level, an existing folder is accepted, and an empty name, a `.` or `..` part, `a//b`, a part over 255 characters or control characters are refused with nothing created.

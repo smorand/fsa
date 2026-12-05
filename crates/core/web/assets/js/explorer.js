@@ -7,14 +7,18 @@
   var mount = panel.getAttribute("data-mount") || "";
   var searchEnabled = panel.getAttribute("data-search-enabled") === "true";
   var currentPath = "/";
+  /* The server refuses a longer selection-info request, so the screen does not send it. */
+  var MAX_INFO_PATHS = 500;
 
   var alertBox = document.getElementById("exp-alert");
   var breadcrumbEl = document.getElementById("exp-breadcrumb");
   var tbodyEl = document.getElementById("exp-tbody");
   var uploadInput = document.getElementById("exp-upload-input");
   var dropZone = document.getElementById("exp-drop-zone");
-  var mkdirForm = document.getElementById("exp-mkdir-form");
-  var mkdirInput = document.getElementById("exp-mkdir-name");
+  var mkdirBtn = document.getElementById("exp-mkdir-btn");
+  var bulkBar = document.getElementById("exp-bulk");
+  var bulkCount = document.getElementById("exp-bulk-count");
+  var selectAll = document.getElementById("exp-select-all");
   var zipLink = document.getElementById("exp-zip-link");
   var searchForm = document.getElementById("exp-search-form");
   var searchMode = document.getElementById("exp-search-mode");
@@ -141,8 +145,10 @@
     }
   }
 
-  async function loadDir(path) {
+  /* keep: a reload of the same folder (a finished conversion) leaves the ticked rows ticked. */
+  async function loadDir(path, keep) {
     currentPath = path || "/";
+    if (!keep) selected = {};
     renderBreadcrumb();
     showAlert("", false);
     try {
@@ -167,13 +173,18 @@
   }
 
   var fileSizes = {};
+  /* The rows on screen (path to "is a folder") and the ones ticked. Both are reset with the folder. */
+  var shown = {};
+  var selected = {};
   /* The documents a converter is offered (the server's built in list; it refuses the rest). */
   var CONVERTIBLE = /\.(pptx|pptm|potx|ppsx|ppt|docx|doc|pdf|mp3|m4a|wav|ogg|flac|aac|opus|wma|mp4|mov|mkv|webm|avi|m4v|mpeg|mpg)$/i;
   function isConvertible(name) { return CONVERTIBLE.test(name); }
   function renderEntries(entries) {
     if (!tbodyEl) return;
+    shown = {};
     if (!entries.length) {
-      tbodyEl.innerHTML = "<tr><td colspan=\"4\" class=\"muted\">Empty folder.</td></tr>";
+      tbodyEl.innerHTML = "<tr><td colspan=\"5\" class=\"muted\">Empty folder.</td></tr>";
+      refreshBulk();
       return;
     }
     var rows = "";
@@ -186,13 +197,16 @@
       var label = isDir ? (escapeHtml(e.name) + "/") : escapeHtml(e.name);
       // A folder is entered by its name; a file is only named, its actions are the icons.
       fileSizes[full] = e.size || 0;
+      shown[full] = isDir;
       var openBtn = isDir
         ? "<button type=\"button\" class=\"btn sm\" data-tip=\"Open this folder\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
         : "<strong class=\"file-name\">" + label + "</strong>";
       var downloadHref = isDir
         ? apiUrl("download-zip", "path=" + encFull)
         : apiUrl("download", "path=" + encFull);
-      rows += "<tr>" +
+      rows += "<tr data-row=\"" + escapeHtml(full) + "\">" +
+        "<td class=\"sel-col\"><input type=\"checkbox\" data-select=\"" + escapeHtml(full) + "\" data-dir=\"" + (isDir ? "1" : "0") + "\"" + (selected[full] !== undefined ? " checked" : "") +
+        " aria-label=\"Select " + escapeHtml(e.name) + "\" data-tip=\"Select this item for a bulk action\"></td>" +
         "<td>" + openBtn + (isDir ? "" : " <span data-conv-path=\"" + escapeHtml(full) + "\"></span>") + "</td>" +
         "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
@@ -209,6 +223,7 @@
         "</div></td></tr>";
     }
     tbodyEl.innerHTML = rows;
+    refreshBulk();
     watchConversions();
   }
 
@@ -217,7 +232,7 @@
   function watchConversions() {
     if (!window.FsaConversion || !tbodyEl) return;
     window.FsaConversion.scan(tbodyEl, mount, function () {
-      loadDir(currentPath);
+      loadDir(currentPath, true);
     });
   }
 
@@ -340,6 +355,220 @@
     }
   }
 
+
+  /* ---- Selection and bulk actions (SPEC-0132) ---- */
+
+  function selectedPaths() { return Object.keys(selected); }
+
+  /* Keeps the page in step with `selected`: the boxes, the header box, the bar above the table. */
+  function refreshBulk() {
+    var paths = Object.keys(selected);
+    for (var i = 0; i < paths.length; i++) if (shown[paths[i]] === undefined) delete selected[paths[i]];
+    var boxes = tbodyEl ? tbodyEl.querySelectorAll("input[data-select]") : [];
+    var ticked = 0;
+    for (var j = 0; j < boxes.length; j++) {
+      var on = selected[boxes[j].getAttribute("data-select")] !== undefined;
+      boxes[j].checked = on;
+      if (on) ticked++;
+    }
+    if (selectAll) {
+      selectAll.checked = boxes.length > 0 && ticked === boxes.length;
+      selectAll.indeterminate = ticked > 0 && ticked < boxes.length;
+    }
+    var n = Object.keys(selected).length;
+    if (bulkBar) bulkBar.hidden = n === 0;
+    if (bulkCount) bulkCount.textContent = n + " selected";
+  }
+
+  function setSelected(path, on) {
+    if (on) selected[path] = shown[path] === true;
+    else delete selected[path];
+  }
+
+  /* One action over many items. work(path, isDir) resolves "ok" or "skip" and throws to fail;
+     one failure never stops the others. The alert reads "12 requested, 2 skipped, 1 failed: reason". */
+  async function runBulk(label, paths, work) {
+    var skipped = 0;
+    var failed = 0;
+    var firstReason = "";
+    for (var i = 0; i < paths.length; i++) {
+      try {
+        var res = await work(paths[i], selected[paths[i]] === true);
+        if (res === "skip") skipped++;
+      } catch (e) {
+        failed++;
+        if (!firstReason) firstReason = paths[i] + ": " + e.message;
+      }
+    }
+    var msg = label + ": " + paths.length + " requested";
+    if (skipped) msg += ", " + skipped + " skipped";
+    if (failed) msg += ", " + failed + " failed: " + firstReason;
+    showAlert(msg, failed > 0);
+    return failed;
+  }
+
+  function baseName(path) { return path.split("/").pop(); }
+
+  /* The dialogs live in folderpicker.js; a page that lost it says so instead of doing nothing. */
+  function dialogs() {
+    if (window.FsaDialogs) return window.FsaDialogs;
+    showAlert("The folder picker script did not load: reload the page.", true);
+    return null;
+  }
+
+  async function reloadAfter() {
+    selected = {};
+    await loadDir(currentPath, true);
+  }
+
+  /* Move or copy one item into a folder; a name already there is an error of that item only. */
+  function placeInto(op, src, folder) {
+    var dst = joinPath(folder, baseName(src));
+    if (dst === src) {
+      if (op === "move") return Promise.resolve("skip");
+      dst = src + ".copy";
+    }
+    return apiJson("POST", op, "", { source: src, destination: dst }).then(function () { return "ok"; });
+  }
+
+  /* Blocked in the picker: a folder cannot go into itself, nor below itself. */
+  function folderSources(paths) {
+    var out = [];
+    for (var i = 0; i < paths.length; i++) if (shown[paths[i]] === true || selected[paths[i]] === true) out.push(paths[i]);
+    return out;
+  }
+
+  async function chooseFolder(title, label, sources) {
+    var d = dialogs();
+    if (!d) return null;
+    return d.pickFolder({ mount: mount, start: currentPath, blocked: folderSources(sources), title: title, selectLabel: label });
+  }
+
+  async function bulkDelete(paths) {
+    var d = dialogs();
+    if (!d) return;
+    var dirs = folderSources(paths).length;
+    var text = "Move " + paths.length + " item" + (paths.length === 1 ? "" : "s") + " to the trash" +
+      (dirs ? " (" + dirs + " folder" + (dirs === 1 ? "" : "s") + " with everything inside)" : "") + "? You can restore them from the trash.";
+    if (!(await d.confirm("Delete the selection", text, "Delete", true))) return;
+    await runBulk("Delete", paths, function (p, isDir) {
+      return apiJson("POST", "delete", "", { path: p, recursive: isDir }).then(function () { return "ok"; });
+    });
+    await reloadAfter();
+  }
+
+  async function bulkInfo(paths) {
+    var d = dialogs();
+    if (!d) return;
+    if (paths.length > MAX_INFO_PATHS) {
+      showAlert("Info reads at most " + MAX_INFO_PATHS + " items at once; " + paths.length + " are selected.", true);
+      return;
+    }
+    try {
+      var qs = paths.map(function (p) { return "path=" + encodeURIComponent(p); }).join("&");
+      var r = await apiJson("GET", "selection-info", qs);
+      var rows = [
+        ["Files", r.files], ["Folders", r.folders], ["Total size", fmtSize(r.bytes)],
+        ["Up to date (converted metadata current, or nothing to convert)", r.up_to_date + " of " + r.files],
+        ["Searchable (search entries)", r.searchable + " of " + r.files],
+        ["No longer there", r.missing]
+      ];
+      var html = "<table><tbody>";
+      for (var i = 0; i < rows.length; i++) html += "<tr><th scope=\"row\">" + escapeHtml(rows[i][0]) + "</th><td>" + escapeHtml(rows[i][1]) + "</td></tr>";
+      d.modal({ title: "Selection info", html: html + "</tbody></table>", actions: [{ id: "ok", label: "Close", primary: true, tip: "Close this window" }] });
+      showAlert("Info: " + paths.length + " requested", false);
+    } catch (e) { showAlert("Info: " + paths.length + " requested, 1 failed: " + e.message, true); }
+  }
+
+  async function bulkDownload(paths) {
+    try {
+      var r = await apiJson("POST", "export-zip", "", { paths: paths });
+      showAlert("Download all: " + paths.length + " requested", false);
+      selected = {};
+      refreshBulk();
+      if (r && r.url) window.location.href = r.url;
+    } catch (e) { showAlert("Download all: " + paths.length + " requested, 1 failed: " + e.message, true); }
+  }
+
+  async function bulkMove(paths) {
+    var dest = await chooseFolder("Move to a folder", "Move here", paths);
+    if (!dest) return;
+    await runBulk("Move", paths, function (p) { return placeInto("move", p, dest); });
+    await reloadAfter();
+  }
+
+  async function bulkRecalc(paths, kind) {
+    var label = kind === "conversion" ? "Reconvert" : "Recalculate search";
+    await runBulk(label, paths, function (p, isDir) {
+      if (isDir || (kind === "conversion" && !isConvertible(baseName(p)))) return Promise.resolve("skip");
+      return apiJson("POST", "recalculate", "path=" + encodeURIComponent(p) + "&kind=" + kind).then(function () { return "ok"; });
+    });
+    await reloadAfter();
+  }
+
+  async function rowPlace(op, src) {
+    var isDir = shown[src] === true;
+    var dest = await chooseFolder(op === "move" ? "Move to a folder" : "Copy to a folder", op === "move" ? "Move here" : "Copy here", isDir ? [src] : []);
+    if (!dest) return;
+    try {
+      var res = await placeInto(op, src, dest);
+      showAlert(res === "skip" ? "Already in that folder." : (op === "move" ? "Moved." : "Copied."), false);
+      await loadDir(currentPath);
+    } catch (e) { showAlert(e.message, true); }
+  }
+
+  async function newFolderModal() {
+    var d = dialogs();
+    if (!d) return;
+    var made = await d.newFolder({ mount: mount, parent: currentPath });
+    if (!made) return;
+    showAlert("Folder ready: " + made, false);
+    await loadDir(currentPath);
+  }
+
+  if (tbodyEl) {
+    tbodyEl.addEventListener("change", function (ev) {
+      var box = ev.target;
+      if (!box || !box.hasAttribute || !box.hasAttribute("data-select")) return;
+      setSelected(box.getAttribute("data-select"), box.checked);
+      refreshBulk();
+    });
+    // Ctrl or cmd click on a row ticks it; a plain click keeps its usual meaning.
+    tbodyEl.addEventListener("click", function (ev) {
+      if (!(ev.ctrlKey || ev.metaKey)) return;
+      var target = ev.target;
+      if (target.closest && target.closest("button, a, input")) return;
+      var row = target.closest ? target.closest("tr[data-row]") : null;
+      if (!row) return;
+      var path = row.getAttribute("data-row");
+      setSelected(path, selected[path] === undefined);
+      refreshBulk();
+    });
+  }
+  if (selectAll) {
+    selectAll.addEventListener("change", function () {
+      var paths = Object.keys(shown);
+      for (var i = 0; i < paths.length; i++) setSelected(paths[i], selectAll.checked);
+      refreshBulk();
+    });
+  }
+  if (bulkBar) {
+    bulkBar.addEventListener("click", function (ev) {
+      var btn = ev.target.closest ? ev.target.closest("[data-bulk]") : null;
+      if (!btn) return;
+      var paths = selectedPaths();
+      if (!paths.length) return;
+      var which = btn.getAttribute("data-bulk");
+      if (which === "clear") { selected = {}; refreshBulk(); }
+      else if (which === "delete") bulkDelete(paths);
+      else if (which === "info") bulkInfo(paths);
+      else if (which === "download") bulkDownload(paths);
+      else if (which === "move") bulkMove(paths);
+      else if (which === "reconvert") bulkRecalc(paths, "conversion");
+      else if (which === "reindex") bulkRecalc(paths, "search_index");
+    });
+  }
+
   panel.addEventListener("click", async function (ev) {
     var t = ev.target && ev.target.closest
       ? ev.target.closest("[data-nav],[data-preview],[data-meta],[data-recalc-index],[data-recalc-conv],[data-rename],[data-move],[data-copy],[data-delete]")
@@ -372,23 +601,9 @@
         await loadDir(currentPath);
       } catch (e) { showAlert(e.message, true); }
     } else if (t.hasAttribute("data-move")) {
-      var msrc = t.getAttribute("data-move");
-      var mdst = window.prompt("Move to destination path:", msrc);
-      if (!mdst || mdst === msrc) return;
-      try {
-        await apiJson("POST", "move", "", { source: msrc, destination: mdst });
-        showAlert("Moved.", false);
-        await loadDir(currentPath);
-      } catch (e) { showAlert(e.message, true); }
+      await rowPlace("move", t.getAttribute("data-move"));
     } else if (t.hasAttribute("data-copy")) {
-      var csrc = t.getAttribute("data-copy");
-      var cdst = window.prompt("Copy to destination path:", csrc + ".copy");
-      if (!cdst) return;
-      try {
-        await apiJson("POST", "copy", "", { source: csrc, destination: cdst });
-        showAlert("Copied.", false);
-        await loadDir(currentPath);
-      } catch (e) { showAlert(e.message, true); }
+      await rowPlace("copy", t.getAttribute("data-copy"));
     } else if (t.hasAttribute("data-delete")) {
       var dsrc = t.getAttribute("data-delete");
       var isDir = t.getAttribute("data-dir") === "1";
@@ -415,19 +630,7 @@
     });
   }
 
-  if (mkdirForm) {
-    mkdirForm.addEventListener("submit", async function (ev) {
-      ev.preventDefault();
-      var name = (mkdirInput && mkdirInput.value.trim()) || "";
-      if (!name) return;
-      try {
-        await apiJson("POST", "mkdir", "", { path: joinPath(currentPath, name), parents: true });
-        mkdirInput.value = "";
-        showAlert("Folder created.", false);
-        await loadDir(currentPath);
-      } catch (e) { showAlert(e.message, true); }
-    });
-  }
+  if (mkdirBtn) mkdirBtn.addEventListener("click", newFolderModal);
 
   if (searchForm) {
     searchForm.addEventListener("submit", async function (ev) {

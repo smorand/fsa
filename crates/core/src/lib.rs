@@ -47,6 +47,8 @@ pub mod purge;
 pub mod quota;
 pub mod safety;
 pub mod search;
+#[cfg(test)]
+mod selection_e2e;
 pub mod settings;
 pub mod settings_screen;
 pub mod state;
