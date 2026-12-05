@@ -610,6 +610,9 @@ fn actions_section(token: &str, mount: &str, path: &str, set_id: Option<&str>) -
         "<section class=\"card\" data-section=\"actions\">\n<div class=\"card-h\"><h3>Recalculate</h3></div><div class=\"card-b\">\n",
     );
     out.push_str(&form("search_index", "Recalculate the search entries", None));
+    if crate::docs::service::eligible(path) {
+        out.push_str(&form("conversion", "Convert the document again", None));
+    }
     if let Some(id) = set_id {
         out.push_str(&form("chunks", "Recalculate the chunk set shown", Some(id)));
     }

@@ -479,3 +479,11 @@ async fn e2e_0111_012_a_token_works_once() {
     assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
     assert_eq!(w.env.jobs(NOTES).await.len(), 1, "the replay started no second job");
 }
+
+#[test]
+fn e2e_0129_e2e001_a_convertible_document_can_be_converted_again_by_hand() {
+    let pdf = super::actions_section("tok", "p", "/a.pdf", None);
+    assert!(pdf.contains("name=\"kind\" value=\"conversion\""), "{pdf}");
+    let md = super::actions_section("tok", "p", "/a.md", None);
+    assert!(!md.contains("value=\"conversion\""), "{md}");
+}

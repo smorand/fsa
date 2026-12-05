@@ -166,6 +166,7 @@
       "\" title=\"" + escapeHtml(label) + "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</button>";
   }
 
+  var fileSizes = {};
   function renderEntries(entries) {
     if (!tbodyEl) return;
     if (!entries.length) {
@@ -180,9 +181,11 @@
       var encMount = encodeURIComponent(mount);
       var isDir = e.kind === "dir";
       var label = isDir ? (escapeHtml(e.name) + "/") : escapeHtml(e.name);
+      // A folder is entered by its name; a file is only named, its actions are the icons.
+      fileSizes[full] = e.size || 0;
       var openBtn = isDir
         ? "<button type=\"button\" class=\"btn sm\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
-        : "<button type=\"button\" class=\"btn sm\" data-preview=\"" + escapeHtml(full) + "\" data-size=\"" + (e.size || 0) + "\">" + label + "</button>";
+        : "<strong class=\"file-name\">" + label + "</strong>";
       var downloadHref = isDir
         ? apiUrl("download-zip", "path=" + encFull)
         : apiUrl("download", "path=" + encFull);
@@ -192,6 +195,7 @@
         "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
         "<td><div class=\"row\">" +
           iconLink(downloadHref, "download", "Download") +
+          (isDir ? "" : iconBtn("data-preview", full, "eye", "Preview")) +
           (isDir ? "" : iconBtn("data-meta", full, "file-text", "File metadata")) +
           iconBtn("data-rename", full, "edit", "Rename") +
           iconBtn("data-move", full, "arrow-right", "Move") +
@@ -212,7 +216,7 @@
     });
   }
 
-  /* The file modal: choose Download, File metadata or Preview. */
+  /* The file modal: the preview or the metadata of one file, chosen by its row icon. */
   var fileModal = null;
   var fileBody = null;
   var fileTitle = null;
@@ -236,19 +240,10 @@
     ensureModal();
     var encPath = encodeURIComponent(path);
     fileTitle.textContent = path;
-    fileActions.innerHTML =
-      "<a class=\"btn primary\" href=\"" + escapeHtml(apiUrl("download", "path=" + encPath)) + "\">" + ico("download") + " Download</a>" +
-      "<button type=\"button\" class=\"btn\" data-act=\"meta\">" + ico("file-text") + " File metadata</button>" +
-      "<button type=\"button\" class=\"btn\" data-act=\"preview\">" + ico("eye") + " Preview</button>";
-    fileActions.onclick = function (ev) {
-      var b = ev.target.closest ? ev.target.closest("[data-act]") : null;
-      if (!b) return;
-      if (b.getAttribute("data-act") === "meta") showMetadata(path);
-      else showPreview(path, size);
-    };
-    fileBody.innerHTML = "<p class=\"muted\">Choose what to do with this file.</p>";
+    fileActions.innerHTML = "";
     fileModal.classList.add("open");
     if (view === "meta") showMetadata(path);
+    else showPreview(path, size);
   }
 
   async function showMetadata(path) {
@@ -334,7 +329,8 @@
     if (t.hasAttribute("data-nav")) {
       await loadDir(t.getAttribute("data-nav"));
     } else if (t.hasAttribute("data-preview")) {
-      openFile(t.getAttribute("data-preview"), Number(t.getAttribute("data-size") || "0"));
+      var pvPath = t.getAttribute("data-preview");
+      openFile(pvPath, fileSizes[pvPath] || Number(t.getAttribute("data-size") || "0"));
     } else if (t.hasAttribute("data-meta")) {
       openFile(t.getAttribute("data-meta"), 0, "meta");
     } else if (t.hasAttribute("data-rename")) {
