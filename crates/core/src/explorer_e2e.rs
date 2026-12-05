@@ -326,4 +326,6 @@ async fn e2e_0129_e2e003_row_icons_recalculate_through_one_rest_route() {
     let (_, _, js) = req(&app, Method::GET, "/app/assets/js/explorer.js", &[], vec![]).await;
     let js = String::from_utf8(js).unwrap();
     assert!(js.contains("data-recalc-index") && js.contains("data-recalc-conv"));
+    // The Markdown a conversion leaves next to its document is folded away unless asked for.
+    assert!(js.contains("exp-show-companions") && js.contains("companions[pvPath]"));
 }

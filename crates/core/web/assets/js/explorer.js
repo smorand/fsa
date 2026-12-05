@@ -167,6 +167,21 @@
   }
 
   var fileSizes = {};
+  var companions = {};
+  var showCompanions = false;
+  function ensureCompanionToggle() {
+    if (document.getElementById("exp-show-companions") || !tbodyEl) return;
+    var table = tbodyEl.closest("table");
+    if (!table || !table.parentNode) return;
+    var label = document.createElement("label");
+    label.className = "check";
+    label.innerHTML = "<input type=\"checkbox\" id=\"exp-show-companions\"> Show the converted Markdown files";
+    table.parentNode.insertBefore(label, table);
+    label.firstChild.addEventListener("change", function (ev) {
+      showCompanions = !!ev.target.checked;
+      loadDir(currentPath);
+    });
+  }
   /* The documents a converter is offered (the server's built in list; it refuses the rest). */
   var CONVERTIBLE = /\.(pptx|pptm|potx|ppsx|ppt|docx|doc|pdf|mp3|m4a|wav|ogg|flac|aac|opus|wma|mp4|mov|mkv|webm|avi|m4v|mpeg|mpg)$/i;
   function isConvertible(name) { return CONVERTIBLE.test(name); }
@@ -177,8 +192,25 @@
       return;
     }
     var rows = "";
+    // A converted document keeps its Markdown next to it. That file is the metadata of the
+    // document (see its File metadata and Preview), so it is folded away unless asked for.
+    companions = {};
+    var folded = {};
+    var names = {};
+    for (var n = 0; n < entries.length; n++) if (entries[n].kind !== "dir") names[entries[n].name] = true;
+    for (var c = 0; c < entries.length; c++) {
+      var ce = entries[c];
+      if (ce.kind === "dir" || !isConvertible(ce.name)) continue;
+      var stem = ce.name.replace(/\.[^.]+$/, "");
+      if (names[stem + ".md"]) {
+        companions[joinPath(currentPath, ce.name)] = joinPath(currentPath, stem + ".md");
+        folded[stem + ".md"] = true;
+      }
+    }
+    ensureCompanionToggle();
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
+      if (folded[e.name] && !showCompanions) continue;
       var full = joinPath(currentPath, e.name);
       var encFull = encodeURIComponent(full);
       var encMount = encodeURIComponent(mount);
@@ -241,14 +273,14 @@
     fileActions = document.getElementById("exp-modal-actions");
   }
 
-  function openFile(path, size, view) {
+  function openFile(path, size, view, previewPath) {
     ensureModal();
     var encPath = encodeURIComponent(path);
     fileTitle.textContent = path;
     fileActions.innerHTML = "";
     fileModal.classList.add("open");
     if (view === "meta") showMetadata(path);
-    else showPreview(path, size);
+    else showPreview(previewPath || path, previewPath ? 0 : size);
   }
 
   async function showMetadata(path) {
@@ -335,7 +367,7 @@
       await loadDir(t.getAttribute("data-nav"));
     } else if (t.hasAttribute("data-preview")) {
       var pvPath = t.getAttribute("data-preview");
-      openFile(pvPath, fileSizes[pvPath] || Number(t.getAttribute("data-size") || "0"));
+      openFile(pvPath, fileSizes[pvPath] || Number(t.getAttribute("data-size") || "0"), undefined, companions[pvPath]);
     } else if (t.hasAttribute("data-meta")) {
       openFile(t.getAttribute("data-meta"), 0, "meta");
     } else if (t.hasAttribute("data-recalc-index") || t.hasAttribute("data-recalc-conv")) {
