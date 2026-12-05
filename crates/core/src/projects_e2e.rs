@@ -641,3 +641,20 @@ async fn e2e_0128_e2e001_new_project_form_preselects_the_default_index_mode() {
     bad.search.default_index_mode = "hybrid".into();
     assert!(bad.check().unwrap_err().message.contains("default_index_mode"));
 }
+
+#[tokio::test]
+async fn e2e_0128_e2e005_the_indexing_profile_is_on_the_overview_tab() {
+    use axum::http::Method;
+    let (app, state, _dir) = test_app(&["root@x.io"]).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    admin::create_own_project(&state, "ann@x.io", "doc-1").await.unwrap();
+    let (_, _, body) =
+        send_req(&app, Method::GET, "/app/projects/doc-1", &[("Cookie", &ann), HTML], "").await;
+    let ov = body.find("id=\"pt-overview\"").expect("overview panel");
+    let st = body.find("id=\"pt-settings\"").expect("settings panel");
+    let profile = body.find("/app/projects/doc-1/settings/profile").expect("profile form");
+    let (lo, hi) = if ov < st { (ov, st) } else { (ov, body.len()) };
+    assert!(lo < profile && profile < hi, "the profile form sits in the overview panel");
+    let settings_part = if st > ov { &body[st..] } else { &body[st..ov] };
+    assert!(!settings_part.contains("settings/profile"), "and not in the settings panel");
+}

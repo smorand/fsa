@@ -136,7 +136,7 @@ fn check_default_kind(kind: &str) -> Result<()> {
     if DEFAULT_KINDS.contains(&kind) {
         Ok(())
     } else {
-        Err(invalid("kind must be 'text_embedding' or 'reranker'"))
+        Err(invalid("kind must be 'text_embedding', 'image_embedding' or 'reranker'"))
     }
 }
 
@@ -681,6 +681,7 @@ impl Registry {
     pub async fn default_models(&self) -> Result<Defaults> {
         Ok(Defaults {
             text_embedding: self.store.default_model("text_embedding").await?,
+            image_embedding: self.store.default_model("image_embedding").await?,
             reranker: self.store.default_model("reranker").await?,
         })
     }
@@ -773,6 +774,19 @@ impl RegistryTargets {
         Self::target_of(&store, &model, &row, suffix).map(Some)
     }
 
+    /// The default model of `kind` with its provider's `/embeddings` url, bearer and measured width.
+    async fn default_with_width(
+        &self,
+        kind: &str,
+    ) -> Result<Option<(String, String, Option<SecretText>, Option<u32>)>> {
+        let Some(store) = self.admin.settings() else { return Ok(None) };
+        let Some((model, row)) = store.default_with_provider(kind).await? else {
+            return Ok(None);
+        };
+        let (url, name, bearer) = Self::target_of(&store, &model, &row, "/embeddings")?;
+        Ok(Some((url, name, bearer, model.dimension.and_then(|d| u32::try_from(d).ok()))))
+    }
+
     /// The model a project's profile names for `kind`, as a target of its
     /// declared width; `None` when the profile names none (SPEC-0108 FR-NEW-001).
     async fn profile_model(
@@ -833,7 +847,19 @@ impl crate::search::embedding::EmbedTargets for RegistryTargets {
         &self,
         project: &str,
     ) -> Result<Option<crate::search::embedding::ProjectTarget>> {
-        self.profile_model(project, "image_embedding").await
+        if let Some(found) = self.profile_model(project, "image_embedding").await? {
+            return Ok(Some(found));
+        }
+        // No image model in the profile: the server default one, at its own measured width.
+        let Some((url, name, bearer, dimension)) =
+            self.default_with_width("image_embedding").await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(crate::search::embedding::ProjectTarget {
+            target: crate::search::embedding::EmbedTarget { url, model: name, bearer },
+            dimension,
+        }))
     }
 }
 

@@ -109,14 +109,6 @@ pub(crate) async fn get_indexing_profile(
         .await
 }
 
-/// Every project with its profile, for the models screen (platform admin only).
-pub(crate) async fn list_profiles(state: &AppState, person: &str) -> Result<Vec<Value>> {
-    state.require_admin(person)?;
-    registry(state)?
-        .list_profiles_json(&state.config.search.chunking(), configured_model(state).as_ref())
-        .await
-}
-
 /// A text argument: `null` and absent are one, any other type is refused.
 fn text_arg(v: Option<Value>, name: &str) -> Result<Option<String>> {
     match v {

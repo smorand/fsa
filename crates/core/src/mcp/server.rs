@@ -1895,7 +1895,7 @@ pub struct ModelIdArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetDefaultModelArgs {
-    /// Kind of the default: text_embedding or reranker.
+    /// Kind of the default: text_embedding, image_embedding or reranker.
     pub kind: String,
     /// Id of the model, which must be of that kind.
     pub model_id: String,
@@ -1903,7 +1903,7 @@ pub struct SetDefaultModelArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ClearDefaultModelArgs {
-    /// Kind whose default is removed: text_embedding or reranker.
+    /// Kind whose default is removed: text_embedding, image_embedding or reranker.
     pub kind: String,
 }
 
@@ -4240,7 +4240,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.set_default_model",
-        description = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only)."
+        description = "Make a model the server default of its kind, text_embedding, image_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only)."
     )]
     pub(crate) async fn admin_set_default_model(
         &self,
@@ -4258,7 +4258,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.clear_default_model",
-        description = "Remove the server default of a kind, text_embedding or reranker; a kind with no default is not an error (platform admin only)."
+        description = "Remove the server default of a kind, text_embedding, image_embedding or reranker; a kind with no default is not an error (platform admin only)."
     )]
     pub(crate) async fn admin_clear_default_model(
         &self,
@@ -4271,7 +4271,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.get_default_models",
-        description = "Read the server default text embedding model and the server default reranker, null for a kind with none (platform admin only)."
+        description = "Read the server default text embedding model, image embedding model and reranker, null for a kind with none (platform admin only)."
     )]
     pub(crate) async fn admin_get_default_models(&self) -> Result<CallToolResult, ErrorData> {
         let out = crate::tools::models::get_default_models(&self.state, &self.person).await;

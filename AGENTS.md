@@ -267,7 +267,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   the same session-cookie + CSRF convention, delegating to `tools::admin::{list_deleted_projects,
   undelete_project}` — never a second implementation (SPEC-0014 US-0012).
 - `models_screen.rs` : the `/app/models` browser screen (always mounted, platform admin only): providers, models, defaults,
-  three tabs (Defaults, Providers, Project profiles; `?tab=` returns to the tab of an action), eight form posts; the setting changes are the `/app/change-logs` screen (Change logs, after Settings) (`provider|model/{create,update,delete}`, `default/{set,clear}`), calling `tools::models`
+  three tabs (Defaults, Providers, Models; icon actions in tables, modals for forms, `?tab=` returns to the tab of an action), eight form posts; the setting changes are the `/app/change-logs` screen (Change logs, after Settings) (`provider|model/{create,update,delete}`, `default/{set,clear}`), calling `tools::models`
   (never a second implementation); reuses `token_screen`'s `CsrfStore` (own instance per router), `resolve_person`,
   `check_csrf`, `escape_html`; no secret rendered, secret inputs never prefilled (SPEC-0102 DEC-014).
 - `settings_screen.rs` : the `/app/settings` browser screen (always mounted, SPEC-0114, platform admin only): sections, source, restart flag, secrets as `has_value` and last 4, one JSON patch form per section; calls `tools::settings` (never a second implementation); own `CsrfStore`, `resolve_person`, `check_csrf`, `escape_html` as `models_screen`.

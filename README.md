@@ -623,7 +623,7 @@ the 12 `admin.*` tools (`admin.create_provider` to `admin.list_setting_changes`)
 `/api/admin/{providers,models,defaults,setting-changes}`, and the browser screen `/app/models` (always
 mounted, same identity sources and one time form token as `/app/tokens`: the token is required only
 when the `mcpfs_token` cookie authenticated the request). The screen shows providers (`Secret stored` or
-`No secret`), the models under them, the defaults and the project profiles in three tabs (Defaults, Providers, Project profiles); the change record is the Change logs screen after Settings, with a form for every
+`No secret`), the models under them, the defaults (text, image, reranker) in three tabs (Defaults, Providers, Models; a provider is added first, then its models by type); the change record is the Change logs screen after Settings, with a form for every
 operation; secret inputs are password fields, never prefilled, and an empty secret on an edit keeps the
 stored one. Tests: `cargo test -p fsa-core --lib -- e2e_0102_`.
 

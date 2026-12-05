@@ -57,7 +57,7 @@ type Fields = HashMap<String, String>;
 fn tab_of(group: &str, action: &str) -> &'static str {
     match (group, action) {
         ("default", "clear") => "defaults",
-        ("profile", _) => "profiles",
+        ("model", _) | ("default", _) => "models",
         _ => "providers",
     }
 }
@@ -88,7 +88,7 @@ async fn show(
     };
     let tab = match q.get("tab").map(String::as_str) {
         Some("providers") => "providers",
-        Some("profiles") => "profiles",
+        Some("models") => "models",
         _ => "defaults",
     };
     render(&s, &person, StatusCode::OK, None, tab).await
@@ -301,17 +301,15 @@ async fn render(
     let read = async {
         let (providers, models_) = registry_rows(app, person).await?;
         let defaults = models::get_default_models(app, person).await?;
-        let profiles = crate::tools::profile::list_profiles(app, person).await?;
-        Ok::<_, ToolError>((providers, models_, defaults, profiles))
+        Ok::<_, ToolError>((providers, models_, defaults))
     };
     match read.await {
-        Ok((providers, models_, defaults, profiles)) => {
+        Ok((providers, models_, defaults)) => {
             // Issued once the page is about to render, so a refused read never
             // leaves a token behind.
             let token = s.csrf.issue(person);
             let viewer = Viewer::load(app, person).await;
-            let body =
-                page(&viewer, &token, banner, tab, &providers, &models_, &defaults, &profiles);
+            let body = page(&viewer, &token, banner, tab, &providers, &models_, &defaults);
             html(status, body)
         }
         Err(e) => refused_page(app, person, &e).await,
@@ -333,37 +331,144 @@ fn number_text(v: &Value, key: &str) -> String {
     v[key].as_i64().map(|n| n.to_string()).unwrap_or_default()
 }
 
-/// One project's indexing profile (SPEC-0107), every value escaped. Read only:
-/// the tools change it.
-fn profile_section(p: &Value) -> String {
-    let model = |m: &Value| {
-        if m.is_null() {
-            "none".to_string()
-        } else {
-            format!("{} ({})", text(m, "name"), text(m, "source"))
-        }
-    };
-    let chunking = &p["chunking"];
-    let strategy = match chunking["strategy"].as_str() {
-        Some(s) => format!("{} ({})", escape_html(s), text(chunking, "source")),
-        None => format!("none ({})", text(chunking, "source")),
-    };
-    let stale = match p["vectors_out_of_date_since"].as_str() {
-        Some(t) if p["vectors_out_of_date"].as_bool() == Some(true) => {
-            format!("vectors out of date since {}", escape_html(t))
-        }
-        _ => "vectors current".to_string(),
-    };
+/// An icon button posting a small form (test, make default); `title` is its tooltip.
+fn icon_post(action: &str, csrf: &str, fields: &str, icon_name: &str, title: &str) -> String {
     format!(
-        "<section data-project=\"{id}\">\n<h3>{id}</h3>\n<p>Chunk strategy: {strategy}</p>\n\
-         <p>Text model: {}</p>\n<p>Image model: {}</p>\n<p>{stale}</p>\n</section>\n",
-        model(&p["text_model"]),
-        model(&p["image_model"]),
-        id = text(p, "project_id"),
+        "<form method=\"post\" action=\"{action}\" class=\"inline\">{csrf}{fields}\
+         <button type=\"submit\" class=\"btn icon sm ghost\" title=\"{title}\" aria-label=\"{title}\">{}</button></form>",
+        app_shell::icon(icon_name)
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+fn hidden_input(name: &str, value: &str) -> String {
+    format!("<input type=\"hidden\" name=\"{name}\" value=\"{}\">", escape_html(value))
+}
+
+/// A labelled form row of a modal.
+fn labelled(label: &str, control: &str) -> String {
+    format!("<div class=\"field\"><label>{}</label>{control}</div>", escape_html(label))
+}
+
+fn kind_options(selected: &str) -> String {
+    ["text_embedding", "image_embedding", "reranker", "ocr", "chat"]
+        .iter()
+        .map(|k| format!("<option{}>{k}</option>", if *k == selected { " selected" } else { "" }))
+        .collect()
+}
+
+fn provider_form(csrf: &str, p: Option<&Value>) -> String {
+    let (action, id_field, name, endpoint, scheme, submit) = match p {
+        Some(p) => (
+            "/app/models/provider/update",
+            hidden_input("provider_id", &text(p, "provider_id")),
+            text(p, "name"),
+            text(p, "endpoint"),
+            text(p, "auth_scheme"),
+            "Save provider",
+        ),
+        None => (
+            "/app/models/provider/create",
+            String::new(),
+            String::new(),
+            String::new(),
+            "none".to_string(),
+            "Create provider",
+        ),
+    };
+    let scheme_opts: String = ["none", "bearer"]
+        .iter()
+        .map(|o| format!("<option{}>{o}</option>", if *o == scheme { " selected" } else { "" }))
+        .collect();
+    let clear = if p.is_some() {
+        "<label class=\"check\"><input type=\"checkbox\" name=\"clear_secret\" value=\"true\"> Clear the stored secret</label>"
+    } else {
+        ""
+    };
+    format!(
+        "<form method=\"post\" action=\"{action}\" class=\"col\">{csrf}{id_field}{}{}{}{}{clear}\
+         <div><button type=\"submit\" class=\"btn primary\">{submit}</button></div></form>",
+        labelled(
+            "Name",
+            &format!("<input class=\"input\" name=\"name\" value=\"{name}\" required>")
+        ),
+        labelled(
+            "Endpoint URL (the OpenAI compatible base, for example http://127.0.0.1:9087/v1)",
+            &format!("<input class=\"input\" name=\"endpoint\" value=\"{endpoint}\" required>")
+        ),
+        labelled(
+            "Authentication",
+            &format!("<select class=\"select\" name=\"auth_scheme\">{scheme_opts}</select>")
+        ),
+        labelled(
+            "Secret (write only, left empty keeps the stored one)",
+            "<input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">"
+        ),
+    )
+}
+
+fn model_form(csrf: &str, providers: &[Value], m: Option<&Value>) -> String {
+    match m {
+        Some(m) => format!(
+            "<form method=\"post\" action=\"/app/models/model/update\" class=\"col\">{csrf}{}{}{}\
+             <p class=\"muted\">Kind {} and dimension {} are facts of the model. A new name is measured again.</p>\
+             <div><button type=\"submit\" class=\"btn primary\">Save model</button></div></form>",
+            hidden_input("model_id", &text(m, "model_id")),
+            labelled(
+                "Name",
+                &format!(
+                    "<input class=\"input\" name=\"name\" value=\"{}\" required>",
+                    text(m, "name")
+                )
+            ),
+            labelled(
+                "Max input tokens (0 removes the limit)",
+                &format!(
+                    "<input class=\"input\" name=\"max_input_tokens\" value=\"{}\">",
+                    number_text(m, "max_input_tokens")
+                )
+            ),
+            text(m, "kind"),
+            number_text(m, "dimension"),
+        ),
+        None => {
+            let prov: String = providers
+                .iter()
+                .map(|p| {
+                    format!(
+                        "<option value=\"{}\">{}</option>",
+                        text(p, "provider_id"),
+                        text(p, "name")
+                    )
+                })
+                .collect();
+            format!(
+                "<form method=\"post\" action=\"/app/models/model/create\" class=\"col\">{csrf}{}{}{}{}\
+                 <p class=\"muted\">The dimension of an embedding model is measured on the provider when you add it.</p>\
+                 <div><button type=\"submit\" class=\"btn primary\">Add model</button></div></form>",
+                labelled(
+                    "Provider",
+                    &format!("<select class=\"select\" name=\"provider_id\">{prov}</select>")
+                ),
+                labelled(
+                    "Model name (as the provider knows it)",
+                    "<input class=\"input\" name=\"name\" required>"
+                ),
+                labelled(
+                    "Type",
+                    &format!(
+                        "<select class=\"select\" name=\"kind\">{}</select>",
+                        kind_options("text_embedding")
+                    )
+                ),
+                labelled(
+                    "Max input tokens (optional)",
+                    "<input class=\"input\" name=\"max_input_tokens\">"
+                ),
+            )
+        }
+    }
+}
+
 fn page(
     viewer: &Viewer,
     token: &str,
@@ -372,7 +477,6 @@ fn page(
     providers: &[Value],
     models_: &[Value],
     defaults: &Value,
-    profiles: &[Value],
 ) -> String {
     let csrf =
         format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{}\">", escape_html(token));
@@ -381,136 +485,216 @@ fn page(
         "<div class=\"tabs\" data-tabs=\"mt\">\
          <button type=\"button\" class=\"tab{}\" data-tab=\"mt-defaults\">Defaults</button>\
          <button type=\"button\" class=\"tab{}\" data-tab=\"mt-providers\">Providers</button>\
-         <button type=\"button\" class=\"tab{}\" data-tab=\"mt-profiles\">Project profiles</button></div>\
-         <div id=\"mt\"><section class=\"panel{}\" id=\"mt-defaults\">\n",
+         <button type=\"button\" class=\"tab{}\" data-tab=\"mt-models\">Models</button></div>\
+         <div id=\"mt\">",
         on("defaults"),
         on("providers"),
-        on("profiles"),
-        on("defaults"),
+        on("models"),
     );
     let mut n = 0usize;
-    // Defaults.
+
+    // Defaults: what each kind uses when a project does not choose.
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h row\"><h2>Defaults</h2>{}</div>\
-         <div class=\"table-wrap\"><table><tbody>\n",
+        "<section class=\"panel{}\" id=\"mt-defaults\"><div class=\"card\"><div class=\"card-h row\"><div class=\"row\"><h2>Defaults</h2>{}</div></div>\
+         <div class=\"table-wrap\"><table><thead><tr><th>Used for</th><th>Default model</th><th></th></tr></thead><tbody>\n",
+        on("defaults"),
         app_shell::tip(
-            "Platform default text embedding and reranker models used by search and indexing unless a project sets its own indexing profile. Changing dimensions requires recalculating vectors."
+            "The model each task uses unless a project names its own in its indexing profile. Set a default from the Models tab (star). A text embedding or image embedding default is used at its own measured dimension; changing it means projects already indexed must recalculate."
         )
     ));
-    for kind in ["text_embedding", "reranker"] {
+    for (kind, what) in [
+        ("text_embedding", "Search by text (embeddings)"),
+        ("image_embedding", "Search by image (embeddings)"),
+        ("reranker", "Reranking of search results"),
+    ] {
         let d = &defaults[kind];
-        let who = if d.is_null() { "none".to_string() } else { text(d, "name") };
+        let who = if d.is_null() {
+            "<span class=\"muted\">none</span>".to_string()
+        } else {
+            format!("<strong>{}</strong>", text(d, "name"))
+        };
         n += 1;
-        let clear = app_shell::confirm(
-            &format!("m-default-{n}"),
-            "Clear",
-            "Clear this default?",
-            &format!("The {kind} default is removed."),
-            "/app/models/default/clear",
-            &format!("{csrf}<input type=\"hidden\" name=\"kind\" value=\"{kind}\">"),
-        );
+        let clear = if d.is_null() {
+            String::new()
+        } else {
+            app_shell::confirm_icon(
+                &format!("m-default-{n}"),
+                "x",
+                "Clear this default",
+                "Clear this default?",
+                &format!("The {kind} default is removed."),
+                "/app/models/default/clear",
+                &format!("{csrf}<input type=\"hidden\" name=\"kind\" value=\"{kind}\">"),
+            )
+        };
         out.push_str(&format!(
-            "<tr data-default=\"{kind}\"><td>{kind}: {who}</td><td>{clear}</td></tr>\n"
+            "<tr data-default=\"{kind}\"><td>{what}<br><span class=\"muted\">{kind}</span></td><td>{who}</td><td class=\"actions\">{clear}</td></tr>\n"
         ));
     }
+    out.push_str("</tbody></table></div></div></section>\n");
+
+    // Providers: where models are served.
+    let new_provider = app_shell::modal_trigger(
+        "m-new-provider",
+        &format!("{} New provider", app_shell::icon("plus")),
+        "btn primary",
+        "Add a provider",
+    );
     out.push_str(&format!(
-        "</tbody></table></div></div>\n</section><section class=\"panel{}\" id=\"mt-providers\">\n",
-        on("providers")
+        "<section class=\"panel{}\" id=\"mt-providers\"><div class=\"card\"><div class=\"card-h row\"><div class=\"row\"><h2>Providers</h2>{}</div>{new_provider}</div>",
+        on("providers"),
+        app_shell::tip("A provider is one OpenAI compatible endpoint (a local inference server or a cloud API) with its optional secret. Add the provider first, then its models in the Models tab."),
     ));
     if providers.is_empty() {
         out.push_str(&app_shell::empty_state(
             "cpu",
-            "No provider",
-            "Create a provider below to register models.",
+            "No provider yet",
+            "Add a provider, then register its models.",
         ));
+    } else {
+        out.push_str("<div class=\"table-wrap\"><table><thead><tr><th>Name</th><th>Endpoint</th><th>Authentication</th><th>Models</th><th></th></tr></thead><tbody>\n");
+        for p in providers {
+            let id = text(p, "provider_id");
+            let count = models_.iter().filter(|m| m["provider_id"] == p["provider_id"]).count();
+            let secret = if p["has_secret"].as_bool() == Some(true) {
+                "<span class=\"badge success\">Secret stored</span>"
+            } else {
+                "<span class=\"badge\">No secret</span>"
+            };
+            n += 1;
+            let edit = app_shell::modal_trigger(
+                &format!("m-provider-edit-{n}"),
+                &app_shell::icon("edit"),
+                "btn icon sm ghost",
+                "Edit this provider",
+            );
+            let edit_box = app_shell::modal_box(
+                &format!("m-provider-edit-{n}"),
+                "Edit provider",
+                &provider_form(&csrf, Some(p)),
+            );
+            let del = app_shell::confirm_icon(
+                &format!("m-provider-{n}"),
+                "trash",
+                "Delete this provider",
+                "Delete this provider?",
+                &format!("The provider {} is deleted.", p["name"].as_str().unwrap_or_default()),
+                "/app/models/provider/delete",
+                &format!("{csrf}{}", hidden_input("provider_id", &id)),
+            );
+            out.push_str(&format!(
+                "<tr data-provider=\"{id}\"><td><strong>{}</strong></td><td><code>{}</code></td><td>{} {secret}</td><td>{count}</td>\
+                 <td class=\"actions\"><div class=\"row\">{edit}{del}</div>{edit_box}</td></tr>\n",
+                text(p, "name"),
+                text(p, "endpoint"),
+                text(p, "auth_scheme"),
+            ));
+        }
+        out.push_str("</tbody></table></div>");
     }
-    for p in providers {
-        let id = text(p, "provider_id");
-        let secret =
-            if p["has_secret"].as_bool() == Some(true) { "Secret stored" } else { "No secret" };
-        out.push_str(&format!(
-            "<section class=\"card\" data-provider=\"{id}\">\n<div class=\"card-h\"><h3>{}</h3></div><div class=\"card-b col\">\n<p class=\"muted\">{} ({}) {secret}</p>\n",
-            text(p, "name"),
-            text(p, "endpoint"),
-            text(p, "auth_scheme"),
-        ));
-        out.push_str(&format!(
-            "<form class=\"row\" method=\"post\" action=\"/app/models/provider/update\">{csrf}<input type=\"hidden\" name=\"provider_id\" value=\"{id}\">\
-             <input class=\"input\" name=\"name\" value=\"{}\"><input class=\"input\" name=\"endpoint\" value=\"{}\"><input class=\"input\" name=\"auth_scheme\" value=\"{}\">\
-             <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\"><label class=\"check\"><input type=\"checkbox\" name=\"clear_secret\" value=\"true\">Clear secret</label>\
-             <button type=\"submit\" class=\"btn\">Save</button></form>\n",
-            text(p, "name"),
-            text(p, "endpoint"),
-            text(p, "auth_scheme"),
-        ));
-        n += 1;
-        out.push_str("<div class=\"row\">");
-        out.push_str(&app_shell::confirm(
-            &format!("m-provider-{n}"),
-            "Delete provider",
-            "Delete this provider?",
-            &format!("The provider {} is deleted.", p["name"].as_str().unwrap_or_default()),
-            "/app/models/provider/delete",
-            &format!("{csrf}<input type=\"hidden\" name=\"provider_id\" value=\"{id}\">"),
-        ));
-        out.push_str("</div><ul>\n");
-        for m in models_.iter().filter(|m| m["provider_id"] == p["provider_id"]) {
+    out.push_str(&format!(
+        "</div>{}</section>\n",
+        app_shell::modal_box("m-new-provider", "New provider", &provider_form(&csrf, None))
+    ));
+
+    // Models: what a provider serves, by type.
+    let new_model = if providers.is_empty() {
+        String::new()
+    } else {
+        app_shell::modal_trigger(
+            "m-new-model",
+            &format!("{} New model", app_shell::icon("plus")),
+            "btn primary",
+            "Register a model of a provider",
+        )
+    };
+    out.push_str(&format!(
+        "<section class=\"panel{}\" id=\"mt-models\"><div class=\"card\"><div class=\"card-h row\"><div class=\"row\"><h2>Models</h2>{}</div>{new_model}</div>",
+        on("models"),
+        app_shell::tip("A model is registered under a provider with its type: text embedding (search by text), image embedding (search by image), reranker, ocr or chat. The star makes it the server default of its type; the play button sends it a real request."),
+    ));
+    if models_.is_empty() {
+        let hint = if providers.is_empty() {
+            "Add a provider first, in the Providers tab."
+        } else {
+            "Register the models your providers serve."
+        };
+        out.push_str(&app_shell::empty_state("cpu", "No model yet", hint));
+    } else {
+        out.push_str("<div class=\"table-wrap\"><table><thead><tr><th>Model</th><th>Type</th><th>Provider</th><th>Dimension</th><th>Max tokens</th><th></th></tr></thead><tbody>\n");
+        for m in models_ {
             let mid = text(m, "model_id");
             let kind = text(m, "kind");
-            let star = if m["is_default"].as_bool() == Some(true) { " (default)" } else { "" };
-            out.push_str(&format!(
-                "<li data-model=\"{mid}\"><span class=\"badge\">{kind}</span> {} dimension {} max tokens {}{star}\n",
-                text(m, "name"),
-                number_text(m, "dimension"),
-                number_text(m, "max_input_tokens"),
-            ));
-            out.push_str(&format!(
-                "<form class=\"row\" method=\"post\" action=\"/app/models/model/update\">{csrf}<input type=\"hidden\" name=\"model_id\" value=\"{mid}\">\
-                 <input class=\"input\" name=\"name\" value=\"{}\"><input class=\"input\" name=\"dimension\" value=\"{}\"><input class=\"input\" name=\"max_input_tokens\" value=\"{}\"><button type=\"submit\" class=\"btn\">Save</button></form>\n",
-                text(m, "name"),
-                number_text(m, "dimension"),
-                number_text(m, "max_input_tokens"),
-            ));
+            let provider = providers
+                .iter()
+                .find(|p| p["provider_id"] == m["provider_id"])
+                .map(|p| text(p, "name"))
+                .unwrap_or_default();
+            let default_badge = if m["is_default"].as_bool() == Some(true) {
+                " <span class=\"badge success\">default</span>"
+            } else {
+                ""
+            };
             n += 1;
-            out.push_str("<span class=\"row\">");
-            out.push_str(&app_shell::confirm(
+            let test = icon_post(
+                "/app/models/model/test",
+                &csrf,
+                &hidden_input("model_id", &mid),
+                "play",
+                "Test this model with a real request",
+            );
+            let star = if m["is_default"].as_bool() != Some(true)
+                && matches!(kind.as_str(), "text_embedding" | "image_embedding" | "reranker")
+            {
+                icon_post(
+                    "/app/models/default/set",
+                    &csrf,
+                    &format!("{}{}", hidden_input("kind", &kind), hidden_input("model_id", &mid)),
+                    "star",
+                    "Make it the server default of its type",
+                )
+            } else {
+                String::new()
+            };
+            let edit = app_shell::modal_trigger(
+                &format!("m-model-edit-{n}"),
+                &app_shell::icon("edit"),
+                "btn icon sm ghost",
+                "Edit this model",
+            );
+            let edit_box = app_shell::modal_box(
+                &format!("m-model-edit-{n}"),
+                "Edit model",
+                &model_form(&csrf, providers, Some(m)),
+            );
+            let del = app_shell::confirm_icon(
                 &format!("m-model-{n}"),
-                "Delete model",
+                "trash",
+                "Delete this model",
                 "Delete this model?",
                 &format!("The model {} is deleted.", m["name"].as_str().unwrap_or_default()),
                 "/app/models/model/delete",
-                &format!("{csrf}<input type=\"hidden\" name=\"model_id\" value=\"{mid}\">"),
-            ));
-            out.push_str("</span>");
+                &format!("{csrf}{}", hidden_input("model_id", &mid)),
+            );
             out.push_str(&format!(
-                "<form method=\"post\" action=\"/app/models/model/test\" class=\"inline\">{csrf}<input type=\"hidden\" name=\"model_id\" value=\"{mid}\"><button type=\"submit\" class=\"btn sm\">Test</button></form>\n"
+                "<tr data-model=\"{mid}\"><td><strong>{}</strong>{default_badge}</td><td><span class=\"badge\">{kind}</span></td><td>{provider}</td><td>{}</td><td>{}</td>\
+                 <td class=\"actions\"><div class=\"row\">{test}{star}{edit}{del}</div>{edit_box}</td></tr>\n",
+                text(m, "name"),
+                number_text(m, "dimension"),
+                number_text(m, "max_input_tokens"),
             ));
-            if matches!(m["kind"].as_str(), Some("text_embedding" | "reranker")) {
-                out.push_str(&format!(
-                    "<form method=\"post\" action=\"/app/models/default/set\">{csrf}<input type=\"hidden\" name=\"kind\" value=\"{kind}\"><input type=\"hidden\" name=\"model_id\" value=\"{mid}\"><button type=\"submit\" class=\"btn sm\">Make default</button></form>\n"
-                ));
-            }
-            out.push_str("</li>\n");
         }
-        out.push_str(&format!(
-            "</ul>\n<form class=\"row\" method=\"post\" action=\"/app/models/model/create\">{csrf}<input type=\"hidden\" name=\"provider_id\" value=\"{id}\">\
-             <input class=\"input\" name=\"name\" placeholder=\"Model name\"><select class=\"select\" name=\"kind\"><option>text_embedding</option><option>image_embedding</option><option>reranker</option><option>ocr</option><option>chat</option></select>\
-             <input class=\"input\" name=\"dimension\" placeholder=\"Dimension (measured)\" hidden><input class=\"input\" name=\"max_input_tokens\" placeholder=\"Max input tokens\"><button type=\"submit\" class=\"btn primary\">Add model</button></form>\n</div></section>\n"
+        out.push_str("</tbody></table></div>");
+    }
+    out.push_str("</div>");
+    if !providers.is_empty() {
+        out.push_str(&app_shell::modal_box(
+            "m-new-model",
+            "New model",
+            &model_form(&csrf, providers, None),
         ));
     }
-    out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>New provider</h2></div><div class=\"card-b\"><form class=\"row\" method=\"post\" action=\"/app/models/provider/create\">{csrf}\
-         <input class=\"input\" name=\"name\" placeholder=\"Name\"><input class=\"input\" name=\"endpoint\" placeholder=\"Endpoint URL\"><select class=\"select\" name=\"auth_scheme\"><option>none</option><option>bearer</option></select>\
-         <input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\" placeholder=\"Secret\"><button type=\"submit\" class=\"btn primary\">Create provider</button></form></div></div>\n"
-    ));
-    out.push_str(&format!(
-        "</section><section class=\"panel{}\" id=\"mt-profiles\">\n<div class=\"card\"><div class=\"card-h\"><h2>Project profiles</h2></div><div class=\"card-b col\">\n",
-        on("profiles")
-    ));
-    for p in profiles {
-        out.push_str(&profile_section(p));
-    }
-    out.push_str("</div></div>\n</section></div>\n");
+    out.push_str("</section></div>\n");
     app_shell::page(viewer, Page { screen: Nav::Models, title: "Models", body: out, alert: banner })
 }
 

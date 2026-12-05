@@ -1544,7 +1544,10 @@ async fn e2e_0102_032_a_default_of_the_wrong_kind() {
         e,
         "ERR_INVALID_ARGUMENT: model 'bge-reranker' is of kind 'reranker', not 'text_embedding'"
     );
-    assert_eq!(fx.defaults().await, json!({"text_embedding": null, "reranker": null}));
+    assert_eq!(
+        fx.defaults().await,
+        json!({"text_embedding": null, "image_embedding": null, "reranker": null})
+    );
 }
 
 #[tokio::test]
@@ -1552,10 +1555,14 @@ async fn e2e_0102_033_a_kind_that_has_no_default() {
     let fx = Fx::new().await;
     let m = local_model(&fx, "Llama", "chat").await;
     let before = fx.changes().await.len();
-    let text = "ERR_INVALID_ARGUMENT: kind must be 'text_embedding' or 'reranker'";
+    let text =
+        "ERR_INVALID_ARGUMENT: kind must be 'text_embedding', 'image_embedding' or 'reranker'";
     assert_eq!(fx.set_default("chat", &mid_of(&m)).await.unwrap_err(), text);
     assert_eq!(fx.clear_default("ocr").await.unwrap_err(), text);
-    assert_eq!(fx.defaults().await, json!({"text_embedding": null, "reranker": null}));
+    assert_eq!(
+        fx.defaults().await,
+        json!({"text_embedding": null, "image_embedding": null, "reranker": null})
+    );
     assert_eq!(fx.changes().await.len(), before);
     assert_eq!(fx.models().await[0]["is_default"], false);
 }
@@ -1579,7 +1586,10 @@ async fn e2e_0102_035_an_unknown_model_as_default() {
     let fx = Fx::new().await;
     let e = fx.set_default("reranker", "mdl-unknown").await.unwrap_err();
     assert_eq!(e, "ERR_NOT_FOUND: model not found: mdl-unknown");
-    assert_eq!(fx.defaults().await, json!({"text_embedding": null, "reranker": null}));
+    assert_eq!(
+        fx.defaults().await,
+        json!({"text_embedding": null, "image_embedding": null, "reranker": null})
+    );
     assert!(fx.changes().await.is_empty());
 }
 
@@ -1605,7 +1615,10 @@ async fn e2e_0102_054_an_empty_registry() {
     let fx = Fx::new().await;
     assert_eq!(fx.list_as(ALICE, "").await.unwrap(), json!({"providers": []}));
     assert_eq!(fx.models_as(ALICE, "", "", "").await.unwrap(), json!({"models": []}));
-    assert_eq!(fx.defaults().await, json!({"text_embedding": null, "reranker": null}));
+    assert_eq!(
+        fx.defaults().await,
+        json!({"text_embedding": null, "image_embedding": null, "reranker": null})
+    );
     assert_eq!(fx.changes_as(ALICE, "").await.unwrap(), json!({"changes": []}));
 }
 
@@ -2716,7 +2729,7 @@ async fn e2e_0102_080_the_models_screen_shows_the_registry() {
         assert!(html.contains(want), "page lacks {want}");
     }
     assert_eq!(html.matches("Secret stored").count(), 1);
-    for tab in ["mt-defaults", "mt-providers", "mt-profiles"] {
+    for tab in ["mt-defaults", "mt-providers", "mt-models"] {
         assert!(html.contains(&format!("data-tab=\"{tab}\"")), "tab {tab}");
     }
     assert!(!html.contains("Latest changes"), "the change log has its own menu");

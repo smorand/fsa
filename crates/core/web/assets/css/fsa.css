@@ -14,3 +14,8 @@
 .ico.st-part{color:var(--warning)}
 .ico.st-off{color:var(--text-faint)}
 .tab.active .ico.st-on{color:var(--success)}
+.btn.icon.ghost.danger{background:transparent;border-color:transparent;color:var(--danger)}
+.btn.icon.ghost.danger:hover{background:var(--surface-2)}
+td.actions{text-align:right;white-space:nowrap;width:1%}
+td.actions .row{justify-content:flex-end;flex-wrap:nowrap;gap:2px}
+td.actions form.inline{display:inline}

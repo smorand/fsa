@@ -38,11 +38,11 @@ pub(crate) const DELETE_MODEL: &str =
 #[cfg(test)]
 pub(crate) const LIST_MODELS: &str = "List the models ordered by provider name then model name without regard to case, 100 per answer, optionally of one provider or one kind (platform admin only).";
 #[cfg(test)]
-pub(crate) const SET_DEFAULT_MODEL: &str = "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).";
+pub(crate) const SET_DEFAULT_MODEL: &str = "Make a model the server default of its kind, text_embedding, image_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).";
 #[cfg(test)]
-pub(crate) const CLEAR_DEFAULT_MODEL: &str = "Remove the server default of a kind, text_embedding or reranker; a kind with no default is not an error (platform admin only).";
+pub(crate) const CLEAR_DEFAULT_MODEL: &str = "Remove the server default of a kind, text_embedding, image_embedding or reranker; a kind with no default is not an error (platform admin only).";
 #[cfg(test)]
-pub(crate) const GET_DEFAULT_MODELS: &str = "Read the server default text embedding model and the server default reranker, null for a kind with none (platform admin only).";
+pub(crate) const GET_DEFAULT_MODELS: &str = "Read the server default text embedding model, image embedding model and reranker, null for a kind with none (platform admin only).";
 #[cfg(test)]
 pub(crate) const LIST_SETTING_CHANGES: &str = "List the record of changes of the platform settings, newest first, 100 per answer: who changed what, when, and which fields (platform admin only).";
 
@@ -195,7 +195,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
     );
     reg.add(
         ToolSchema::new("admin.set_default_model", SET_DEFAULT_MODEL)
-            .req_str("kind", "Kind of the default: text_embedding or reranker.")
+            .req_str("kind", "Kind of the default: text_embedding, image_embedding or reranker.")
             .req_str("model_id", "Id of the model, which must be of that kind.")
             .read_only(false)
             .destructive(false)
@@ -207,7 +207,10 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
     );
     reg.add(
         ToolSchema::new("admin.clear_default_model", CLEAR_DEFAULT_MODEL)
-            .req_str("kind", "Kind whose default is removed: text_embedding or reranker.")
+            .req_str(
+                "kind",
+                "Kind whose default is removed: text_embedding, image_embedding or reranker.",
+            )
             .read_only(false)
             .destructive(false)
             .idempotent(true)

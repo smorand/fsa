@@ -44,11 +44,12 @@ pub struct Model {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Defaults {
     pub text_embedding: Option<Model>,
+    pub image_embedding: Option<Model>,
     pub reranker: Option<Model>,
 }
 
 /// The kinds that can have a server default (FR-NEW-013).
-pub const DEFAULT_KINDS: [&str; 2] = ["text_embedding", "reranker"];
+pub const DEFAULT_KINDS: [&str; 3] = ["text_embedding", "image_embedding", "reranker"];
 
 /// `admin.create_model`'s input.
 #[derive(Debug, Clone, Default)]

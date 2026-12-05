@@ -343,7 +343,9 @@ fn e2e_0118_068_to_075_the_confirmation_modal() {
         // 069 and 075: cancel and trigger never submit.
         assert!(b.contains("<button type=\"button\" class=\"btn\" data-close>Cancel</button>"));
         assert!(!b.contains("<button class=\"btn sm danger\" data-open"));
-        assert!(b.contains("<button type=\"button\" class=\"btn sm danger\" data-open="));
+        assert!(
+            b.contains("<button type=\"button\" class=\"btn icon sm ghost danger\" data-open=")
+        );
         // 070: every form of the page carries the one token.
         let token = csrf_of(b);
         let all: Vec<&str> = b

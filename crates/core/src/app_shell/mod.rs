@@ -414,6 +414,32 @@ pub fn confirm(
     )
 }
 
+/// Like [`confirm`], but the trigger is an icon button (`title` names it for the mouse and for
+/// screen readers) and the confirming button says `verb`: a table row keeps its width.
+pub fn confirm_icon(
+    id: &str,
+    icon_name: &str,
+    title: &str,
+    heading: &str,
+    text: &str,
+    action: &str,
+    fields: &str,
+) -> String {
+    let id = escape_html(id);
+    let title = escape_html(title);
+    format!(
+        "<button type=\"button\" class=\"btn icon sm ghost danger\" data-open=\"{id}\" title=\"{title}\" aria-label=\"{title}\">{}</button>\
+         <div class=\"overlay\" id=\"{id}\"><div class=\"modal\">\
+         <form method=\"post\" action=\"{action}\"><div class=\"modal-b\"><h2>{heading}</h2>\
+         <p class=\"muted\">{text}</p>{fields}</div>\
+         <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+         <button type=\"submit\" class=\"btn danger\">Delete</button></div></form></div></div>",
+        icon(icon_name),
+        heading = escape_html(heading),
+        text = escape_html(text),
+    )
+}
+
 /// Whether the caller is a browser asking for a page (`Accept` names `text/html`).
 pub fn wants_html(headers: &HeaderMap) -> bool {
     headers

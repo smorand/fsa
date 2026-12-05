@@ -45,12 +45,12 @@
     },
     {
       "name": "admin.clear_default_model",
-      "description": "Remove the server default of a kind, text_embedding or reranker; a kind with no default is not an error (platform admin only).",
+      "description": "Remove the server default of a kind, text_embedding, image_embedding or reranker; a kind with no default is not an error (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "kind": {
-            "description": "Kind whose default is removed: text_embedding or reranker.",
+            "description": "Kind whose default is removed: text_embedding, image_embedding or reranker.",
             "type": "string"
           }
         },
@@ -414,7 +414,7 @@
     },
     {
       "name": "admin.get_default_models",
-      "description": "Read the server default text embedding model and the server default reranker, null for a kind with none (platform admin only).",
+      "description": "Read the server default text embedding model, image embedding model and reranker, null for a kind with none (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -983,12 +983,12 @@
     },
     {
       "name": "admin.set_default_model",
-      "description": "Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).",
+      "description": "Make a model the server default of its kind, text_embedding, image_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
           "kind": {
-            "description": "Kind of the default: text_embedding or reranker.",
+            "description": "Kind of the default: text_embedding, image_embedding or reranker.",
             "type": "string"
           },
           "model_id": {

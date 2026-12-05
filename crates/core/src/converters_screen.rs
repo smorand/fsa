@@ -391,7 +391,7 @@ fn page(viewer: &Viewer, token: &str, banner: Option<String>, rows: &Rows) -> St
         )
     };
     out.push_str(&format!(
-        "<div class=\"card\"><div class=\"card-h row\"><h2>Converters</h2>{tip}{trigger}</div>\
+        "<div class=\"card\"><div class=\"card-h row\"><div class=\"row\"><h2>Converters</h2>{tip}</div>{trigger}</div>\
          <div class=\"card-b\">{list}</div></div>\n{boxes}{modal}",
         tip = app_shell::tip(
             "One line per converter. The play button tests it, the pencil edits it, Make default sets the converter every project uses unless it has its own. A program needs {document} in its command; an HTTP service receives the file by POST and its secret is stored encrypted; a doco service takes the file as a job and the companion is written when the job ends."

@@ -787,6 +787,13 @@ async fn render_project_tab(
 
     let mut body = String::new();
 
+    // The settings cards are built first: the indexing profile belongs to the overview.
+    let (settings_card, profile_card) = if can_manage {
+        render_project_settings(&s.app, person, mount_id, &project, &csrf, is_admin).await
+    } else {
+        (String::new(), String::new())
+    };
+
     // Overview card
     body.push_str(&format!(
         "<div class=\"card\"><div class=\"card-h\"><h2>Project overview</h2></div><div class=\"card-b col\">\
@@ -798,6 +805,7 @@ async fn render_project_tab(
         escape_html(&project.created_at),
     ));
 
+    body.push_str(&profile_card);
     let overview = std::mem::take(&mut body);
 
     // Files section (mounted for live projects and members; soft deleted shows restore notice)
@@ -897,11 +905,7 @@ async fn render_project_tab(
     let members_html = std::mem::take(&mut body);
 
     // Project settings card (search & indexing, profile, document converter, auto purge)
-    if can_manage {
-        body.push_str(
-            &render_project_settings(&s.app, person, mount_id, &project, &csrf, is_admin).await,
-        );
-    }
+    body.push_str(&settings_card);
 
     let settings_html = std::mem::take(&mut body);
 
@@ -1213,7 +1217,7 @@ async fn render_project_settings(
     project: &crate::storage::traits::Project,
     csrf: &str,
     is_admin: bool,
-) -> String {
+) -> (String, String) {
     let mid_esc = escape_html(mount_id);
     let search_enabled = app.config.search.enabled;
     let cur_mode = project.index_mode.to_string();
@@ -1389,9 +1393,18 @@ async fn render_project_settings(
         escape_html(&proj_days),
     );
 
-    format!(
-        "<div class=\"card\"><div class=\"card-h\"><h2>Project settings</h2></div>\
-         <div class=\"card-b col\">{search_hint}{profile_html}{conv_html}{purge_html}</div></div>"
+    (
+        format!(
+            "<div class=\"card\"><div class=\"card-h\"><h2>Project settings</h2></div>\
+             <div class=\"card-b col\">{search_hint}{conv_html}{purge_html}</div></div>"
+        ),
+        format!(
+            "<div class=\"card\"><div class=\"card-h row\"><h2>Indexing profile</h2>{}</div>\
+             <div class=\"card-b col\">{profile_html}</div></div>",
+            app_shell::tip(
+                "Chunking and embedding models this project is indexed with. Empty fields follow the server defaults set in Models. Changing a model marks the vectors out of date until they are recalculated."
+            )
+        ),
     )
 }
 
@@ -1520,7 +1533,7 @@ async fn set_profile(
                 &mount_id,
                 StatusCode::OK,
                 Some(app_shell::notice("Indexing profile saved.")),
-                "settings",
+                "overview",
             )
             .await
         }
@@ -1532,7 +1545,7 @@ async fn set_profile(
                 &mount_id,
                 st,
                 Some(app_shell::alert(&e.message)),
-                "settings",
+                "overview",
             )
             .await
         }

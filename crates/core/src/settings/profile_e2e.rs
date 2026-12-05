@@ -123,13 +123,10 @@ async fn e2e_0107_004_the_screen_shows_the_profile() {
     let router = crate::models_screen::router(fx.state.clone());
     let (s, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/models", None).await;
     assert_eq!(s, axum::http::StatusCode::OK);
-    let at = html.find("data-project=\"proj\"").expect("a section for the project");
-    let section = &html[at..];
-    let section = &section[..section.find("</section>").unwrap()];
-    assert!(section.contains("structural"), "{section}");
-    assert!(section.contains("&lt;b&gt;"), "{section}");
+    // The profile of a project lives on its Overview tab, not on the Models screen.
+    assert!(!html.contains("data-project=\"proj\""), "no project profile on the Models screen");
+    assert!(html.contains("&lt;b&gt;"), "the model name is shown escaped");
     assert!(!html.contains("<b>\"x\"</b>"), "the model name is escaped");
-    assert!(section.contains("vectors out of date"), "{section}");
 }
 
 #[tokio::test]

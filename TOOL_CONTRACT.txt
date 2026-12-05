@@ -9,7 +9,7 @@ admin.clear_default_converter
   required: []
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.clear_default_model
-  desc: Remove the server default of a kind, text_embedding or reranker; a kind with no default is not an error (platform admin only).
+  desc: Remove the server default of a kind, text_embedding, image_embedding or reranker; a kind with no default is not an error (platform admin only).
   params: kind:string
   required: ['kind']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
@@ -64,7 +64,7 @@ admin.get_default_converter
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
 admin.get_default_models
-  desc: Read the server default text embedding model and the server default reranker, null for a kind with none (platform admin only).
+  desc: Read the server default text embedding model, image embedding model and reranker, null for a kind with none (platform admin only).
   params: (none)
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
@@ -222,7 +222,7 @@ admin.set_default_converter
   required: ['converter_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.set_default_model
-  desc: Make a model the server default of its kind, text_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).
+  desc: Make a model the server default of its kind, text_embedding, image_embedding or reranker, replacing the previous default; a text embedding default is used at its own measured dimension; projects already indexed must recalculate their vectors (platform admin only).
   params: kind:string, model_id:string
   required: ['kind', 'model_id']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=false
