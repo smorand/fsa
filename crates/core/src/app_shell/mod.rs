@@ -530,6 +530,8 @@ pub async fn refuse(
 #[cfg(test)]
 mod assets_e2e;
 #[cfg(test)]
+mod mobile_e2e;
+#[cfg(test)]
 mod screens_e2e;
 #[cfg(test)]
 mod shell_e2e;

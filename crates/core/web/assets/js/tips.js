@@ -57,7 +57,15 @@
     return ev.target && ev.target.closest ? ev.target.closest("[data-tip]") : null;
   }
 
+  /* A touch fires pointerdown, then emulated mouse events a moment later. Those must not re arm
+     the one second delay nor hide the bubble the tap just opened. */
+  var lastTouch = 0;
+  function afterTouch() {
+    return Date.now() - lastTouch < 800;
+  }
+
   function arm(ev) {
+    if (afterTouch()) return;
     var el = tipOf(ev);
     if (!el) return;
     if (el === current) return;
@@ -84,16 +92,30 @@
     attributeFilter: ["title"],
   });
 
+  /* Touch: a tap on an information icon opens its bubble at once, a second tap on it or a tap
+     anywhere else closes it. A mouse keeps the delay above. */
+  document.addEventListener("pointerdown", function (ev) {
+    if (ev.pointerType !== "touch") return;
+    lastTouch = Date.now();
+    var icon = ev.target && ev.target.closest ? ev.target.closest(".tip[data-tip]") : null;
+    if (icon && icon !== current) show(icon);
+    else hide();
+  }, true);
+
   document.addEventListener("mouseover", arm);
   document.addEventListener("focusin", arm);
   document.addEventListener("mouseout", function (ev) {
-    if (tipOf(ev)) hide();
+    if (!afterTouch() && tipOf(ev)) hide();
   });
   document.addEventListener("focusout", function (ev) {
     if (tipOf(ev)) hide();
   });
-  document.addEventListener("mousedown", hide, true);
-  document.addEventListener("click", hide, true);
+  document.addEventListener("mousedown", function () {
+    if (!afterTouch()) hide();
+  }, true);
+  document.addEventListener("click", function () {
+    if (!afterTouch()) hide();
+  }, true);
   document.addEventListener("scroll", hide, true);
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") hide();

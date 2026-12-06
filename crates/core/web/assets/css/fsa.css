@@ -37,3 +37,64 @@ td.actions form.inline{display:inline}
 .pk-item .ico{width:16px;height:16px;flex:none}
 .pk-twist{display:inline-grid;place-items:center;width:18px;height:18px;flex:none}
 .pk-d0{padding-left:8px}.pk-d1{padding-left:26px}.pk-d2{padding-left:44px}.pk-d3{padding-left:62px}.pk-d4{padding-left:80px}.pk-d5{padding-left:98px}.pk-d6{padding-left:116px}.pk-d7{padding-left:134px}.pk-d8{padding-left:152px}.pk-d9{padding-left:170px}.pk-d10{padding-left:188px}.pk-d11{padding-left:206px}.pk-d12{padding-left:224px}
+/* SPEC-0134: mobile. Breakpoints 900 (tablet) and 600 (phone) live here only: app.css, tokens.css and
+   app.js are synced from the design and never edited. Desktop above 900 px is unchanged. */
+.main,.content,.card,.card-b,.col,.field,.grow,.page-head>*,.vtabs>*{min-width:0}
+.cell-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:0}
+@media(max-width:900px){
+ /* The design's .tip::after is a nowrap absolute label that widens the page; the one white bubble of tips.js replaces it. */
+ .tip::after{display:none}
+ /* The closed sidebar sits off screen but its shadow would still bleed in at the left edge. */
+ .shell:not(.open) .sidebar{box-shadow:none}
+ .table-wrap,.tabs{overflow-x:auto}
+ .card-h{flex-wrap:wrap}
+ .page-head>*{max-width:100%}
+ .menu.right{right:0;max-width:calc(100vw - 16px)}
+ .modal{max-width:100%}
+ pre,.md-preview{max-width:100%;overflow-x:auto}
+ img{max-width:100%;height:auto}
+ /* A long file or project name must wrap, never widen the page. */
+ h1,h2,h3,h4,p,.crumbs,.alert{overflow-wrap:anywhere}
+ /* Tab bars scroll inside their own bar, never widen the page (project, Models, Settings). */
+ .tabs{flex-wrap:nowrap;-webkit-overflow-scrolling:touch}
+ .tabs>.tab,.tabs>.tab-row{flex:none}
+ .vtabs .tab-row .tab{width:auto}
+ .vtabs{min-width:0}
+}
+.row-more,.sheet,.sheet-backdrop{display:none}
+.sheet-backdrop{position:fixed;inset:0;background:rgba(15,22,28,.55);z-index:310}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:320;max-height:80dvh;overflow-y:auto;flex-direction:column;background:var(--surface);border-radius:var(--r-lg) var(--r-lg) 0 0;box-shadow:var(--shadow-3);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+.sheet-h{padding:8px 12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
+.sheet-item{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:var(--r);background:none;color:var(--text);font:16px var(--font);text-align:left;text-decoration:none;cursor:pointer}
+.sheet-item:hover,.sheet-item:focus-visible{background:var(--surface-2);text-decoration:none}
+.sheet-item.danger{color:var(--danger)}
+@media(max-width:600px){
+ /* Explorer: the icons give way to one more button and a bottom sheet (explorer.js builds it). */
+ .row-actions{display:none!important}
+ .row-more{display:inline-flex}
+ .sheet,.sheet-backdrop{display:flex}
+ .sheet-backdrop{display:block}
+ #files-panel .row,#files-panel .card-h{flex-wrap:wrap}
+ #exp-search-form{width:100%}
+ #exp-search-form>*{flex:1 1 100%;width:100%}
+ #exp-mkdir-btn{width:100%}
+ .name-cell{max-width:0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .name-cell .btn{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;line-height:26px}
+ .mtime-col{display:none}
+ #exp-tbody td:nth-child(3){white-space:nowrap}
+ /* The bulk bar stays reachable while the list scrolls; the list keeps room under it. */
+ .bulk-bar{position:fixed;left:8px;right:8px;bottom:8px;z-index:90;max-height:40dvh;overflow-y:auto;box-shadow:var(--shadow-3)}
+ .bulk-bar:not([hidden])~.table-wrap{margin-bottom:160px}
+ /* Modals: the whole screen, the body scrolls, footer buttons stack. */
+ .overlay{padding:0;align-items:stretch}
+ .modal,.modal.lg{max-width:none;width:100%;max-height:100dvh;height:100dvh;border-radius:0;display:flex;flex-direction:column;overflow:hidden}
+ .modal-b{flex:1;overflow-y:auto;min-height:0}
+ .modal-f{flex-direction:column-reverse}
+ .modal-f .btn{width:100%}
+ .pk-tree{max-height:none}
+ /* 16 px stops iOS from zooming a focused field. */
+ .input,.select,.textarea,.otp input{font-size:16px}
+ /* A finger needs about 40 px. */
+ .btn.icon,.btn.icon.sm,[data-theme^="carbon"] .btn.icon,[data-theme^="carbon"] .btn.icon.sm{width:40px;min-width:40px;min-height:40px;height:40px}
+}
+@media(pointer:coarse){.tip{cursor:pointer}}

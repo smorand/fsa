@@ -95,6 +95,7 @@ make run ARGS='serve --port 5003'     cargo run from source, sources .env (run.s
 make check                            clean-stale + format-check + lint + typecheck + security + test
 make clean-stale                      cargo sweep: drop target/ artifacts unused for STALE_DAYS (2) days
 make test-e2e-full                    real PostgreSQL + MinIO + git CLI, full lifecycle (mandatory infra, see .agent_docs/testing.md)
+make test-mobile                      opt in: no horizontal scroll on every screen at 360, 390, 768 px (Chrome headless, scripts/mobile_check.py, SPEC-0134)
 make help                             list every target
 ./build.sh                            cargo build --release
 ./test.sh                             cargo test --workspace
@@ -396,6 +397,6 @@ The trash folder (`safety.trash_dir`, `/.mcp_trash`) is reserved: `SafetyManager
 - `.agent_docs/lineage.md` : the C# lineage, why it is no longer a reference, design decisions.
 - `.agent_docs/agent.md` : the CLI agent, its config, and the terminal invariants it depends on.
 - `.agent_docs/dependencies.md` : dependencies pinned off crates.io (datafusion git revision), why, and the exit condition (BL-0089).
-- `.agent_docs/screens.md` : the seven browser screens on the app-design system, the shared `app_shell`, the embedded assets and their sync.
+- `.agent_docs/screens.md` : the seven browser screens on the app-design system, the shared `app_shell`, the embedded assets and their sync, and the mobile rules (SPEC-0134: breakpoints 900 and 600 in `fsa.css`, explorer action sheet, `make test-mobile`).
 - `.agent_docs/search.md` : search tools, per-project index modes and auto indexing,
   BM25/RAG/reranking config, per-backend caveats.

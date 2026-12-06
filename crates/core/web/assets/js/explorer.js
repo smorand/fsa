@@ -172,6 +172,81 @@
       "\" data-tip=\"" + escapeHtml(label) + "\" aria-label=\"" + escapeHtml(label) + "\">" + ico(icon) + "</button>";
   }
 
+  /* The row actions, one list for two renderers: the icons of a desktop row (rowIcons) and the
+     entries of the phone sheet (openSheet). Each carries the data attribute the panel click
+     handler below already serves, so a tap on a sheet entry runs the very same code as a click on
+     the icon. "when" says which items the action applies to. */
+  var ROW_ACTIONS = [
+    { attr: "data-preview", icon: "eye", label: "Preview", tip: "Show a preview of this file", when: "file" },
+    { attr: "data-meta", icon: "file-text", label: "File metadata", tip: "Open the metadata of this file: text, images, tables, chunks", when: "file" },
+    { attr: "data-recalc-index", icon: "database", label: "Recalculate search entries", tip: "Rebuild the search entries of this file now", when: "file" },
+    { attr: "data-recalc-conv", icon: "refresh", label: "Convert again", tip: "Convert this document to Markdown again", when: "convertible" },
+    { attr: "data-rename", icon: "edit", label: "Rename", tip: "Rename this item", when: "any" },
+    { attr: "data-move", icon: "arrow-right", label: "Move", tip: "Move this item to another folder", when: "any" },
+    { attr: "data-copy", icon: "copy", label: "Copy", tip: "Copy this item to another place", when: "any" },
+    { attr: "data-delete", icon: "trash", label: "Delete", tip: "Delete this item, it goes to the trash", when: "any", danger: true }
+  ];
+
+  /* What can be done to one item: the download link first, then the actions that apply to it. */
+  function rowActions(path, isDir, name) {
+    var encFull = encodeURIComponent(path);
+    var list = [{
+      href: isDir ? apiUrl("download-zip", "path=" + encFull) : apiUrl("download", "path=" + encFull),
+      icon: "download", label: "Download", tip: "Download this file"
+    }];
+    for (var i = 0; i < ROW_ACTIONS.length; i++) {
+      var a = ROW_ACTIONS[i];
+      if (a.when === "file" && isDir) continue;
+      if (a.when === "convertible" && (isDir || !isConvertible(name))) continue;
+      list.push({ attr: a.attr, value: path, icon: a.icon, label: a.label, tip: a.tip, danger: a.danger === true, dir: isDir });
+    }
+    return list;
+  }
+
+  function rowIcons(path, isDir, name) {
+    var list = rowActions(path, isDir, name);
+    var html = "<div class=\"row row-actions\">";
+    for (var i = 0; i < list.length; i++) {
+      var a = list[i];
+      if (a.href) html += iconLink(a.href, a.icon, a.tip);
+      else html += iconBtn(a.attr, a.value, a.icon, a.tip, a.danger ? " danger\" data-dir=\"" + (a.dir ? "1" : "0") : "");
+    }
+    return html + "</div>";
+  }
+
+  /* The phone sheet: the same actions as text entries. A tap closes it and the click goes on to
+     the panel handler through the entry's own data attribute. */
+  var sheetEl = null;
+  function closeSheet() {
+    if (sheetEl) { sheetEl.remove(); sheetEl = null; }
+  }
+  function openSheet(path) {
+    closeSheet();
+    var isDir = shown[path] === true;
+    var list = rowActions(path, isDir, baseName(path));
+    var html = "<div class=\"sheet-backdrop\" data-sheet-close></div><div class=\"sheet\" role=\"dialog\" aria-modal=\"true\" aria-label=\"Actions\">" +
+      "<div class=\"sheet-h\">" + escapeHtml(baseName(path)) + "</div>";
+    for (var i = 0; i < list.length; i++) {
+      var a = list[i];
+      if (a.href) {
+        html += "<a class=\"sheet-item\" href=\"" + escapeHtml(a.href) + "\" data-sheet-close>" + ico(a.icon) + "<span>" + escapeHtml(a.label) + "</span></a>";
+      } else {
+        html += "<button type=\"button\" class=\"sheet-item" + (a.danger ? " danger" : "") + "\" " + a.attr + "=\"" + escapeHtml(a.value) + "\"" +
+          (a.danger ? " data-dir=\"" + (a.dir ? "1" : "0") + "\"" : "") + " data-sheet-close>" + ico(a.icon) + "<span>" + escapeHtml(a.label) + "</span></button>";
+      }
+    }
+    sheetEl = document.createElement("div");
+    sheetEl.innerHTML = html + "</div>";
+    // Inside the panel, so the panel click handler serves the entries.
+    panel.appendChild(sheetEl);
+    var first = sheetEl.querySelector(".sheet-item");
+    if (first) first.focus();
+  }
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") closeSheet();
+  });
+
   var fileSizes = {};
   /* The rows on screen (path to "is a folder") and the ones ticked. Both are reset with the folder. */
   var shown = {};
@@ -201,26 +276,15 @@
       var openBtn = isDir
         ? "<button type=\"button\" class=\"btn sm\" data-tip=\"Open this folder\" data-nav=\"" + escapeHtml(full) + "\">" + label + "</button>"
         : "<strong class=\"file-name\">" + label + "</strong>";
-      var downloadHref = isDir
-        ? apiUrl("download-zip", "path=" + encFull)
-        : apiUrl("download", "path=" + encFull);
       rows += "<tr data-row=\"" + escapeHtml(full) + "\">" +
         "<td class=\"sel-col\"><input type=\"checkbox\" data-select=\"" + escapeHtml(full) + "\" data-dir=\"" + (isDir ? "1" : "0") + "\"" + (selected[full] !== undefined ? " checked" : "") +
         " aria-label=\"Select " + escapeHtml(e.name) + "\" data-tip=\"Select this item for a bulk action\"></td>" +
-        "<td>" + openBtn + (isDir ? "" : " <span data-conv-path=\"" + escapeHtml(full) + "\"></span>") + "</td>" +
+        "<td class=\"name-cell\">" + openBtn + (isDir ? "" : " <span data-conv-path=\"" + escapeHtml(full) + "\"></span>") + "</td>" +
         "<td>" + (isDir ? "Folder" : escapeHtml(fmtSize(e.size))) + "</td>" +
-        "<td>" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
-        "<td><div class=\"row\">" +
-          iconLink(downloadHref, "download", "Download this file") +
-          (isDir ? "" : iconBtn("data-preview", full, "eye", "Show a preview of this file")) +
-          (isDir ? "" : iconBtn("data-meta", full, "file-text", "Open the metadata of this file: text, images, tables, chunks")) +
-          (isDir ? "" : iconBtn("data-recalc-index", full, "database", "Rebuild the search entries of this file now")) +
-          (isDir || !isConvertible(e.name) ? "" : iconBtn("data-recalc-conv", full, "refresh", "Convert this document to Markdown again")) +
-          iconBtn("data-rename", full, "edit", "Rename this item") +
-          iconBtn("data-move", full, "arrow-right", "Move this item to another folder") +
-          iconBtn("data-copy", full, "copy", "Copy this item to another place") +
-          iconBtn("data-delete", full, "trash", "Delete this item, it goes to the trash", " danger\" data-dir=\"" + (isDir ? "1" : "0")) +
-        "</div></td></tr>";
+        "<td class=\"mtime-col\">" + escapeHtml(e.mtime ? new Date(e.mtime * 1000).toISOString().slice(0, 19).replace("T", " ") : "") + "</td>" +
+        "<td class=\"actions\">" + rowIcons(full, isDir, e.name) +
+          "<button type=\"button\" class=\"btn icon sm ghost row-more\" data-more=\"" + escapeHtml(full) + "\" data-tip=\"More actions for this item\" aria-label=\"More actions\" aria-haspopup=\"dialog\">" + ico("more-h") + "</button>" +
+        "</td></tr>";
     }
     tbodyEl.innerHTML = rows;
     refreshBulk();
@@ -570,6 +634,10 @@
   }
 
   panel.addEventListener("click", async function (ev) {
+    var more = ev.target && ev.target.closest ? ev.target.closest("[data-more]") : null;
+    if (more) { openSheet(more.getAttribute("data-more")); return; }
+    // The backdrop, or an entry after it ran: the sheet goes away, an entry's own handler goes on below.
+    if (ev.target && ev.target.closest && ev.target.closest("[data-sheet-close]")) closeSheet();
     var t = ev.target && ev.target.closest
       ? ev.target.closest("[data-nav],[data-preview],[data-meta],[data-recalc-index],[data-recalc-conv],[data-rename],[data-move],[data-copy],[data-delete]")
       : null;

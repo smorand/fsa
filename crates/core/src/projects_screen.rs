@@ -853,7 +853,7 @@ async fn render_project_tab(
              </div>\
              <div class=\"table-wrap\"><table><thead><tr>\
              <th class=\"sel-col\"><input type=\"checkbox\" id=\"exp-select-all\" aria-label=\"Select all the items shown\" data-tip=\"Select every item shown in this folder\"></th>\
-             <th>Name</th><th>Size</th><th>Modified</th><th>Actions</th>\
+             <th>Name</th><th>Size</th><th class=\"mtime-col\">Modified</th><th>Actions</th>\
              </tr></thead><tbody id=\"exp-tbody\"></tbody></table></div>\
              </div></div>\
              <script src=\"/app/assets/js/conversion.js\" defer></script>\

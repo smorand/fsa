@@ -54,3 +54,13 @@ One tooltip: the white bubble of `web/assets/js/tips.js`, after `DELAY_MS = 1000
 ## Change logs (SPEC-0133, 2026-12-05)
 
 `/app/change-logs` (`models_screen.rs::changes_page`, platform admin only, 403 page otherwise) is now a shell: a Search button opens a modal (from, to, users, actions, projects, target regex with a help tip and a case box, type), `web/assets/js/changelogs.js` reads `GET /api/admin/activity` and `/api/admin/activity/facets`, fills the table (When, Who, Action, Project, Target, Details, Type), shows active filters as removable chips, loads more with the marker and says when a regex scan was truncated. Every value goes through `textContent`; no inline script or style; tooltips are `data-tip`. Tests: `cargo test -p fsa-core --lib -- e2e_0133`.
+
+## Mobile (SPEC-0134, 2026-12-06)
+
+- Rules only in `web/assets/css/fsa.css`: `@media(max-width:900px)` (tablet: tab bars and tables scroll in their own box, cards wrap, long names wrap) and `@media(max-width:600px)` (phone: explorer sheet, fixed bulk bar, full screen modals on `100dvh`, 16 px inputs, 40 px `.btn.icon`). `app.css`, `tokens.css`, `app.js` stay as synced.
+- Gotcha: the design's `.tip::after` is an absolute nowrap label; on a narrow screen it widened every page. It is hidden under 900 px (the white bubble of `tips.js` replaces it). Any new absolutely placed nowrap element can do the same: measure.
+- Explorer: `ROW_ACTIONS` plus `rowActions()` in `explorer.js` are the single source of the desktop icons (`.row-actions`) and the phone sheet (`openSheet`). A sheet entry carries the same `data-*` attribute, so the one panel click handler serves both. Add an action there, nowhere else; test `e2e_0134_004` compares the attribute sets.
+- `tips.js`: `pointerdown` with `pointerType === "touch"` opens a `.tip` bubble at once; the emulated mouse events within 800 ms are ignored.
+- Measuring: `make test-mobile` (`scripts/mobile_check.py`). Chrome headless has a minimum window width near 500 px, so each page is loaded in an iframe of the exact width inside a host page served by the script's own proxy (adds the session cookie, clicks every tab, opens the explorer sheet and bulk bar, reports `scrollWidth` against `innerWidth` in the title). `--live-assets` serves css and js from the source tree, to iterate without rebuilding the binary (assets are embedded, `debug-embed`).
+- Contract tests: `cargo test -p fsa-core --lib -- e2e_0134_` (`app_shell/mobile_e2e.rs`).
+

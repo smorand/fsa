@@ -780,7 +780,19 @@ run `scripts/sync-design.sh`, then `cargo test -p fsa-core --lib -- e2e_0118_`, 
 differs from `MANIFEST.sha256` or from the design folder. Routes, cookie, one time token, authorization and the tools the
 screens call are unchanged. Details in `.agent_docs/screens.md`.
 
-Every button and icon of the screens explains itself in the same white bubble after one second of hover or focus (`data-tip`); the browser's own black tooltip never shows.
+Every button and icon of the screens explains itself in the same white bubble after one second of hover or focus (`data-tip`); the browser's own black tooltip never shows. On a touch screen a tap on an `(i)` icon opens the bubble at once and a second tap closes it.
+
+### Phone and tablet (SPEC-0134)
+
+Every screen works from 360 px wide: no horizontal page scroll, tables and tab bars scroll inside their own box, card headers wrap, modals fill the screen with stacked footer buttons, inputs are 16 px (no iOS zoom) and icon buttons get a 40 px hit area. The rules live in `crates/core/web/assets/css/fsa.css` (breakpoints 900 px and 600 px); the design files are untouched and desktop above 900 px is unchanged. In the project explorer a phone shows one "more" button per row that opens a bottom sheet with every row action as text (Download, Preview, File metadata, Recalculate search entries, Convert again, Rename, Move, Copy, Delete); it closes on Escape, on a tap outside and after an action. The bulk bar sticks to the bottom of the screen.
+
+Check it (opt in, needs Google Chrome, not part of `make check`):
+
+```
+make test-mobile    # throwaway server, every screen at 360, 390 and 768 px, exit 1 on any overflow
+```
+
+Without Chrome it prints `skipped: Chrome not found` and exits 0. Contract tests: `cargo test -p fsa-core --lib -- e2e_0134_`.
 
 ## The file metadata screen
 

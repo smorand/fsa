@@ -1,0 +1,20 @@
+# SPEC-0134: mobile responsive interface (single part)
+
+Status: specified. Nature: FEAT (UI). Approved at C1 and C2 of the /sdlc-auto run.
+
+## Evidence
+Rendered at 390 px (Chrome headless), Projects, a project (Explorer), Models, Settings, Users and Change logs all overflow horizontally: the person menu of the top bar is cut, card titles and New buttons, tab bars, wide tables and the explorer toolbar exceed the viewport. The sidebar already becomes a hamburger. `web/assets/css/app.css` (synced from the design, do not edit) has only 5 `@media` rules; our CSS lives in `web/assets/css/fsa.css`.
+
+## Requirements
+- FR-1 No horizontal page scroll at 360, 390 and 768 px on every screen: Projects (home), project page (all tabs), Models (3 tabs), Converters, Settings, Users, Deleted projects, Change logs, Access tokens, Account, login, setup, File metadata. Tables scroll inside their own `.table-wrap`; card headers wrap (title row then buttons); long names ellipsis; the top bar person menu stays inside the screen (menu panel right aligned, max width viewport minus 16 px).
+- FR-2 Breakpoints in `fsa.css` only: phone `max-width: 600px`, tablet `max-width: 900px`. No change to `app.css`, `tokens.css`, `app.js`. No inline style or script.
+- FR-3 Explorer on phone: toolbar wraps, fields full width; the row action icons are replaced by one "more" button opening an action sheet (a bottom sheet listing Download, Preview, File metadata, Recalculate search entries, Convert again, Rename, Move, Copy, Delete with text labels, built by `explorer.js` from the same data attributes and handlers as the desktop icons, one source of truth: the sheet entries carry the same `data-*` attributes so the existing click handler serves both); sheet closes on Escape, outside click, after an action; hidden by CSS above 600 px (desktop unchanged). Name column truncates with ellipsis; select column stays; the bulk bar is sticky at the bottom with bottom margin on the list so the last row is not covered.
+- FR-4 Modals on phone: full width, height up to the viewport (`100dvh`), internal scroll, footer buttons stacked full width; the folder picker and the Change logs search modal fully usable; inputs 16 px font (no iOS zoom).
+- FR-5 Tabs bars (project, Models, Settings vertical tabs) scroll horizontally inside their bar on phone; the Settings vertical section list becomes a horizontal scrolling bar under 900 px; nothing widens the page.
+- FR-6 Touch targets: `.btn.icon` and icon links have a 40 px hit area under 600 px (size or padding), unchanged above.
+- FR-7 Tooltips on touch: a tap on a `.tip` icon opens the bubble at once (no 1 s delay), a second tap or any other tap closes it; hover behavior unchanged for mouse (`pointer: fine`).
+- FR-8 Automated check: `scripts/mobile_check.py` and `make test-mobile`: starts an ephemeral server in a temp directory (setup through the HTTP form like other scripts, release or debug binary from `target`), seeds a project with a long named file, a 12 column conversion not needed, then for each screen and each width in 360, 390, 768 loads the page with Chrome headless through an authenticating local proxy that injects a script reporting `document.documentElement.scrollWidth <= window.innerWidth` into `document.title`, read with `--dump-dom`; prints a table and exits 1 on any overflow; if Chrome is missing prints `skipped: Chrome not found` and exits 0; always terminates its processes. Not part of `make check` (opt in), documented.
+- FR-9 Rust tests: viewport meta present everywhere without `user-scalable=no`; `fsa.css` holds the `@media` rules and `app.css`/`tokens.css` hash unchanged; no inline style/script; the served `explorer.js` builds the sheet from the same attributes (a test compares the set of action attributes of desktop icons and sheet entries); `tips.js` handles touch (`pointerType`/`touchstart`, no delay); size rule for `.btn.icon`.
+
+## Out of scope
+Native app, offline, swipe gestures, card view for tables, new colors, print.

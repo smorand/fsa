@@ -127,9 +127,9 @@ fn users_html(viewer: &Viewer, users: &[UserView], token: &str, alert: Option<St
     );
     let body = format!(
         "<div class=\"card\"><div class=\"card-h row\"><h2>Users</h2>{}</div>\
-         <div class=\"card-b\"><table class=\"table\"><thead><tr><th>Email</th><th>Role</th>\
+         <div class=\"card-b\"><div class=\"table-wrap\"><table class=\"table\"><thead><tr><th>Email</th><th>Role</th>\
          <th>State</th><th>Password change pending</th><th>Two factor</th><th>Created</th><th></th></tr></thead>\
-         <tbody>{rows}</tbody></table></div></div>{}",
+         <tbody>{rows}</tbody></table></div></div></div>{}",
         app_shell::modal_trigger(
             "m-new-user",
             &format!("{} New user", app_shell::icon("user-plus")),

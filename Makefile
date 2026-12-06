@@ -1,4 +1,4 @@
-.PHONY: clean-stale sync build release install uninstall test test-e2e-full lint lint-fix format format-check typecheck security check run run-dev clean help
+.PHONY: test-mobile clean-stale sync build release install uninstall test test-e2e-full lint lint-fix format format-check typecheck security check run run-dev clean help
 
 ## sync: Fetch dependencies and build the workspace
 sync:
@@ -41,6 +41,14 @@ test:
 # See crates/core/tests/full_stack_e2e.rs's module docs for the full env var list.
 test-e2e-full:
 	cargo test -p fsa-core --all-features --test full_stack_e2e -- --ignored --nocapture
+
+## test-mobile: No horizontal scroll at 360, 390 and 768 px on every screen (SPEC-0134, opt in, needs Chrome)
+# Builds the debug binary (it embeds the css and js), starts a throwaway server in a temp
+# directory, measures each screen in headless Chrome, exits 1 on any overflow. Prints
+# "skipped: Chrome not found" and exits 0 when Chrome is missing. Not part of `make check`.
+test-mobile:
+	cargo build -p fsa
+	python3 scripts/mobile_check.py
 
 ## lint: Clippy, deny warnings
 lint:
