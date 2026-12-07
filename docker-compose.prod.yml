@@ -1,0 +1,23 @@
+services:
+  fsa:
+    build:
+      context: .
+    container_name: fsa
+    restart: unless-stopped
+    expose:
+      - "5002"
+    volumes:
+      - /app/data/fsa:/data
+    env_file:
+      - /app/data/fsa/.env
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - proxy-network
+
+networks:
+  proxy-network:
+    external: true

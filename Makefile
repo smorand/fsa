@@ -102,3 +102,29 @@ clean-stale:
 ## help: Show this help message
 help:
 	@grep -E '^## [a-zA-Z_-]+:' $(MAKEFILE_LIST) | sed 's/^## /  /'
+
+# ── VPS deployment (nginx, Let's Encrypt and the data folder are handled by vps-deploy) ──
+VPS_HOST ?= root@31.97.54.67
+VPS_MANAGEMENT_DIR ?= /app/vps-management
+VPS_APP_NAME ?= fsa
+VPS_ENDPOINT ?= fsa.scm-platform.org:5002
+VPS_GIT_ORG ?= smorand
+VPS_GIT_REPO ?= fsa
+
+## deploy-vps: Tag and push, then deploy that tag on the VPS (needs TAG=vX.Y.Z)
+deploy-vps:
+	@if [ -z "$(TAG)" ]; then echo "usage: make deploy-vps TAG=vX.Y.Z"; exit 1; fi
+	@git rev-parse "$(TAG)" >/dev/null 2>&1 || { git tag -a "$(TAG)" -m "$(TAG)" && git push origin "$(TAG)"; }
+	@git push origin main "$(TAG)" 2>/dev/null || true
+	ssh $(VPS_HOST) "mkdir -p /app/data/$(VPS_APP_NAME) && chown 10001:10001 /app/data/$(VPS_APP_NAME) && \
+		{ [ -f /app/data/$(VPS_APP_NAME)/.env ] || printf 'FSA_KEY_FILE=/data/key\n' > /app/data/$(VPS_APP_NAME)/.env; } && \
+		cd $(VPS_MANAGEMENT_DIR) && \
+		./scripts/vps-undeploy.sh $(VPS_APP_NAME) 2>/dev/null; \
+		./scripts/vps-deploy.sh $(VPS_GIT_ORG)/$(VPS_GIT_REPO)@$(TAG) prod $(VPS_ENDPOINT) ./environments-none && \
+		cd /app/services/$(VPS_APP_NAME) && \
+		APP_VERSION=$(TAG) docker compose -f docker-compose.prod.yml build && \
+		docker compose -f docker-compose.prod.yml up -d"
+
+## undeploy-vps: Remove the service from the VPS, keeps /app/data/fsa
+undeploy-vps:
+	ssh $(VPS_HOST) "cd $(VPS_MANAGEMENT_DIR) && ./scripts/vps-undeploy.sh $(VPS_APP_NAME)"
