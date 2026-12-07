@@ -225,6 +225,14 @@ impl SafetyManager {
         self.record_session_audit(person, project, op, path, detail);
     }
 
+    /// The persistent activity log only (no session audit entry): for events that belong to
+    /// no project session, such as a sign in (SPEC-0135 FR-6). Never blocks, never fails.
+    pub fn record_activity(&self, person: &str, op: &str, detail: &str) {
+        if let Some(sink) = self.activity.get() {
+            sink.record(crate::activity::ActivityRow::now(person, "", op, "", detail));
+        }
+    }
+
     /// The session log only, never the persistent one. For the one place that keeps a
     /// duplicate entry for `fs.audit_log` compatibility: the persistent log holds one row.
     pub fn record_session_audit(

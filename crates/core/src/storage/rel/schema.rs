@@ -451,7 +451,7 @@ mod tests {
     /// see no difference (BR-005). One deliberate change since: SPEC-0094 added the
     /// nullable `doc_artifact_sets.note` column (table and column migration), which
     /// moved the two `storage::meta` fingerprints only. SPEC-0101 adds `chunk_sets` and `chunks`,
-    /// which moved them again. SPEC-0102 adds the registry tables to `storage::admin` (US-0285: `default_model`). SPEC-0103 adds `doc_headings`, the nullable `doc_images.ocr_text` and the nullable `doc_tables.csv_text` and `page` to `storage::meta`. SPEC-0106 adds the `converter` table to `storage::admin` (US-0309). SPEC-0107 adds five nullable profile columns to `project` in `storage::admin` (US-0322). SPEC-0113 adds `companion_origin` to `storage::meta` (US-0338). SPEC-0114 adds `server_setting` to `storage::admin` (US-0341). SPEC-0120 adds `local_user`, `local_session`, `login_failure` and `account_lock` to `storage::admin` (US-0366). SPEC-0121 adds the tables `mfa_recovery` and `mfa_proof` and four `local_user` columns (`mfa_secret`, `mfa_pending`, `mfa_last_step`, `mfa_on`) to `storage::admin` (US-0371). SPEC-0122 adds `personal_access_token` to `storage::admin` (US-0375). SPEC-0127 adds `conversion_job` and three nullable `converter` columns to `storage::admin`; only the two `storage::admin` fingerprints moved. SPEC-0133 adds `activity_log` and its four indexes to `storage::admin`; again only the two `storage::admin` fingerprints moved.
+    /// which moved them again. SPEC-0102 adds the registry tables to `storage::admin` (US-0285: `default_model`). SPEC-0103 adds `doc_headings`, the nullable `doc_images.ocr_text` and the nullable `doc_tables.csv_text` and `page` to `storage::meta`. SPEC-0106 adds the `converter` table to `storage::admin` (US-0309). SPEC-0107 adds five nullable profile columns to `project` in `storage::admin` (US-0322). SPEC-0113 adds `companion_origin` to `storage::meta` (US-0338). SPEC-0114 adds `server_setting` to `storage::admin` (US-0341). SPEC-0120 adds `local_user`, `local_session`, `login_failure` and `account_lock` to `storage::admin` (US-0366). SPEC-0121 adds the tables `mfa_recovery` and `mfa_proof` and four `local_user` columns (`mfa_secret`, `mfa_pending`, `mfa_last_step`, `mfa_on`) to `storage::admin` (US-0371). SPEC-0122 adds `personal_access_token` to `storage::admin` (US-0375). SPEC-0127 adds `conversion_job` and three nullable `converter` columns to `storage::admin`; only the two `storage::admin` fingerprints moved. SPEC-0133 adds `activity_log` and its four indexes to `storage::admin`; again only the two `storage::admin` fingerprints moved. SPEC-0135 adds the nullable `local_session.via` column (column migration); again only the two `storage::admin` fingerprints moved.
     #[test]
     fn production_ddl_is_unchanged_on_every_engine() {
         let expected = [
@@ -468,12 +468,12 @@ mod tests {
             (
                 "storage::admin",
                 Dialect::Sqlite,
-                "e4f9fd29c775bee0a91dce56fe3782b293d3a339a452d7e5d3af138ba5bef826",
+                "d0e6ef77c54c1c57b0570389a9d605382795aab948d0163eb02f74c6d2d2a616",
             ),
             (
                 "storage::admin",
                 Dialect::Postgres,
-                "bf0699cb2259ae20b9021030cf96480e8b9239092fd760050bacd1898b41db07",
+                "ee44987337a3742cc6c1c78c00709816df5ea088bc683e7ba55954a4d4551189",
             ),
             (
                 "git::db",

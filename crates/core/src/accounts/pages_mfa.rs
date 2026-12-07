@@ -35,7 +35,7 @@ const PROOF_COOKIE: &str = "fsa_mfa";
 const WRONG_CODE_TEXT: &str = "Wrong code.";
 
 /// The code step of the sign in (SPEC-0121 FR-NEW-004): the proof rides in its own cookie.
-pub(super) fn code_page(
+pub(crate) fn code_page(
     state: &crate::state::AppState,
     token: &str,
     next: &str,

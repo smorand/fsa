@@ -353,29 +353,39 @@ impl AccountStore {
 
     // ── sessions ─────────────────────────────────────────────────────────────
 
-    pub(crate) async fn insert_session(&self, hash: &str, key: &str, now: i64) -> Result<()> {
+    pub(crate) async fn insert_session(
+        &self,
+        hash: &str,
+        key: &str,
+        now: i64,
+        via: Option<&str>,
+    ) -> Result<()> {
         let q = Query::new(
-            "INSERT INTO local_session (sid_hash, email_key, created_at, last_seen) \
-             VALUES (?1, ?2, ?3, ?3)",
+            "INSERT INTO local_session (sid_hash, email_key, created_at, last_seen, via) \
+             VALUES (?1, ?2, ?3, ?3, ?4)",
         )
         .bind(hash)
         .bind(key)
-        .bind(now);
+        .bind(now)
+        .bind(via);
         self.db.execute(&q).await?;
         Ok(())
     }
 
-    /// The session and its user: `(user, created_at, last_seen)`.
-    pub(crate) async fn session(&self, hash: &str) -> Result<Option<(UserRow, i64, i64)>> {
+    /// The session and its user: `(user, created_at, last_seen, via)`.
+    pub(crate) async fn session(
+        &self,
+        hash: &str,
+    ) -> Result<Option<(UserRow, i64, i64, Option<String>)>> {
         let q = Query::new(
             "SELECT u.email_key, u.user_id, u.email, u.password_hash, u.is_admin, u.disabled, \
-             u.must_change, u.created_at, u.password_changed_at, s.created_at, s.last_seen \
+             u.must_change, u.created_at, u.password_changed_at, s.created_at, s.last_seen, s.via \
              FROM local_session s JOIN local_user u ON u.email_key = s.email_key \
              WHERE s.sid_hash=?1",
         )
         .bind(hash);
         let Some(r) = self.db.query_opt(&q).await? else { return Ok(None) };
-        Ok(Some((read_user(&r)?, r.i64(9)?, r.i64(10)?)))
+        Ok(Some((read_user(&r)?, r.i64(9)?, r.i64(10)?, r.opt_text(11)?)))
     }
 
     pub(crate) async fn touch_session(&self, hash: &str, now: i64) -> Result<()> {

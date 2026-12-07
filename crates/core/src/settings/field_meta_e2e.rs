@@ -404,6 +404,10 @@ fn e2e_0125_ut005_pem_list_preserves_multiline_blocks_and_diff_patch_sends_only_
     form.insert("f.admins".into(), "".into());
     form.insert("f.require_mfa".into(), "1".into());
     form.insert("f.allow_project_creation".into(), "1".into());
+    form.insert("f.google.client_id".into(), "".into());
+    form.insert("f.google.client_secret".into(), "".into());
+    form.insert("f.google.allowed_domains".into(), "gmail.com".into());
+    form.insert("f.google.allowed_emails".into(), "".into());
     form.insert("f.jwt.public_key_path".into(), "".into());
     form.insert("f.jwt.public_keys".into(), "".into());
     form.insert("f.jwt.header".into(), "X-Forwarded-Authorization".into());

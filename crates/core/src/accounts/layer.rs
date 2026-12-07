@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 /// The header the layer sets for a valid session or personal access token.
 pub const LOCAL_PERSON_HEADER: &str = "x-fsa-local-person";
-/// The authentication kind resolved by the layer: `"session"` or `"pat"`.
+/// The authentication kind resolved by the layer: `"session"`, `"pat"` or `"google"`.
 pub const LOCAL_AUTH_KIND_HEADER: &str = "x-fsa-local-kind";
 
 /// The person a valid session or personal access token stands for.
@@ -27,9 +27,13 @@ pub fn local_person(headers: &HeaderMap) -> Option<String> {
     headers.get(LOCAL_PERSON_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
-/// True when `local_person` came from a personal access token header rather than a cookie.
+/// True when `local_person` came from a bearer token (a personal access token or a Google ID
+/// token) rather than a cookie.
 pub fn is_local_pat(headers: &HeaderMap) -> bool {
-    headers.get(LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok()) == Some("pat")
+    matches!(
+        headers.get(LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok()),
+        Some("pat" | "google")
+    )
 }
 
 /// Every value of one cookie of the `Cookie` headers, in the order sent: a planted first value
@@ -141,6 +145,19 @@ pub async fn session_layer(
             Err(e) => tracing::warn!(error = %e.message, "personal access token check failed"),
         }
     }
+    // SPEC-0135 FR-5: a token that is not an API key and looks like a Google ID token. An
+    // invalid API key never falls back to this (the branch above only sets `resolved`).
+    if let Some(ref raw) = bearer
+        && !resolved
+        && !is_pat(raw)
+        && let Some(accounts) = Accounts::for_state(&state)
+        && let Some(email) = super::google::bearer::resolve(&state, &accounts, raw).await
+        && let Ok(v) = HeaderValue::from_str(&email)
+    {
+        req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
+        req.headers_mut().insert(LOCAL_AUTH_KIND_HEADER, HeaderValue::from_static("google"));
+        resolved = true;
+    }
     // The verified token wins: with one present the cookie is not looked at (FR-NEW-011).
     if !token_present
         && origin_allows(&state, &req)
@@ -162,7 +179,7 @@ pub async fn session_layer(
         }
         match found {
             Some(Ok(user)) => {
-                if user.must_change && !exempt(&path) {
+                if user.must_change && !user.via_google && !exempt(&path) {
                     return if path.starts_with("/app/") {
                         redirect("/app/account")
                     } else {
@@ -173,7 +190,10 @@ pub async fn session_layer(
                             .into_response()
                     };
                 }
+                // A Google session is exempt: Google already authenticated the person, unless the
+                // account has its own second factor, which the sign in then asked for.
                 if state.identity.local().require_mfa()
+                    && !user.via_google
                     && !exempt(&path)
                     && !accounts.mfa_on(&user.email).await
                 {

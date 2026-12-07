@@ -64,3 +64,7 @@ One tooltip: the white bubble of `web/assets/js/tips.js`, after `DELAY_MS = 1000
 - Measuring: `make test-mobile` (`scripts/mobile_check.py`). Chrome headless has a minimum window width near 500 px, so each page is loaded in an iframe of the exact width inside a host page served by the script's own proxy (adds the session cookie, clicks every tab, opens the explorer sheet and bulk bar, reports `scrollWidth` against `innerWidth` in the title). `--live-assets` serves css and js from the source tree, to iterate without rebuilding the binary (assets are embedded, `debug-embed`).
 - Contract tests: `cargo test -p fsa-core --lib -- e2e_0134_` (`app_shell/mobile_e2e.rs`).
 
+## Google sign in on the login page (SPEC-0135, 2026-12-08)
+
+`/login` shows, only when `auth.google.enabled`, a muted "or" and a plain link `<a class="btn block" id="google-signin" href="/auth/google/start[?next=...]">Sign in with Google</a>` under the password form (no inline style or script, no `title=`). The return address is passed through `safe_next` again at the start and at the callback. A refused Google sign in is a bare page (`app_shell::bare`, alert with the reason text, a "Back to sign in" button). `/app/settings` renders the five `auth.google.*` keys from `settings/field_meta.rs` (`client_secret` as a write only secret field). `make test-mobile` enables Google through the settings route, restarts the throwaway server and measures `/login` ("login+google" row) at 360, 390 and 768 px.
+

@@ -45,6 +45,7 @@ const SECRET_MAX: usize = 4096;
 pub(crate) fn secret_paths(section: &str) -> &'static [&'static str] {
     match section {
         "doc_service" => &["api.auth_token"],
+        "auth" => &["google.client_secret"],
         "infra" => &["blob.access_key", "blob.secret_key", "meta.dsn", "git.dsn", "oauth.dsn"],
         _ => &[],
     }
@@ -180,6 +181,19 @@ pub(crate) fn split_secrets(section: &str, full: &mut Value) -> BTreeMap<String,
 pub(crate) fn join_secrets(full: &mut Value, secrets: &BTreeMap<String, String>) {
     for (path, value) in secrets {
         path_set(full, path, Value::String(value.clone()));
+    }
+}
+
+/// Adds to `into` every key `defaults` has and `into` lacks, at any depth.
+fn fill_missing(into: &mut Value, defaults: &Value) {
+    let (Some(base), Some(d)) = (into.as_object_mut(), defaults.as_object()) else { return };
+    for (k, v) in d {
+        match base.get_mut(k) {
+            Some(cur) => fill_missing(cur, v),
+            None => {
+                base.insert(k.clone(), v.clone());
+            }
+        }
     }
 }
 
@@ -541,7 +555,12 @@ impl ServerSettings {
                     Some(Some(m)) => *m != running_secrets,
                     Some(None) => false,
                 };
-                restart = stored != running || secrets_differ;
+                // A row written before a key existed lacks it: compare with the default filled in.
+                let mut filled = stored.clone();
+                let mut defaults = section_json(&ServerConfig::default(), section);
+                split_secrets(section, &mut defaults);
+                fill_missing(&mut filled, &defaults);
+                restart = filled != running || secrets_differ;
                 value = stored;
                 source = "database";
                 at = json!(r.updated_at);

@@ -25,9 +25,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 /// The cookie of the double submit token of the pages with no person yet.
-pub(super) const CSRF_COOKIE: &str = "fsa_csrf";
+pub(crate) const CSRF_COOKIE: &str = "fsa_csrf";
 pub(super) const LOCKED_TEXT: &str = "Too many attempts. Try again later.";
-pub(super) const WRONG_TEXT: &str = "Wrong email or password.";
+pub(crate) const WRONG_TEXT: &str = "Wrong email or password.";
 const SETUP_CODE_TEXT: &str = "The setup code is not correct.";
 const CURRENT_TEXT: &str = "The current password is not correct.";
 pub(crate) const CHANGED_TEXT: &str = "Your password was changed. Other sessions were closed.";
@@ -49,12 +49,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(super::pages_users::router(s.clone()))
         .merge(super::pages_mfa::router(s.clone()))
         .merge(super::pages_pat::router(s.clone()))
+        .merge(super::google::router(s.clone()))
         .with_state(s)
 }
 
 // ── shared helpers ───────────────────────────────────────────────────────────
 
-pub(super) fn secure(state: &AppState) -> bool {
+pub(crate) fn secure(state: &AppState) -> bool {
     state.config.server.public_base_url.trim().to_ascii_lowercase().starts_with("https://")
 }
 
@@ -76,13 +77,13 @@ pub(crate) fn client_addr(connect: Option<ConnectInfo<SocketAddr>>, headers: &He
     peer.map_or_else(|| "unknown".to_string(), |ip| ip.to_string())
 }
 
-pub(super) fn page_response(status: StatusCode, html: String) -> Response {
+pub(crate) fn page_response(status: StatusCode, html: String) -> Response {
     let mut r = app_shell::html(status, html);
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
 }
 
-pub(super) fn not_found() -> Response {
+pub(crate) fn not_found() -> Response {
     page_response(
         StatusCode::NOT_FOUND,
         app_shell::bare("Not found", "<p class=\"muted\">Not found</p>".to_string(), None),
@@ -103,13 +104,13 @@ fn with_cookies(mut r: Response, lines: &[String]) -> Response {
     r
 }
 
-pub(super) fn redirect(to: &str, cookies: &[String]) -> Response {
+pub(crate) fn redirect(to: &str, cookies: &[String]) -> Response {
     let mut r = (StatusCode::SEE_OTHER, [(header::LOCATION, to.to_string())]).into_response();
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     with_cookies(r, cookies)
 }
 
-pub(super) fn session_cookie(state: &AppState, id: &str) -> String {
+pub(crate) fn session_cookie(state: &AppState, id: &str) -> String {
     let s = if secure(state) { "; Secure" } else { "" };
     format!(
         "{COOKIE}={id}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{s}",
@@ -128,14 +129,14 @@ fn pre_token(cookie: &str) -> String {
     hex::encode(Sha256::digest(format!("fsa-csrf\0{cookie}").as_bytes()))
 }
 
-pub(super) fn plausible(cookie: &str) -> bool {
+pub(crate) fn plausible(cookie: &str) -> bool {
     cookie.len() == 43
         && cookie.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The token of a form shown to a visitor, and the cookie line that must be set when the
 /// browser has none yet.
-pub(super) fn pre_session(state: &AppState, headers: &HeaderMap) -> (String, Option<String>) {
+pub(crate) fn pre_session(state: &AppState, headers: &HeaderMap) -> (String, Option<String>) {
     if let Some(c) = cookie_values(headers, CSRF_COOKIE).into_iter().find(|c| plausible(c)) {
         return (pre_token(&c), None);
     }
@@ -272,7 +273,7 @@ pub(super) fn retry_after(mut r: Response, seconds: i64) -> Response {
     r
 }
 
-pub(super) fn internal(e: &ToolError) -> Response {
+pub(crate) fn internal(e: &ToolError) -> Response {
     tracing::warn!(error = %e.message, "an accounts page failed");
     page_response(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -282,8 +283,8 @@ pub(super) fn internal(e: &ToolError) -> Response {
 
 // ── login and sign out ───────────────────────────────────────────────────────
 
-fn login_html(token: &str, email: &str, next: &str, alert: Option<String>) -> String {
-    let body = format!(
+fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, google: bool) -> String {
+    let mut body = format!(
         "<form method=\"post\" action=\"/login\" class=\"col\">{}{}{}{}\
          <button type=\"submit\" class=\"btn primary block\">Sign in</button></form>",
         hidden("csrf_token", token),
@@ -291,6 +292,20 @@ fn login_html(token: &str, email: &str, next: &str, alert: Option<String>) -> St
         field("Email", "email", "email", email, "autocomplete=\"username\" required"),
         field("Password", "password", "password", "", "autocomplete=\"current-password\" required"),
     );
+    if google {
+        // A plain link: the start route needs no form, and `next` is judged again there.
+        let query = if next.is_empty() {
+            String::new()
+        } else {
+            let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+            format!("?next={enc}")
+        };
+        body.push_str(&format!(
+            "<p class=\"muted center\">or</p>\
+             <a class=\"btn block\" id=\"google-signin\" href=\"/auth/google/start{query}\">\
+             Sign in with Google</a>"
+        ));
+    }
     app_shell::bare("Sign in", body, alert)
 }
 
@@ -311,7 +326,10 @@ async fn login_page(
     let (token, cookie) = pre_session(&s.app, &headers);
     let next = next_url::safe_next(&q.next).unwrap_or_default();
     with_cookies(
-        page_response(StatusCode::OK, login_html(&token, "", &next, None)),
+        page_response(
+            StatusCode::OK,
+            login_html(&token, "", &next, None, s.app.config.auth.google.enabled),
+        ),
         cookie.as_slice(),
     )
 }
@@ -343,7 +361,16 @@ async fn login_submit(
     let (token, _) = pre_session(&s.app, &headers);
     let next = next_url::safe_next(&f.next).unwrap_or_default();
     let again = |status: StatusCode, text: &str| {
-        page_response(status, login_html(&token, &f.email, &next, Some(app_shell::alert(text))))
+        page_response(
+            status,
+            login_html(
+                &token,
+                &f.email,
+                &next,
+                Some(app_shell::alert(text)),
+                s.app.config.auth.google.enabled,
+            ),
+        )
     };
     match acc.login(&f.email, &f.password, presented.as_deref(), &addr).await {
         Ok(LoginOutcome::Ok(signed)) => {

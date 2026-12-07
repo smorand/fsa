@@ -889,6 +889,31 @@ A YAML start imports the section once (the keys encrypted; with no master key a 
 stays in force). `fsa migrate` copies the row with the admin tables. Tests: `cargo test -p fsa-core --lib -- e2e_0117_`
 (PostgreSQL ones need `MCPFS_TEST_PG_DSN` and `--features postgres`).
 
+## Google sign in (SPEC-0135)
+
+Off by default. When on, `/login` shows a "Sign in with Google" button next to the password form, and an API call may carry a Google ID token as `Authorization: Bearer <token>` (MCP, REST plane and git smart HTTP). API keys (`fsa_pat_...`) keep working whatever the Google setting.
+
+- A Google person is a normal account identified by the lower cased email. A local account of that email is used as it is (password, MFA, roles unchanged). Otherwise an account is created with no password and role user; administrators stay decided by `auth.admins` and the existing promotion. A password can be set later from `/app/account` (no current password is asked for a Google only account).
+- Allowed: an email whose domain is in `auth.google.allowed_domains` (default `gmail.com`) or that is listed in `auth.google.allowed_emails`. The ID token is checked for signature (Google keys, cached with their `Cache-Control`), issuer, audience, expiry, issue time (60 s skew), nonce and `email_verified`. Anything doubtful is refused and creates nothing.
+- `auth.require_mfa` does not ask a Google session for the local TOTP (decision: Google already authenticated the person), unless the account has its own second factor on: then the code step still applies. A disabled account is refused like on the password form.
+- Every attempt writes an activity row (`login.google`, `login.google.refused` with the reason, never a token, code or secret); see the Change logs screen.
+
+### Create the Google client
+
+In the Google Cloud console create an OAuth client of type "Web application" and add these Authorized redirect URIs:
+
+- `https://fsa.scm-platform.org/auth/google/callback`
+- `http://localhost:5002/auth/google/callback`
+
+Then paste the client id and the client secret in `/app/settings` (tab `auth`, keys `google.client_id` and `google.client_secret`, set `google.enabled`) or send them once through `PUT /api/admin/settings/auth` as a platform administrator; the secret is write only (encrypted under the key file, never returned, never logged) and the change applies at the next start. The secret is never put in git or in the YAML. Set `server.public_base_url` to the public origin so the redirect URI matches; with no base URL only a `localhost` Host is accepted.
+
+```
+curl -X PUT $FSA/api/admin/settings/auth -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"value":{"google":{"enabled":true,"client_id":"...apps.googleusercontent.com","client_secret":"..."}}}'
+```
+
+Tests: `cargo test -p fsa-core --lib -- e2e_0135_` (a fake Google, no network).
+
 ## Project quota enforcement
 
 A platform admin caps a project's storage with `admin.set_project_quota` (`max_mb`, or
@@ -1090,7 +1115,7 @@ stored in the relational database.
 
 ## Documentation
 
-Browser screens include local accounts (`/setup`, `/login`, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, select and bulk actions (delete, info, download all, move, reconvert, recalculate search), a folder picker for move and copy, a new folder window, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
+Browser screens include local accounts (`/setup`, `/login` with optional Google sign in, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, select and bulk actions (delete, info, download all, move, reconvert, recalculate search), a folder picker for move and copy, a new folder window, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
 
 `AGENTS.md` is the compact index. Details live in [`.agent_docs/`](.agent_docs/):
 architecture, tools, api, git, config, backends, testing, lineage, agent.

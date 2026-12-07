@@ -527,6 +527,15 @@ pub fn schema() -> SchemaSet {
         not_null: true,
         default: "0",
     })
+    // SPEC-0135: how a session was opened (`google`), null for a password session. The
+    // second factor requirement reads it, so a Google session needs no local code.
+    .column_migration(ColumnMigration {
+        table: "local_session",
+        column: "via",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
     // SPEC-0127: the doco form of a converter.
     .column_migration(ColumnMigration {
         table: "converter",

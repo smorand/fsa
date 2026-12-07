@@ -56,6 +56,8 @@ pub struct SessionUser {
     pub user_id: String,
     pub must_change: bool,
     pub session_hash: String,
+    /// SPEC-0135: the session was opened by Google, which already authenticated the person.
+    pub via_google: bool,
 }
 
 pub struct ChangeRequest<'a> {
@@ -151,6 +153,8 @@ pub struct Accounts {
     pub(crate) setup_allowed: bool,
 }
 
+/// The `local_session.via` value of a session opened by Google (SPEC-0135).
+pub(crate) const GOOGLE_VIA: &str = "google";
 const SETUP_KEY: &str = "s:setup";
 /// A session is touched in the store at most once a minute (the idle limit is hours).
 const TOUCH_AFTER: i64 = 60;
@@ -232,6 +236,9 @@ impl Accounts {
         // A password over the limit is never right: the check still runs on the fixed hash.
         let typed_len = typed.chars().count();
         let typed = if typed_len > password::MAX_LEN { String::new() } else { typed.to_string() };
+        // An account made by Google sign in holds no password (an empty hash): it is judged
+        // on the fixed hash like an unknown email, so it can never be signed in with one.
+        let stored = stored.filter(|s| !s.is_empty());
         let (typed, phc) =
             (typed.to_string(), stored.unwrap_or(password::dummy_hash()).to_string());
         let ok = tokio::task::spawn_blocking(move || password::verify(&typed, &phc))
@@ -279,12 +286,17 @@ impl Accounts {
         Ok(())
     }
 
-    async fn new_session(&self, key: &str, presented: Option<&str>) -> Result<String> {
+    pub(crate) async fn new_session(
+        &self,
+        key: &str,
+        presented: Option<&str>,
+        via: Option<&str>,
+    ) -> Result<String> {
         if let Some(old) = presented {
             self.store.delete_session(&session::hash_id(old)).await?;
         }
         let id = session::new_id();
-        self.store.insert_session(&session::hash_id(&id), key, self.local.now()).await?;
+        self.store.insert_session(&session::hash_id(&id), key, self.local.now(), via).await?;
         Ok(id)
     }
 
@@ -344,7 +356,7 @@ impl Accounts {
         self.local.close_setup();
         self.clear(&[SETUP_KEY.to_string()]).await?;
         self.refresh_admins().await?;
-        let session_id = self.new_session(&email, None).await?;
+        let session_id = self.new_session(&email, None, None).await?;
         tracing::info!(user_id = %row.user_id, "first administrator created");
         Ok(SetupOutcome::Created { session_id, email })
     }
@@ -380,7 +392,7 @@ impl Accounts {
         // valid account reset the address lock and spray passwords at the others.
         self.clear(&keys[..1]).await?;
         self.release(&keys[1..]).await?;
-        let session_id = self.new_session(&user.email_key, presented).await?;
+        let session_id = self.new_session(&user.email_key, presented, None).await?;
         tracing::info!(user_id = %user.user_id, "signed in");
         Ok(LoginOutcome::Ok(Signed {
             session_id,
@@ -459,7 +471,7 @@ impl Accounts {
         tx.commit().await?;
         self.clear(&keys[..1]).await?;
         self.release(&keys[1..]).await?;
-        let session_id = self.new_session(&user.email_key, presented).await?;
+        let session_id = self.new_session(&user.email_key, presented, None).await?;
         tracing::info!(user_id = %user.user_id, "signed in with a second factor");
         Ok(CodeOutcome::Ok(Signed { session_id, email: user.email, must_change: user.must_change }))
     }
@@ -619,7 +631,9 @@ impl Accounts {
 
     pub async fn session_user(&self, session_id: &str) -> Result<Option<SessionUser>> {
         let hash = session::hash_id(session_id);
-        let Some((user, created, seen)) = self.store.session(&hash).await? else { return Ok(None) };
+        let Some((user, created, seen, via)) = self.store.session(&hash).await? else {
+            return Ok(None);
+        };
         let now = self.local.now();
         if user.disabled || !session::is_live(created, seen, now) {
             self.store.delete_session(&hash).await?;
@@ -633,6 +647,7 @@ impl Accounts {
             user_id: user.user_id,
             must_change: user.must_change,
             session_hash: hash,
+            via_google: via.as_deref() == Some(GOOGLE_VIA),
         }))
     }
 
@@ -655,7 +670,9 @@ impl Accounts {
         if let Some(n) = self.reserve(&keys).await? {
             return Ok(ChangeOutcome::Locked(n));
         }
-        if !self.check_password(req.current, Some(&user.password_hash)).await {
+        // A Google only account has no current password to give: its Google session is the proof.
+        let no_password = user.password_hash.is_empty() && req.user.via_google;
+        if !no_password && !self.check_password(req.current, Some(&user.password_hash)).await {
             return Ok(ChangeOutcome::WrongCurrent);
         }
         self.release(&keys).await?;

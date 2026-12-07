@@ -175,7 +175,8 @@ async fn e2e_0116_035_a_read_gives_the_public_keys_as_given_and_no_secret() {
     let k1 = &kp()[0].public_spki;
     let out = set(&fx, "auth", keys(&[k1])).await.unwrap();
     assert_eq!(out["value"]["jwt"]["public_keys"], json!([k1]));
-    assert_eq!(out["secrets"], json!({}));
+    // The Google client secret is the one secret of `auth` (SPEC-0135): unset here.
+    assert_eq!(out["secrets"], json!({"google.client_secret": {"has_value": false, "last4": ""}}));
     assert_eq!(get(&fx, "auth").await, out);
     assert_eq!(get(&fx, "server").await["secrets"], json!({}));
 }

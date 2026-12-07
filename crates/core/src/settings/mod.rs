@@ -57,6 +57,8 @@ mod server_settings10_e2e;
 #[cfg(all(test, feature = "postgres"))]
 mod server_settings10_pg_e2e;
 #[cfg(test)]
+mod server_settings11_e2e;
+#[cfg(test)]
 mod server_settings3_boot_e2e;
 #[cfg(test)]
 mod server_settings3_e2e;

@@ -210,10 +210,16 @@ pub(crate) fn stored_wrong_type(section: &str, full: &Value) -> Option<String> {
     first_wrong(full, keys).map(|k| format!("the value of '{k}' has the wrong type"))
 }
 
-const AUTH_KEYS: [(&str, Kind); 11] = [
+const AUTH_KEYS: [(&str, Kind); 17] = [
     ("admins", Kind::Texts),
     ("require_mfa", Kind::Bool),
     ("allow_project_creation", Kind::Bool),
+    ("google", Kind::Object),
+    ("google.allowed_domains", Kind::Texts),
+    ("google.allowed_emails", Kind::Texts),
+    ("google.client_id", Kind::Text),
+    ("google.client_secret", Kind::Text),
+    ("google.enabled", Kind::Bool),
     ("jwt", Kind::Object),
     ("jwt.algorithms", Kind::Texts),
     ("jwt.audience", Kind::TextOrNull),

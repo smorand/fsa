@@ -35,6 +35,23 @@ reference clock skew.
 |---|---|---|---|
 | `admins` | list of strings | `[]` | platform admins, matched caselessly. Grants project and membership management, **not** file access (see `.agent_docs/tools.md`) |
 
+## `auth.google` (SPEC-0135, 2026-12-08)
+
+Google OAuth2 sign in for the interface, Google ID tokens as API bearer tokens. Part of the `auth` settings section (platform admin only, database backed, applies at the next start).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | bool | `false` | shows "Sign in with Google" on `/login`, mounts the live behaviour of `/auth/google/start` and `/auth/google/callback` (404 when off) and lets `Authorization: Bearer <Google ID token>` through the session layer |
+| `client_id` | string | `""` | OAuth2 web client id |
+| `client_secret` | **secret** | unset | write only, encrypted under `FSA_TOKEN_KEY` (`secret_paths("auth") = ["google.client_secret"]`), read back as `has_value` and `last4`, `Debug` prints `Secret(unset|redacted)` |
+| `allowed_domains` | list | `["gmail.com"]` | email domains accepted, caseless, exact match (`a@evilgmail.com`, `a@sub.gmail.com` are refused) |
+| `allowed_emails` | list | `[]` | emails accepted whatever their domain |
+
+- Validator (`config.rs::validate_google`, run by `ServerConfig::check`, so at a change and at the start): `enabled` needs a non blank `client_id` and a `client_secret`; a domain holds no `@`; an email holds exactly one. Messages name the key, never a value.
+- Redirect URI: `<server.public_base_url>/auth/google/callback`; with no base URL the request `Host` is used only when it is `localhost`, `127.0.0.1` or `[::1]` (a forged Host never picks where Google sends a code). Register `https://fsa.scm-platform.org/auth/google/callback` and `http://localhost:5002/auth/google/callback` on the Google client.
+- A stored `auth` row written before these keys existed lacks `google`: `ServerSettings::answer` compares it with the defaults filled in (`fill_missing`), so it never shows a false restart flag.
+- Flow, state, key cache and refusals: `accounts/google/` (`mod.rs` state store and `Refusal`, `oidc.rs` exchange and ID token checks, `pages.rs` the two routes, `account.rs` the account step, `bearer.rs` the API door). Gotchas and decisions: `.agent_docs/architecture.md`, "Google sign in".
+
 ## Relational stores: `infra.meta`, `infra.admin`, `infra.git`, `infra.oauth`
 
 Four stores hold the server's relational state, each configured independently and each

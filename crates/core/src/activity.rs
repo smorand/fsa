@@ -170,6 +170,10 @@ pub struct ActivityWriter {
     cap: usize,
     dropped: AtomicU64,
     wake: Notify,
+    /// Held for a whole drain, so a `flush` waits for a batch the background task already took
+    /// out of the queue: without it the flush saw an empty queue and returned while the insert
+    /// was still running, and a graceful stop could lose that batch.
+    draining: tokio::sync::Mutex<()>,
 }
 
 impl ActivityWriter {
@@ -180,6 +184,7 @@ impl ActivityWriter {
             cap: cap.max(1),
             dropped: AtomicU64::new(0),
             wake: Notify::new(),
+            draining: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -205,6 +210,7 @@ impl ActivityWriter {
     }
 
     async fn drain(&self) {
+        let _one_at_a_time = self.draining.lock().await;
         loop {
             let batch: Vec<ActivityRow> = {
                 let mut q = self.queue.lock().expect("activity queue");
