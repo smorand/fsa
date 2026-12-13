@@ -36,6 +36,8 @@ pub enum Screen {
     AccessTokens,
     /// The users administration screen.
     Users,
+    /// The Google Drive screen (SPEC-0137), opened from the person menu.
+    Drive,
 }
 
 impl Screen {
@@ -64,6 +66,7 @@ impl Screen {
             Screen::Account => "/app/account",
             Screen::AccessTokens => "/app/access-tokens",
             Screen::Users => "/app/users",
+            Screen::Drive => "/app/drive",
         }
     }
 
@@ -91,6 +94,7 @@ impl Screen {
             Screen::Account => "Account",
             Screen::AccessTokens => "Access tokens",
             Screen::Users => "Users",
+            Screen::Drive => "Google Drive",
         }
     }
 
@@ -108,6 +112,7 @@ impl Screen {
             Screen::Account => "key",
             Screen::AccessTokens => "key",
             Screen::Users => "users",
+            Screen::Drive => "cloud",
         }
     }
 }
@@ -119,6 +124,7 @@ pub struct Viewer {
     person: String,
     is_admin: bool,
     git: bool,
+    drive: bool,
     member: bool,
     /// The one token of the sign out button, set only when the person has a local account
     /// (SPEC-0120 FR-MOD-003).
@@ -139,6 +145,7 @@ impl Viewer {
             person: person.to_string(),
             is_admin: state.is_admin(person),
             git: state.config.git.enabled,
+            drive: state.config.drive.enabled,
             member,
             sign_out: local.then(|| state.identity.local().logout_token(person)),
         }
@@ -240,6 +247,13 @@ fn person_menu(v: &Viewer) -> String {
     items.push_str(&item("/app/access-tokens", "key", "Access tokens", ""));
     if v.git {
         items.push_str(&item("/app/tokens", "git-branch", "Git tokens", ""));
+    }
+    if v.drive {
+        items.push_str(&format!(
+            "<a href=\"/app/drive\" role=\"menuitem\" {}>{}<span>Google Drive</span></a>",
+            data_tip("Connect your Google account and link Drive folders to your projects"),
+            icon("cloud")
+        ));
     }
     if v.sign_out.is_some() {
         items.push_str(&item("/app/account", "lock", "Change password", "account-password"));

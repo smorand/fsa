@@ -181,3 +181,43 @@ async fn e2e_0136_r5_010_sessions_and_the_infra_row_are_not_restored() {
         db.query(&Query::new("SELECT 1 FROM server_setting WHERE section='infra'")).await.unwrap();
     assert!(infra.is_empty());
 }
+
+#[tokio::test]
+async fn e2e_0137_r6_008_drive_accounts_and_links_travel_with_the_backup() {
+    let bk = Bk::new().await;
+    let store = bk.state.admin.drive().unwrap();
+    store
+        .save_account("bob@example.com", "bob@gmail.com", "refresh-token-plain-xyz")
+        .await
+        .unwrap();
+    let link = crate::drive::store::Link {
+        project_id: "proj".into(),
+        folder_id: "folder-0000000001".into(),
+        folder_name: "Shared".into(),
+        target_dir: "/drive".into(),
+        owner: "bob@example.com".into(),
+        state: "ok".into(),
+        last_at: None,
+        last_status: None,
+        last_summary: None,
+        last_error: None,
+    };
+    store.put_link(&link).await.unwrap();
+    service::tick(&bk.state, at(1, 0)).await.unwrap();
+    let snapshot = bk.open(&bk.snapshots()[0]);
+    let accounts =
+        String::from_utf8(snapshot.files["tables/admin.drive_account.ndjson"].clone()).unwrap();
+    assert!(accounts.contains("bob@gmail.com") && !accounts.contains("refresh-token-plain-xyz"));
+    let d = dest(&bk);
+    go(&bk, &d, "latest", Some(KEY)).await.unwrap();
+    let admin =
+        crate::storage::build_admin_store(&Arc::new(d.config.clone()), &d.registry).await.unwrap();
+    admin.connect().await.unwrap();
+    admin.set_master_key(Some(KEY));
+    let back = admin.drive().unwrap();
+    assert_eq!(back.link("proj").await.unwrap().unwrap().folder_name, "Shared");
+    assert_eq!(
+        back.refresh_token("bob@example.com").await.unwrap().unwrap().expose(),
+        "refresh-token-plain-xyz"
+    );
+}

@@ -1139,3 +1139,13 @@ Every successful file or project mutation (write, edit, move, copy, delete, rest
 ## Restore a backup (SPEC-0136)
 
 Stop the server, then run `fsa restore latest --endpoint URL --bucket NAME [--folder fsa] [--region R] [--database-url URL]` with `FSA_BACKUP_ACCESS_KEY` and `FSA_BACKUP_SECRET_KEY` set and the same master key (`FSA_KEY_FILE`) as the source. `fsa restore --list` lists the snapshots. The destination must be empty; every check (archive checksums, version, key fingerprint, blobs present) runs before the first write. Sessions are not restored; recalculate the search indexes after the first start. Keep the key file apart from the backup, and note that MinIO on the same host does not protect from losing the host.
+
+## Google Drive linked folder (SPEC-0137)
+
+Read only, one way: a project owner links one Google Drive folder and fsa copies it into a project folder (default `/drive`). Google Docs, Sheets and Slides arrive as docx, xlsx and pptx; files follow the normal write path (quota, conversion, search). A file that leaves Drive stays in the project and is marked gone; a copy edited in the project is replaced when its Drive file changes.
+
+Setup, once, as platform admin:
+1. In Google Cloud Console enable the Drive API and create an OAuth client of type Web application. Register the redirect URL shown on the `/app/drive` screen (`<server.public_base_url>/app/drive/callback`). The scope is `drive.readonly`; in test mode the people who connect must be listed as test users.
+2. Settings, section Google Drive: client id, client secret (write only), automatic sync interval (0 = manual), largest file. Enable it and restart.
+
+Use, as any person: open Google Drive in the person menu, connect your Google account (the refresh token is stored encrypted under the key file), then on a project you own paste the folder URL and press Link, then Sync now. API: `GET /api/drive`, `PUT|DELETE /api/drive/links/{project}`, `POST /api/drive/links/{project}/sync`, `DELETE /api/drive/account`. No MCP tool. The accounts, links and copy records are part of the backup.

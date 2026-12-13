@@ -382,6 +382,8 @@ The trash folder (`safety.trash_dir`, `/.mcp_trash`) is reserved: `SafetyManager
 ## Google sign in (SPEC-0135)
 `accounts/google/` (`mod.rs` pending state, `oidc.rs` code exchange and ID token checks, `pages.rs` `/auth/google/start` and `/callback`, `account.rs`, `bearer.rs`), setting `auth.google.*` with the write only `client_secret`. State single use 10 min bound to the cookie `fsa_google_state`, PKCE S256, nonce, redirect only to local paths, fail closed. Google users are normal accounts by lower cased email (empty `password_hash` = no password; `local_session.via = google` exempts from `auth.require_mfa`); a Google ID token is accepted as Bearer after `fsa_pat_` keys; activity ops `login.google` and `login.google.refused`. Tests: `cargo test -p fsa-core --lib -- e2e_0135_` (fake Google, no network). Details in `.agent_docs/config.md` ("`auth.google`") and `.agent_docs/architecture.md` ("Google sign in").
 
+Google Drive linked folder (SPEC-0137): `drive/`, `drive_screen.rs`, settings section `drive`, screen `/app/drive`, routes `/api/drive`, read only one way copy with refresh token encrypted under the key file; tests `cargo test -p fsa-core --lib -- e2e_0137_`. Details in `.agent_docs/config.md`, "Google Drive", and `.agent_docs/api.md`.
+
 ## Documentation index
 - `.agent_docs/architecture.md` : storage model, project usage and quota admission, document
   artifact store, request lifecycle, safety, error logging.

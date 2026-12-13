@@ -681,3 +681,6 @@ immutably, once per start, and the purge cycle skips the marked projects silentl
 
 ## Restore (SPEC-0136 R5)
 `backup/restore.rs`, CLI `fsa restore`. Checks first, then blobs, meta, git, OAuth, admin last; the `infra` row of `server_setting` is never restored (DEC-011). Tests: `cargo test -p fsa-core --lib -- e2e_0136_r5`.
+
+## Google Drive (SPEC-0137)
+Settings section `drive` (`enabled`, `client_id`, `client_secret` write only, `interval_hours` 0 to 8760, `max_file_mb` 1 to 2048), sixteenth in `SECTIONS`; `DriveConfig::test_base` (serde skipped) points the four Google endpoints at the test stand in. Code: `drive/` (`google.rs` client, `store.rs` rows of `drive_account`, `drive_link`, `drive_file` in the admin database, `sync.rs` the copy, `service.rs` connect, link, sync, schedule, `fake.rs` and `harness.rs` test Google), `drive_screen.rs` (screen and JSON routes). Copies are written as `system:drive` through `fs_ops::write_bytes_documented`, the session charge refunded; the owner is named in the activity log. A walk that did not see everything never marks a file gone. Tests: `cargo test -p fsa-core --lib -- e2e_0137_`.

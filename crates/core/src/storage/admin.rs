@@ -341,6 +341,45 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["run_id"],
             ),
+            // Google Drive (SPEC-0137): the encrypted token of a person, the folder linked to a
+            // project and what a sync copied. No `volume_id`: they live in the admin database.
+            Table::new(
+                "drive_account",
+                vec![
+                    Column::required("person", ColumnType::Text),
+                    Column::required("email", ColumnType::Text),
+                    Column::required("secret_enc", ColumnType::Blob),
+                    Column::required("connected_at", ColumnType::Text),
+                ],
+                vec!["person"],
+            ),
+            Table::new(
+                "drive_link",
+                vec![
+                    Column::required("project_id", ColumnType::Text),
+                    Column::required("folder_id", ColumnType::Text),
+                    Column::required("folder_name", ColumnType::Text),
+                    Column::required("target_dir", ColumnType::Text),
+                    Column::required("owner", ColumnType::Text),
+                    Column::required("state", ColumnType::Text),
+                    Column::new("last_at", ColumnType::Text),
+                    Column::new("last_status", ColumnType::Text),
+                    Column::new("last_summary", ColumnType::Text),
+                    Column::new("last_error", ColumnType::Text),
+                ],
+                vec!["project_id"],
+            ),
+            Table::new(
+                "drive_file",
+                vec![
+                    Column::required("project_id", ColumnType::Text),
+                    Column::required("drive_id", ColumnType::Text),
+                    Column::required("path", ColumnType::Text),
+                    Column::required("version", ColumnType::Text),
+                    Column::required("absent", ColumnType::BigInt),
+                ],
+                vec!["project_id", "drive_id"],
+            ),
             // Personal access tokens (SPEC-0122): only the keyed hash and per token salt are stored.
             Table::new(
                 "personal_access_token",
@@ -721,6 +760,11 @@ impl AdminBackend for RelationalAdminStore {
 
     fn backup_runs(&self) -> Option<crate::backup::RunStore> {
         Some(crate::backup::RunStore::new(self.db.clone()))
+    }
+
+    fn drive(&self) -> Option<crate::drive::store::DriveStore> {
+        let key = *self.master_key.lock().expect("master key mutex");
+        Some(crate::drive::store::DriveStore::new(self.db.clone(), key))
     }
 
     fn set_master_key(&self, key: Option<[u8; 32]>) {

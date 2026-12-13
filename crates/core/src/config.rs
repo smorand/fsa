@@ -1349,6 +1349,57 @@ impl Default for DocServiceConfig {
     }
 }
 
+/// Google Drive linked folder (SPEC-0137), off by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DriveConfig {
+    pub enabled: bool,
+    pub client_id: String,
+    pub client_secret: Secret,
+    /// Signed so a negative value is refused by [`DriveConfig::check`] in its own words.
+    pub interval_hours: i64,
+    pub max_file_mb: i64,
+    /// Test only: base URL of the stand in for Google; empty means the real endpoints.
+    #[serde(skip)]
+    pub test_base: String,
+}
+impl Default for DriveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: Secret::default(),
+            interval_hours: 0,
+            max_file_mb: 100,
+            test_base: String::new(),
+        }
+    }
+}
+impl DriveConfig {
+    /// No message ever carries a value, since the secret is one.
+    pub fn check(&self) -> Result<()> {
+        let refuse = |m: &str| Err(ToolError::invalid_argument(m.to_string()));
+        if !(0..=8760).contains(&self.interval_hours) {
+            return refuse("invalid drive.interval_hours: must be between 0 and 8760");
+        }
+        if !(1..=2048).contains(&self.max_file_mb) {
+            return refuse("invalid drive.max_file_mb: must be between 1 and 2048");
+        }
+        if self.enabled && self.client_id.trim().is_empty() {
+            return refuse("invalid drive.client_id: required when drive is enabled");
+        }
+        if self.enabled && self.client_secret.is_empty() {
+            return refuse("invalid drive.client_secret: required when drive is enabled");
+        }
+        Ok(())
+    }
+
+    /// Keeps the test only field of the running process when a settings change replaces the section.
+    pub(crate) fn keep_test_seams_of(&mut self, running: &DriveConfig) {
+        self.test_base = running.test_base.clone();
+    }
+}
+
 /// Scheduled backup to an S3 compatible store (SPEC-0136), off by default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1427,6 +1478,7 @@ pub struct ServerConfig {
     pub doc_service: DocServiceConfig,
     pub search: SearchConfig,
     pub backup: BackupConfig,
+    pub drive: DriveConfig,
     /// True when this configuration was read from a YAML file: only then are the
     /// settings sections with no stored row imported (SPEC-0114 DEC-005).
     #[serde(skip)]
@@ -1463,6 +1515,9 @@ impl fmt::Debug for ServerConfig {
         // Shown only once configured, so the recorded values stay as they were.
         if self.backup != BackupConfig::default() {
             out.field("backup", &self.backup);
+        }
+        if self.drive != DriveConfig::default() {
+            out.field("drive", &self.drive);
         }
         out.finish()
     }
@@ -1617,6 +1672,7 @@ impl ServerConfig {
         validate_store("oauth", &self.infra.oauth.backend, &self.infra.oauth.dsn)?;
         validate_doc_service(&self.doc_service)?;
         self.backup.check()?;
+        self.drive.check()?;
         validate_search(&self.search)?;
         validate_google(&self.auth.google)?;
         crate::git::remote::check_hosts(&self.git)?;

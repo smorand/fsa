@@ -332,6 +332,10 @@ pub trait AdminBackend: Send + Sync {
     fn backup_runs(&self) -> Option<crate::backup::RunStore> {
         None
     }
+    /// The Google Drive accounts, links and copies (SPEC-0137). `None` for a store without them.
+    fn drive(&self) -> Option<crate::drive::store::DriveStore> {
+        None
+    }
     /// Whether the database already holds an encrypted value (SPEC-0119 FR-NEW-007): a
     /// key file that is missing must not be replaced by a new key then. A store with no
     /// settings rows holds none.

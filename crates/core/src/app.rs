@@ -279,6 +279,7 @@ pub(crate) async fn build_with_install(
         .with_state(state.clone())
         .merge(crate::app_shell::assets::router())
         .merge(crate::deleted_projects_screen::router(state.clone()))
+        .merge(crate::drive_screen::router(state.clone()))
         .merge(crate::models_screen::router(state.clone()))
         .merge(crate::settings_screen::router(state.clone()))
         .merge(crate::file_metadata_screen::router(state.clone()))
@@ -400,6 +401,8 @@ pub async fn serve_with_install(
     let state_for_stop = state.clone();
     let (backup_stop, backup_stop_rx) = tokio::sync::oneshot::channel();
     let backup_handle = crate::backup::service::spawn_loop(state.clone(), backup_stop_rx);
+    let (drive_stop, drive_stop_rx) = tokio::sync::oneshot::channel();
+    let drive_handle = crate::drive::service::spawn_loop(state.clone(), drive_stop_rx);
     let purge_handle = spawn_purge_loop(state, purge_stop_rx);
 
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
@@ -417,6 +420,8 @@ pub async fn serve_with_install(
     // A backup cut short here is recorded as failed at the next start.
     let _ = backup_stop.send(());
     backup_handle.abort();
+    let _ = drive_stop.send(());
+    drive_handle.abort();
     state_for_stop.safety.flush_activity().await;
     if tokio::time::timeout(std::time::Duration::from_secs(10), purge_handle).await.is_err() {
         tracing::warn!("purge loop did not stop within the shutdown grace period");

@@ -45,7 +45,7 @@ impl SettingsStore {
     /// Whether any stored value is encrypted: a provider, a converter or a server
     /// setting with a secret (SPEC-0119 FR-NEW-007). One probe per table, nothing is read back.
     pub(crate) async fn holds_encrypted(&self) -> Result<bool> {
-        for table in ["provider", "converter", "server_setting"] {
+        for table in ["provider", "converter", "server_setting", "drive_account"] {
             let q =
                 Query::new(format!("SELECT 1 FROM {table} WHERE secret_enc IS NOT NULL LIMIT 1"));
             if self.db.query_opt(&q).await?.is_some() {

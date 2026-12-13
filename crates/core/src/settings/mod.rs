@@ -39,6 +39,8 @@ mod backup_e2e;
 #[cfg(test)]
 mod converters_e2e;
 #[cfg(test)]
+mod drive_e2e;
+#[cfg(test)]
 mod e2e;
 #[cfg(test)]
 pub(crate) mod infra_testkit;

@@ -144,7 +144,7 @@ admin.list_setting_changes
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false
 admin.list_settings
-  desc: List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).
+  desc: List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup, drive) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).
   params: (none)
   required: []
   annotations: readOnlyHint=true, idempotentHint=true, openWorldHint=false

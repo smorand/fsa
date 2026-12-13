@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 const ALICE: &str = "admin@example.com";
 const BOB: &str = "bob@example.com";
-const FOURTEEN: [&str; 15] = [
+const FOURTEEN: [&str; 16] = [
     "safety",
     "api",
     "extract",
@@ -29,6 +29,7 @@ const FOURTEEN: [&str; 15] = [
     "auth",
     "infra",
     "backup",
+    "drive",
 ];
 const ACCESS: &str = "AKIAEXAMPLE0001";
 const SECRET: &str = "s3cr3t-value-abcdef";

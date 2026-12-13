@@ -1,6 +1,6 @@
 //! Single source of truth for `/app/settings` form fields and `(i)` helpers (SPEC-0125).
 //!
-//! Every leaf key serialized by `ServerConfig::default()` across all 15 sections MUST have
+//! Every leaf key serialized by `ServerConfig::default()` across all 16 sections MUST have
 //! an entry here with a non empty `(i)` helper explaining what it controls and what a wrong
 //! value costs; `e2e_0125_ut001_every_config_leaf_has_metadata_and_helper` fails on any drift.
 
@@ -161,6 +161,13 @@ pub const SECTIONS_META: &[SectionMeta] = &[
         summary: "Scheduled backup of the stores and files to an S3 or MinIO bucket, with retention and write only keys.",
         testable: false,
     },
+    SectionMeta {
+        section: "drive",
+        title: "Google Drive",
+        icon: "cloud",
+        summary: "Link a Google Drive folder to a project, read only: OAuth client, schedule and size limit.",
+        testable: false,
+    },
 ];
 
 pub fn section_meta(section: &str) -> SectionMeta {
@@ -193,12 +200,8 @@ pub fn section_state(
             .unwrap_or(false)
     };
     match section {
-        "api" | "doc" | "sqlite" | "db" | "web" | "context7" | "backup" => {
-            if b("enabled") {
-                SectionState::Enabled
-            } else {
-                SectionState::Disabled
-            }
+        "api" | "doc" | "sqlite" | "db" | "web" | "context7" | "backup" | "drive" => {
+            if b("enabled") { SectionState::Enabled } else { SectionState::Disabled }
         }
         "doc_service" => {
             if !b("enabled") {
@@ -1393,6 +1396,46 @@ pub const FIELDS: &[FieldSpec] = &[
         kind: FieldKind::Secret,
         unit: None,
         helper: "Write only secret key encrypted under the key file. Leave blank to keep the existing secret.",
+    },
+    FieldSpec {
+        section: "drive",
+        path: "enabled",
+        label: "Enable Google Drive",
+        kind: FieldKind::Bool,
+        unit: None,
+        helper: "Shows the connect button and allows linked folders. It needs a client id and a client secret, otherwise the change is refused.",
+    },
+    FieldSpec {
+        section: "drive",
+        path: "client_id",
+        label: "Google client id",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "OAuth client id from Google Cloud Console (type Web application, Drive API enabled). Add the redirect URL shown on the Google Drive screen, ending in /app/drive/callback.",
+    },
+    FieldSpec {
+        section: "drive",
+        path: "client_secret",
+        label: "Google client secret",
+        kind: FieldKind::Secret,
+        unit: None,
+        helper: "Write only secret of the OAuth client, encrypted under the key file. Leave blank to keep the existing secret.",
+    },
+    FieldSpec {
+        section: "drive",
+        path: "interval_hours",
+        label: "Automatic sync interval",
+        kind: FieldKind::Int,
+        unit: Some("hours"),
+        helper: "Hours between two automatic syncs of each linked folder, 0 to 8760. 0 means manual only.",
+    },
+    FieldSpec {
+        section: "drive",
+        path: "max_file_mb",
+        label: "Largest file copied",
+        kind: FieldKind::Int,
+        unit: Some("MB"),
+        helper: "Files above this size are skipped and listed in the sync summary, 1 to 2048. Large files use memory and project quota.",
     },
 ];
 
