@@ -120,7 +120,9 @@ deploy-vps:
 		{ [ -f /app/data/$(VPS_APP_NAME)/.env ] || printf 'FSA_KEY_FILE=/data/key\n' > /app/data/$(VPS_APP_NAME)/.env; } && \
 		cd $(VPS_MANAGEMENT_DIR) && \
 		./scripts/vps-undeploy.sh $(VPS_APP_NAME) 2>/dev/null; \
-		APP_VERSION=$(TAG) ./scripts/vps-deploy.sh $(VPS_GIT_ORG)/$(VPS_GIT_REPO)@$(TAG) prod $(VPS_ENDPOINT) ./environments-none"
+		APP_VERSION=$(TAG) ./scripts/vps-deploy.sh $(VPS_GIT_ORG)/$(VPS_GIT_REPO)@$(TAG) prod $(VPS_ENDPOINT) ./environments-none && \
+		cd /app/services/$(VPS_APP_NAME) && \
+		APP_VERSION=$(TAG) docker compose -f docker-compose.prod.yml up -d --build"
 
 ## undeploy-vps: Remove the service from the VPS, keeps /app/data/fsa
 undeploy-vps:
