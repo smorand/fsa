@@ -250,6 +250,10 @@ pub(crate) async fn build_with_install(
         search,
     });
 
+    if let Some(runs) = state.admin.backup_runs() {
+        runs.fail_interrupted().await.map_err(|e| anyhow::anyhow!(e.message))?;
+    }
+
     // The conversion host first, then the recovery: a recovered job that is due
     // at once finds its host (SPEC-0113 AUTO-035). A failure stops the boot.
     crate::search::derived::conversion::attach(&state);
@@ -394,6 +398,8 @@ pub async fn serve_with_install(
 
     let (purge_stop, purge_stop_rx) = tokio::sync::oneshot::channel();
     let state_for_stop = state.clone();
+    let (backup_stop, backup_stop_rx) = tokio::sync::oneshot::channel();
+    let backup_handle = crate::backup::service::spawn_loop(state.clone(), backup_stop_rx);
     let purge_handle = spawn_purge_loop(state, purge_stop_rx);
 
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
@@ -408,6 +414,9 @@ pub async fn serve_with_install(
         scheduler.stop();
     }
     let _ = purge_stop.send(());
+    // A backup cut short here is recorded as failed at the next start.
+    let _ = backup_stop.send(());
+    backup_handle.abort();
     state_for_stop.safety.flush_activity().await;
     if tokio::time::timeout(std::time::Duration::from_secs(10), purge_handle).await.is_err() {
         tracing::warn!("purge loop did not stop within the shutdown grace period");

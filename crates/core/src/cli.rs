@@ -140,6 +140,31 @@ pub enum Command {
         #[arg(long)]
         on_demand: bool,
     },
+    /// Restore a backup snapshot into an empty install (SPEC-0136 R5).
+    ///
+    /// Offline: stop the server first. The bucket keys come from
+    /// FSA_BACKUP_ACCESS_KEY and FSA_BACKUP_SECRET_KEY, never from an argument.
+    Restore {
+        /// Snapshot name, or `latest`. Not needed with `--list`.
+        #[arg(value_name = "SNAPSHOT")]
+        snapshot: Option<String>,
+        /// List the snapshots of the folder and exit.
+        #[arg(long)]
+        list: bool,
+        /// S3 endpoint of the bucket holding the backups.
+        #[arg(long, value_name = "URL")]
+        endpoint: String,
+        #[arg(long, value_name = "NAME")]
+        bucket: String,
+        /// Folder of the bucket.
+        #[arg(long, value_name = "NAME", default_value = "fsa")]
+        folder: String,
+        #[arg(long, value_name = "NAME", default_value = "us-east-1")]
+        region: String,
+        /// Destination database; default is the install under ~/.local/share/fsa.
+        #[arg(long, value_name = "URL")]
+        database_url: Option<String>,
+    },
     /// Print the version and exit.
     Version,
 }
@@ -199,7 +224,70 @@ pub async fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Command::Purge { config, project, on_demand } => {
             cmd_purge(config.as_deref(), project, on_demand).await
         }
+        Command::Restore { snapshot, list, endpoint, bucket, folder, region, database_url } => {
+            let url = database_url
+                .or_else(|| std::env::var(ENV_DATABASE_URL).ok())
+                .filter(|v| !v.trim().is_empty());
+            let mut backup = crate::config::BackupConfig {
+                endpoint,
+                bucket,
+                folder,
+                region,
+                ..Default::default()
+            };
+            let env = |n: &str| std::env::var(n).ok().filter(|v| !v.trim().is_empty());
+            backup.access_key =
+                crate::config::Secret::new(env("FSA_BACKUP_ACCESS_KEY").unwrap_or_default());
+            backup.secret_key =
+                crate::config::Secret::new(env("FSA_BACKUP_SECRET_KEY").unwrap_or_default());
+            cmd_restore(backup, snapshot, list, url).await
+        }
     }
+}
+
+async fn cmd_restore(
+    backup: crate::config::BackupConfig,
+    snapshot: Option<String>,
+    list: bool,
+    url: Option<String>,
+) -> anyhow::Result<()> {
+    use crate::backup::{objects::Bucket, restore};
+    crate::logging::init();
+    if backup.access_key.is_empty() || backup.secret_key.is_empty() {
+        anyhow::bail!("set FSA_BACKUP_ACCESS_KEY and FSA_BACKUP_SECRET_KEY");
+    }
+    let bucket = Bucket::new(&backup).map_err(|e| anyhow::anyhow!(e.message))?;
+    if list {
+        for name in restore::list(&bucket).await.map_err(|e| anyhow::anyhow!(e.message))? {
+            println!("{name}");
+        }
+        return Ok(());
+    }
+    let snapshot = snapshot.ok_or_else(|| anyhow::anyhow!("name a snapshot, or `latest`"))?;
+    let home = std::env::var("HOME").ok();
+    let (config, install) = crate::install::first_start(url.as_deref(), home.as_deref())
+        .map_err(|e| anyhow::anyhow!(e.message))?;
+    // The hold keeps a running server from writing while the rows are restored.
+    let _hold = install.take_hold()?;
+    let env = |n: &str| std::env::var(n).ok();
+    let key = match crate::install::key::pending(&env, Some(&install.key_path()))? {
+        Some(p) => match p.inspected {
+            crate::install::key::Inspected::Present(k) => Some(k),
+            crate::install::key::Inspected::Absent => None,
+        },
+        None => crate::settings::secrets::master_key_from_env()
+            .map_err(|e| anyhow::anyhow!(e.message))?,
+    };
+    let registry = crate::storage::RelationalRegistry::new();
+    registry.set_master_key(key);
+    let report = restore::restore(&config, &registry, &bucket, &snapshot, key)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.message))?;
+    println!(
+        "restored {}: {} rows, {} blobs. Recalculate the search indexes after the first start.",
+        report.snapshot, report.rows, report.blobs
+    );
+    Ok(())
 }
 
 async fn cmd_migrate(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()> {

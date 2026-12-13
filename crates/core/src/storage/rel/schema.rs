@@ -468,12 +468,12 @@ mod tests {
             (
                 "storage::admin",
                 Dialect::Sqlite,
-                "d0e6ef77c54c1c57b0570389a9d605382795aab948d0163eb02f74c6d2d2a616",
+                "69fc3e026338f51cf9d0987783a43053e9a505fd6d03684ae24c0f9a2b5cd2f3",
             ),
             (
                 "storage::admin",
                 Dialect::Postgres,
-                "ee44987337a3742cc6c1c78c00709816df5ea088bc683e7ba55954a4d4551189",
+                "af274fa249532b57c0ae27f6e261d3da75491b9f57e63dad6363e97010731502",
             ),
             (
                 "git::db",

@@ -35,6 +35,8 @@ pub mod store;
 #[cfg(test)]
 mod activity_rest_e2e;
 #[cfg(test)]
+mod backup_e2e;
+#[cfg(test)]
 mod converters_e2e;
 #[cfg(test)]
 mod e2e;

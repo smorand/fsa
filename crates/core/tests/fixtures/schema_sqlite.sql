@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS "mfa_recovery" ("email_key" TEXT NOT NULL, "code_hash
 
 CREATE TABLE IF NOT EXISTS "mfa_proof" ("proof_hash" TEXT NOT NULL, "email_key" TEXT NOT NULL, "csrf_hash" TEXT NOT NULL, "created_at" INTEGER NOT NULL, PRIMARY KEY ("proof_hash"))
 
+CREATE TABLE IF NOT EXISTS "backup_run" ("run_id" TEXT NOT NULL, "trigger_kind" TEXT NOT NULL, "state" TEXT NOT NULL, "started_at" TEXT NOT NULL, "ended_at" TEXT, "size" INTEGER NOT NULL, "row_count" INTEGER NOT NULL, "files_sent" INTEGER NOT NULL, "error" TEXT, PRIMARY KEY ("run_id"))
+
 CREATE TABLE IF NOT EXISTS "personal_access_token" ("token_id" TEXT NOT NULL, "email_key" TEXT NOT NULL, "owner_email" TEXT NOT NULL, "name" TEXT NOT NULL, "prefix" TEXT NOT NULL, "token_salt" TEXT NOT NULL, "token_hash" TEXT NOT NULL, "created_at" INTEGER NOT NULL, "expires_at" INTEGER NOT NULL, "last_used_at" INTEGER, "revoked_at" INTEGER, PRIMARY KEY ("token_id"))
 
 CREATE INDEX IF NOT EXISTS "idx_pat_prefix" ON "personal_access_token" ("prefix")

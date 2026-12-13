@@ -8,23 +8,24 @@
 //! `settings::server_settings`. A secret travels as a JSON text and is never
 //! logged here.
 
-use crate::errors::Result;
+use crate::errors::{Result, ToolError};
 use crate::settings::ServerSettings;
 use crate::state::AppState;
 #[cfg(test)]
 use crate::tools::registry_support::{ToolRegistry, ToolSchema, handler};
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Must equal the `#[tool]` descriptions in `mcp::server`, literals there.
 #[cfg(test)]
-pub(crate) const LIST_SETTINGS: &str = "List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).";
+pub(crate) const LIST_SETTINGS: &str = "List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).";
 #[cfg(test)]
 pub(crate) const GET_SETTING: &str = "Read one server setting section: its value without secrets, for each secret whether it is set and its last 4 characters, where it comes from, and whether a restart is needed to apply it (platform admin only).";
 #[cfg(test)]
 pub(crate) const SET_SETTING: &str = "Change keys of one server setting section: the keys given are merged over the section, an unknown key or a value that today's configuration check refuses is refused, a secret key set to an empty text is cleared; the change applies at the next start (platform admin only).";
 
 #[cfg(test)]
-pub(crate) const SECTION_PARAM: &str = "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth or infra.";
+pub(crate) const SECTION_PARAM: &str = "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra or backup.";
 #[cfg(test)]
 pub(crate) const VALUE_PARAM: &str = "Object of the keys to change, named as in the YAML configuration, for example {\"max_read_lines\": 500}; nested keys are nested objects; a key not given keeps its value.";
 
@@ -79,6 +80,25 @@ pub(crate) async fn list_settings(state: &AppState, person: &str) -> Result<Valu
 
 pub(crate) async fn get_setting(state: &AppState, person: &str, section: &str) -> Result<Value> {
     settings(state, person)?.get(section).await
+}
+
+/// How many backup runs the status and the screen show.
+const RUNS_SHOWN: u32 = 20;
+
+/// Starts a backup in the background (SPEC-0136 R4).
+pub(crate) async fn run_backup(state: &Arc<AppState>, person: &str) -> Result<Value> {
+    state.require_admin(person)?;
+    Ok(json!(crate::backup::service::start(state, person).await?))
+}
+
+/// The last backup runs, newest first.
+pub(crate) async fn backup_status(state: &AppState, person: &str) -> Result<Value> {
+    state.require_admin(person)?;
+    let runs = state
+        .admin
+        .backup_runs()
+        .ok_or_else(|| ToolError::not_supported("backup is not supported"))?;
+    Ok(json!({"runs": runs.recent(RUNS_SHOWN).await?}))
 }
 
 /// The newest `limit` changes of the settings, newest first (the screen's list).

@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::tools::{models, settings};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -40,6 +40,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/admin/activity/facets", get(activity_facets))
         .route("/api/admin/settings", get(list_settings))
         .route("/api/admin/settings/{section}", get(get_setting).put(set_setting))
+        .route("/api/admin/backup/run", post(run_backup))
+        .route("/api/admin/backup/status", get(backup_status))
         .with_state(state)
 }
 
@@ -301,5 +303,29 @@ async fn set_setting(
         let value = body_args(&body)?.raw("value").cloned().unwrap_or(Value::Null);
         settings::set_setting(&state, &person, &section, value).await
     })
+    .await
+}
+
+/// 202: the backup goes on after the answer, the status route follows it.
+async fn run_backup(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let mut response =
+        run(
+            state,
+            headers,
+            |state, person| async move { settings::run_backup(&state, &person).await },
+        )
+        .await;
+    if response.status() == StatusCode::OK {
+        *response.status_mut() = StatusCode::ACCEPTED;
+    }
+    response
+}
+
+async fn backup_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    run(
+        state,
+        headers,
+        |state, person| async move { settings::backup_status(&state, &person).await },
+    )
     .await
 }

@@ -403,3 +403,5 @@ The trash folder (`safety.trash_dir`, `/.mcp_trash`) is reserved: `SafetyManager
 - `.agent_docs/screens.md` : the seven browser screens on the app-design system, the shared `app_shell`, the embedded assets and their sync, and the mobile rules (SPEC-0134: breakpoints 900 and 600 in `fsa.css`, explorer action sheet, `make test-mobile`).
 - `.agent_docs/search.md` : search tools, per-project index modes and auto indexing,
   BM25/RAG/reranking config, per-backend caveats.
+
+Restore of a backup (SPEC-0136 R5): `fsa restore <snapshot|latest> --endpoint --bucket`, engine `backup/restore.rs`, tests `e2e_0136_r5`. Details in `.agent_docs/config.md`, "Restore".

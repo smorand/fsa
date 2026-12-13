@@ -1135,3 +1135,7 @@ Every successful file or project mutation (write, edit, move, copy, delete, rest
 ## Deploy on the VPS
 
 `make deploy-vps TAG=vX.Y.Z` tags, pushes and deploys that tag on the VPS (`fsa.scm-platform.org`, container `fsa`, data in `/app/data/fsa`, `HOME=/data` in the container so the data folder, the key file and the databases live under that volume). The image is built on the VPS from `Dockerfile` (`cargo build --release --features all-backends`, two jobs). `make undeploy-vps` removes the service and keeps the data. After the first start: read the setup code in `docker logs fsa`, create the first administrator, then in Settings, Access set the Google client, the allowed domains and `server.public_base_url` (`https://fsa.scm-platform.org`), restart the container.
+
+## Restore a backup (SPEC-0136)
+
+Stop the server, then run `fsa restore latest --endpoint URL --bucket NAME [--folder fsa] [--region R] [--database-url URL]` with `FSA_BACKUP_ACCESS_KEY` and `FSA_BACKUP_SECRET_KEY` set and the same master key (`FSA_KEY_FILE`) as the source. `fsa restore --list` lists the snapshots. The destination must be empty; every check (archive checksums, version, key fingerprint, blobs present) runs before the first write. Sessions are not restored; recalculate the search indexes after the first start. Keep the key file apart from the backup, and note that MinIO on the same host does not protect from losing the host.

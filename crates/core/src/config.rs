@@ -1349,6 +1349,66 @@ impl Default for DocServiceConfig {
     }
 }
 
+/// Scheduled backup to an S3 compatible store (SPEC-0136), off by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupConfig {
+    pub enabled: bool,
+    /// Signed so that a negative value is refused by [`BackupConfig::check`] in its
+    /// own words rather than as a type error.
+    pub interval_hours: i64,
+    pub keep: i64,
+    pub include_files: bool,
+    pub endpoint: String,
+    pub region: String,
+    pub bucket: String,
+    pub folder: String,
+    pub access_key: Secret,
+    pub secret_key: Secret,
+}
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_hours: 24,
+            keep: 7,
+            include_files: true,
+            endpoint: String::new(),
+            region: "us-east-1".into(),
+            bucket: String::new(),
+            folder: "fsa".into(),
+            access_key: Secret::default(),
+            secret_key: Secret::default(),
+        }
+    }
+}
+impl BackupConfig {
+    /// No message ever carries a value, since two of the keys are secrets.
+    pub fn check(&self) -> Result<()> {
+        let refuse = |m: &str| Err(ToolError::invalid_argument(m.to_string()));
+        if !(1..=8760).contains(&self.interval_hours) {
+            return refuse("invalid backup.interval_hours: must be between 1 and 8760");
+        }
+        if !(1..=365).contains(&self.keep) {
+            return refuse("invalid backup.keep: must be between 1 and 365");
+        }
+        if !self.enabled {
+            return Ok(());
+        }
+        for (name, empty) in [
+            ("endpoint", self.endpoint.trim().is_empty()),
+            ("bucket", self.bucket.trim().is_empty()),
+            ("access_key", self.access_key.is_empty()),
+            ("secret_key", self.secret_key.is_empty()),
+        ] {
+            if empty {
+                return refuse(&format!("invalid backup.{name}: required when backup is enabled"));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
@@ -1366,6 +1426,7 @@ pub struct ServerConfig {
     pub doc: DocConfig,
     pub doc_service: DocServiceConfig,
     pub search: SearchConfig,
+    pub backup: BackupConfig,
     /// True when this configuration was read from a YAML file: only then are the
     /// settings sections with no stored row imported (SPEC-0114 DEC-005).
     #[serde(skip)]
@@ -1384,8 +1445,8 @@ pub struct ServerConfig {
 /// the config tests must not move (SPEC-0114).
 impl fmt::Debug for ServerConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ServerConfig")
-            .field("server", &self.server)
+        let mut out = f.debug_struct("ServerConfig");
+        out.field("server", &self.server)
             .field("auth", &self.auth)
             .field("infra", &self.infra)
             .field("safety", &self.safety)
@@ -1398,8 +1459,12 @@ impl fmt::Debug for ServerConfig {
             .field("db", &self.db)
             .field("doc", &self.doc)
             .field("doc_service", &self.doc_service)
-            .field("search", &self.search)
-            .finish()
+            .field("search", &self.search);
+        // Shown only once configured, so the recorded values stay as they were.
+        if self.backup != BackupConfig::default() {
+            out.field("backup", &self.backup);
+        }
+        out.finish()
     }
 }
 
@@ -1551,6 +1616,7 @@ impl ServerConfig {
         validate_store("git", &self.infra.git.backend, &self.infra.git.dsn)?;
         validate_store("oauth", &self.infra.oauth.backend, &self.infra.oauth.dsn)?;
         validate_doc_service(&self.doc_service)?;
+        self.backup.check()?;
         validate_search(&self.search)?;
         validate_google(&self.auth.google)?;
         crate::git::remote::check_hosts(&self.git)?;

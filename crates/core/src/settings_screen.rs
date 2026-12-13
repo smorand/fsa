@@ -35,6 +35,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/settings/set", post(set))
         .route("/app/settings/reset", post(reset))
         .route("/app/settings/test", post(test_section))
+        .route("/app/settings/backup/run", post(back_up_now))
         .with_state(screen)
 }
 
@@ -189,6 +190,56 @@ async fn test_section(
     }
 }
 
+async fn back_up_now(
+    State(s): State<Screen>,
+    headers: HeaderMap,
+    Form(fields): Form<Fields>,
+) -> Response {
+    let (person, source) = match resolve_person(&s.app.identity, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthorized(&e),
+    };
+    if let Err(e) = s.app.require_admin(&person) {
+        return refused_page(&s.app, &person, &e).await;
+    }
+    let token = fields.get("csrf_token").map(String::as_str);
+    if let Some(refusal) = check_csrf(&s.csrf, source, &person, token) {
+        return refusal;
+    }
+    match settings::run_backup(&s.app, &person).await {
+        Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
+        Err(e) => {
+            let banner = Some(app_shell::alert(&e.to_string()));
+            render(&s, &person, status_of(&e), banner, Some("backup")).await
+        }
+    }
+}
+
+/// The button and the last runs, shown under the backup settings.
+fn render_backup(csrf: &str, runs: &Value) -> String {
+    let mut rows = String::new();
+    for run in runs.as_array().map(Vec::as_slice).unwrap_or_default() {
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+            text(run, "started_at"),
+            text(run, "ended_at"),
+            text(run, "trigger"),
+            text(run, "state"),
+            run["size"],
+            run["rows"],
+            run["files_sent"],
+            text(run, "error"),
+        ));
+    }
+    format!(
+        "<div class=\"card\"><div class=\"card-h\"><h2>Last backups</h2></div><div class=\"card-b col\">\
+         <form class=\"row\" method=\"post\" action=\"/app/settings/backup/run\">{csrf}\
+         <button type=\"submit\" class=\"btn sm\" data-tip=\"Start a backup in the background with the settings in use\">Back up now</button></form></div>\
+         <div class=\"table-wrap\"><table><thead><tr><th>Start</th><th>End</th><th>Trigger</th><th>State</th><th>Size in bytes</th><th>Table rows</th><th>Files sent</th><th>Error</th></tr></thead>\
+         <tbody>\n{rows}</tbody></table></div></div>\n"
+    )
+}
+
 fn status_of(e: &ToolError) -> StatusCode {
     StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
@@ -246,7 +297,13 @@ async fn render(
         let mut sections = Vec::new();
         for e in list["settings"].as_array().cloned().unwrap_or_default() {
             let name = e["section"].as_str().unwrap_or_default().to_string();
-            sections.push(settings::get_setting(app, person, &name).await?);
+            let mut section = settings::get_setting(app, person, &name).await?;
+            if name == "backup"
+                && let Ok(status) = settings::backup_status(app, person).await
+            {
+                section["runs"] = status["runs"].clone();
+            }
+            sections.push(section);
         }
         let changes = settings::recent_changes(app, person, CHANGES_SHOWN).await?;
         let guide = load_guide(app, person).await;
@@ -478,6 +535,8 @@ fn page(
         } else {
             String::new()
         };
+        let extra =
+            if raw_name == "backup" { render_backup(&csrf, &sec["runs"]) } else { String::new() };
         let panel = format!(
             "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
              <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2>{restart_badge}</div>\
@@ -497,7 +556,7 @@ fn page(
              <input type=\"hidden\" name=\"section\" value=\"{name}\">\
              <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
              <div><button type=\"submit\" class=\"btn sm\" data-tip=\"Apply this JSON patch to the section; it takes effect at the next start\">Apply JSON patch</button></div></form></details>\n\
-             </div></div></section>\n",
+             </div></div>{extra}</section>\n",
             escape_html(meta.title),
             escape_html(meta.summary),
             text(sec, "source"),

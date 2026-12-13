@@ -592,7 +592,7 @@
         "type": "object",
         "properties": {
           "section": {
-            "description": "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth or infra.",
+            "description": "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra or backup.",
             "type": "string"
           }
         },
@@ -772,7 +772,7 @@
     },
     {
       "name": "admin.list_settings",
-      "description": "List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).",
+      "description": "List the server setting sections (safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup) with where each value comes from (database, yaml or default), whether a restart is needed to apply it, and who changed it last (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {}
@@ -1201,7 +1201,7 @@
         "type": "object",
         "properties": {
           "section": {
-            "description": "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth or infra.",
+            "description": "Section name: safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra or backup.",
             "type": "string"
           },
           "value": {

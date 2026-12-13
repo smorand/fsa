@@ -325,6 +325,22 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["proof_hash"],
             ),
+            // The backup runs (SPEC-0136), a history of this server only.
+            Table::new(
+                "backup_run",
+                vec![
+                    Column::required("run_id", ColumnType::Text),
+                    Column::required("trigger_kind", ColumnType::Text),
+                    Column::required("state", ColumnType::Text),
+                    Column::required("started_at", ColumnType::Text),
+                    Column::new("ended_at", ColumnType::Text),
+                    Column::required("size", ColumnType::BigInt),
+                    Column::required("row_count", ColumnType::BigInt),
+                    Column::required("files_sent", ColumnType::BigInt),
+                    Column::new("error", ColumnType::Text),
+                ],
+                vec!["run_id"],
+            ),
             // Personal access tokens (SPEC-0122): only the keyed hash and per token salt are stored.
             Table::new(
                 "personal_access_token",
@@ -701,6 +717,10 @@ impl AdminBackend for RelationalAdminStore {
 
     fn activity(&self) -> Option<crate::activity::ActivityStore> {
         Some(crate::activity::ActivityStore::new(self.db.clone()))
+    }
+
+    fn backup_runs(&self) -> Option<crate::backup::RunStore> {
+        Some(crate::backup::RunStore::new(self.db.clone()))
     }
 
     fn set_master_key(&self, key: Option<[u8; 32]>) {

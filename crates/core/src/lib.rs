@@ -15,6 +15,7 @@ mod activity_e2e;
 pub mod api;
 pub mod app;
 pub mod app_shell;
+pub mod backup;
 pub mod chunking;
 pub mod cli;
 pub mod companion_migration;

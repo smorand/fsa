@@ -328,6 +328,10 @@ pub trait AdminBackend: Send + Sync {
     fn activity(&self) -> Option<crate::activity::ActivityStore> {
         None
     }
+    /// The backup run history (SPEC-0136). `None` for a store without it.
+    fn backup_runs(&self) -> Option<crate::backup::RunStore> {
+        None
+    }
     /// Whether the database already holds an encrypted value (SPEC-0119 FR-NEW-007): a
     /// key file that is missing must not be replaced by a new key then. A store with no
     /// settings rows holds none.

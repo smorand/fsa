@@ -21,8 +21,8 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The sections, in the order lists show them (SPEC-0114, SPEC-0115 added the next three, SPEC-0116 the next two, SPEC-0117 the last).
-pub const SECTIONS: [&str; 14] = [
+/// The sections, in the order lists show them (SPEC-0114, SPEC-0115 added the next three, SPEC-0116 the next two, SPEC-0117 `infra`, SPEC-0136 `backup`).
+pub const SECTIONS: [&str; 15] = [
     "safety",
     "api",
     "extract",
@@ -37,6 +37,7 @@ pub const SECTIONS: [&str; 14] = [
     "server",
     "auth",
     "infra",
+    "backup",
 ];
 
 const SECRET_MAX: usize = 4096;
@@ -47,6 +48,7 @@ pub(crate) fn secret_paths(section: &str) -> &'static [&'static str] {
         "doc_service" => &["api.auth_token"],
         "auth" => &["google.client_secret"],
         "infra" => &["blob.access_key", "blob.secret_key", "meta.dsn", "git.dsn", "oauth.dsn"],
+        "backup" => &["access_key", "secret_key"],
         _ => &[],
     }
 }
@@ -89,6 +91,7 @@ pub(crate) fn section_json(config: &ServerConfig, section: &str) -> Value {
         "server" => serde_json::to_value(&config.server),
         "auth" => serde_json::to_value(&config.auth),
         "infra" => serde_json::to_value(config.infra.stores()),
+        "backup" => serde_json::to_value(&config.backup),
         other => unreachable!("section '{other}' was checked"),
     };
     v.expect("a configuration section serializes")
@@ -128,6 +131,7 @@ pub(crate) fn with_section(
             let stores = serde_json::from_value(value).map_err(bad)?;
             next.infra = config.infra.with_stores(stores);
         }
+        "backup" => next.backup = serde_json::from_value(value).map_err(bad)?,
         other => return Err(unknown_section(other)),
     }
     Ok(next)

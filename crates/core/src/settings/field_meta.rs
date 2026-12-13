@@ -1,6 +1,6 @@
 //! Single source of truth for `/app/settings` form fields and `(i)` helpers (SPEC-0125).
 //!
-//! Every leaf key serialized by `ServerConfig::default()` across all 14 sections MUST have
+//! Every leaf key serialized by `ServerConfig::default()` across all 15 sections MUST have
 //! an entry here with a non empty `(i)` helper explaining what it controls and what a wrong
 //! value costs; `e2e_0125_ut001_every_config_leaf_has_metadata_and_helper` fails on any drift.
 
@@ -154,6 +154,13 @@ pub const SECTIONS_META: &[SectionMeta] = &[
         summary: "Metadata, blob (local/S3/MinIO), Git index and OAuth store backends, connection pools and encrypted DSNs.",
         testable: false,
     },
+    SectionMeta {
+        section: "backup",
+        title: "Backup",
+        icon: "cloud",
+        summary: "Scheduled backup of the stores and files to an S3 or MinIO bucket, with retention and write only keys.",
+        testable: false,
+    },
 ];
 
 pub fn section_meta(section: &str) -> SectionMeta {
@@ -186,7 +193,7 @@ pub fn section_state(
             .unwrap_or(false)
     };
     match section {
-        "api" | "doc" | "sqlite" | "db" | "web" | "context7" => {
+        "api" | "doc" | "sqlite" | "db" | "web" | "context7" | "backup" => {
             if b("enabled") {
                 SectionState::Enabled
             } else {
@@ -1306,6 +1313,86 @@ pub const FIELDS: &[FieldSpec] = &[
         kind: FieldKind::Int,
         unit: Some("seconds"),
         helper: "Wait limit for an OAuth store database connection.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "enabled",
+        label: "Enable scheduled backup",
+        kind: FieldKind::Bool,
+        unit: None,
+        helper: "Starts backups on schedule. It needs an endpoint, a bucket and both keys, otherwise the change is refused.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "interval_hours",
+        label: "Backup interval",
+        kind: FieldKind::Int,
+        unit: Some("hours"),
+        helper: "Hours between the start of two backups, 1 to 8760. A long interval means more work lost after a failure.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "keep",
+        label: "Snapshots kept",
+        kind: FieldKind::Int,
+        unit: Some("snapshots"),
+        helper: "Newest snapshots kept after a successful backup, 1 to 365. Older ones are deleted for good.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "include_files",
+        label: "Include files",
+        kind: FieldKind::Bool,
+        unit: None,
+        helper: "Copies the file contents too. Without it a restore brings back the records but no file content.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "endpoint",
+        label: "S3 or MinIO endpoint",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "URL of the object store. A MinIO on the same host does not protect from losing that host.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "region",
+        label: "S3 region",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "Region sent to the object store. A wrong one makes a hosted S3 refuse every request.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "bucket",
+        label: "Bucket",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "Existing bucket that receives the backups. A missing bucket makes every backup fail.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "folder",
+        label: "Folder",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "Prefix inside the bucket. Two servers sharing one folder delete the snapshots of each other.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "access_key",
+        label: "Backup access key",
+        kind: FieldKind::Secret,
+        unit: None,
+        helper: "Write only access key encrypted under the key file. Leave blank to keep the existing key.",
+    },
+    FieldSpec {
+        section: "backup",
+        path: "secret_key",
+        label: "Backup secret key",
+        kind: FieldKind::Secret,
+        unit: None,
+        helper: "Write only secret key encrypted under the key file. Leave blank to keep the existing secret.",
     },
 ];
 

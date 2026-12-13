@@ -678,3 +678,6 @@ The setup code is opened by `accounts::announce_setup` after the bind: one stdou
 serves (health answers, `/mcp` 401) and prints `setup pending: no administrator exists yet`; a YAML start keeps
 the `no auth key is configured` refusal. The old volume check (`install/volumes.rs`) reads the volume file
 immutably, once per start, and the purge cycle skips the marked projects silently.
+
+## Restore (SPEC-0136 R5)
+`backup/restore.rs`, CLI `fsa restore`. Checks first, then blobs, meta, git, OAuth, admin last; the `infra` row of `server_setting` is never restored (DEC-011). Tests: `cargo test -p fsa-core --lib -- e2e_0136_r5`.
