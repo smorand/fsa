@@ -15,6 +15,8 @@ mod e2e_screen;
 #[cfg(test)]
 mod e2e_sync;
 #[cfg(test)]
+mod e2e_tools;
+#[cfg(test)]
 pub(crate) mod fake;
 #[cfg(test)]
 mod harness;

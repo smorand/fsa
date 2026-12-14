@@ -385,6 +385,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
     super::converters::register(reg);
     super::profile::register(reg);
     super::users::register(reg);
+    super::drive::register(reg);
     super::settings::register(reg);
     super::recalc::register(reg);
 }
@@ -1122,7 +1123,13 @@ mod tests {
         r
     }
 
-    const ALL_ADMIN_TOOLS: [&str; 56] = [
+    const ALL_ADMIN_TOOLS: [&str; 62] = [
+        "admin.drive_status",
+        "admin.drive_connect",
+        "admin.drive_disconnect",
+        "admin.drive_link",
+        "admin.drive_unlink",
+        "admin.drive_sync",
         "admin.create_project",
         "admin.delete_project",
         "admin.list_projects",
@@ -1184,7 +1191,7 @@ mod tests {
     #[test]
     fn every_admin_tool_is_registered() {
         let r = registry();
-        assert_eq!(r.len(), 56);
+        assert_eq!(r.len(), 62);
         for name in ALL_ADMIN_TOOLS {
             assert!(r.resolve(name).is_some(), "{name} is missing");
         }

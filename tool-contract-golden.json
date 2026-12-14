@@ -400,6 +400,123 @@
       }
     },
     {
+      "name": "admin.drive_connect",
+      "description": "Start connecting the caller's Google account to Drive: returns the Google consent URL to open in a browser, valid ten minutes; the connection completes when Google returns to the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "admin.drive_disconnect",
+      "description": "Delete the caller's stored Google token; the folders she linked stop syncing until she connects again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.drive_link",
+      "description": "Link one Google Drive folder, given as a URL or an identifier, to a project the caller owns, read only; the folder is read first. Files are copied into target_dir, /drive by default.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "description": "Id of the project.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "URL of the Google Drive folder, or its identifier.",
+            "type": "string"
+          },
+          "target_dir": {
+            "description": "Folder of the project that receives the copy; empty means /drive.",
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "project_id",
+          "folder"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "admin.drive_status",
+      "description": "Read the Google Drive state of the caller: whether Drive is enabled, whether her Google account is connected, and for each project she owns its linked folder, last sync result and whether a sync is running.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "admin.drive_sync",
+      "description": "Start a one way copy of the linked Drive folder into the project in the background, refused while one is running; read the result with admin.drive_status.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "description": "Id of the project.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "admin.drive_unlink",
+      "description": "Unlink the Drive folder of a project the caller owns; the files already copied stay.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "description": "Id of the project.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.get_default_converter",
       "description": "Read the platform default converter, null when none is set (platform admin only).",
       "inputSchema": {

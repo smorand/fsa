@@ -75,6 +75,7 @@ mod disk_usage_e2e;
 pub mod doc;
 #[cfg(test)]
 pub(crate) mod document;
+pub(crate) mod drive;
 #[cfg(test)]
 pub(crate) mod edit;
 pub mod editor;

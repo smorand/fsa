@@ -76,9 +76,9 @@ impl Dk {
     }
 
     pub async fn connect(&self, person: &str) {
-        let url = service::begin_connect(&self.state, person, REDIRECT).unwrap();
+        let url = service::begin_connect(&self.state, person, REDIRECT, false).unwrap();
         let st = Self::state_of(&url);
-        service::finish_connect(&self.state, person, GOOD_CODE, &st, REDIRECT).await.unwrap();
+        service::finish_connect(&self.state, Some(person), GOOD_CODE, &st, REDIRECT).await.unwrap();
     }
 
     /// Connected, and `proj` linked to `root-folder` under `/drive`.

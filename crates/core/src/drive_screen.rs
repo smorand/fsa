@@ -69,7 +69,11 @@ fn see_other(to: &str) -> Response {
 }
 
 /// The facts both the page and `GET /api/drive` show.
-async fn status(app: &AppState, person: &str, headers: &HeaderMap) -> Result<Value> {
+pub(crate) async fn status(
+    app: &AppState,
+    person: &str,
+    redirect: Option<String>,
+) -> Result<Value> {
     let store = service::store(app)?;
     let account = store.account(person).await?;
     let mut links = Vec::new();
@@ -92,7 +96,7 @@ async fn status(app: &AppState, person: &str, headers: &HeaderMap) -> Result<Val
         "enabled": app.config.drive.enabled,
         "connected": account.is_some(),
         "email": account.map(|a| a.email),
-        "redirect_uri": redirect_uri(app, headers),
+        "redirect_uri": redirect,
         "projects": links,
     }))
 }
@@ -118,7 +122,7 @@ async fn api_status(State(s): State<S>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(r) => return r,
     };
-    match status(&s.app, &person, &headers).await {
+    match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => json_error(&e),
     }
@@ -192,7 +196,7 @@ async fn show(State(s): State<S>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(e) => return json_error(&e),
     };
-    match status(&s.app, &person, &headers).await {
+    match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
         Ok(v) => {
             let csrf = s.csrf.issue(&person);
             let viewer = Viewer::load(&s.app, &person).await;
@@ -213,7 +217,7 @@ async fn connect(State(s): State<S>, headers: HeaderMap) -> Response {
         );
         return app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await;
     };
-    match service::begin_connect(&s.app, &person, &uri) {
+    match service::begin_connect(&s.app, &person, &uri, false) {
         Ok(url) => see_other(&url),
         Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
     }
@@ -230,23 +234,32 @@ struct Back {
 }
 
 async fn callback(State(s): State<S>, headers: HeaderMap, Query(q): Query<Back>) -> Response {
-    let (person, _) = match resolve_person(&s.app.identity, &headers) {
-        Ok(p) => p,
-        Err(e) => return json_error(&e),
-    };
+    // A connection begun from a tool may come back in a browser with no session here.
+    let session = resolve_person(&s.app.identity, &headers).ok().map(|(p, _)| p);
     let result = if !q.error.is_empty() {
         Err(ToolError::invalid_argument("Google did not grant access to Drive"))
     } else {
         match redirect_uri(&s.app, &headers) {
             Some(uri) => {
-                service::finish_connect(&s.app, &person, &q.code, &q.state, &uri).await.map(|_| ())
+                service::finish_connect(&s.app, session.as_deref(), &q.code, &q.state, &uri)
+                    .await
+                    .map(|_| ())
             }
             None => Err(ToolError::invalid_argument("unknown redirect address")),
         }
     };
-    match result {
-        Ok(()) => see_other("/app/drive"),
-        Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
+    match (result, session) {
+        (Ok(()), Some(_)) => see_other("/app/drive"),
+        (Ok(()), None) => app_shell::html(
+            StatusCode::OK,
+            app_shell::bare(
+                "Google Drive",
+                "<p>Google Drive is connected. You can close this tab and go back to your tool.</p>".to_string(),
+                None,
+            ),
+        ),
+        (Err(e), Some(person)) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
+        (Err(e), None) => json_error(&e),
     }
 }
 

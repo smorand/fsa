@@ -1838,6 +1838,17 @@ pub struct UserEmailArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct DriveLinkArgs {
+    /// Id of the project.
+    pub project_id: String,
+    /// URL of the Google Drive folder, or its identifier.
+    pub folder: String,
+    /// Folder of the project that receives the copy; empty means /drive.
+    #[serde(default)]
+    pub target_dir: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListAccessTokensArgs {
     /// Optional owner email filter.
     #[serde(default)]
@@ -3639,6 +3650,76 @@ impl McpServer {
         let out =
             crate::tools::users::set_require_mfa(&self.state, &self.person, a.require_mfa).await;
         to_call_result("admin.set_require_mfa", out)
+    }
+
+    #[tool(
+        name = "admin.drive_status",
+        description = "Read the Google Drive state of the caller: whether Drive is enabled, whether her Google account is connected, and for each project she owns its linked folder, last sync result and whether a sync is running."
+    )]
+    pub(crate) async fn admin_drive_status(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_status(&self.state, &self.person).await;
+        to_call_result("admin.drive_status", out)
+    }
+
+    #[tool(
+        name = "admin.drive_connect",
+        description = "Start connecting the caller's Google account to Drive: returns the Google consent URL to open in a browser, valid ten minutes; the connection completes when Google returns to the server."
+    )]
+    pub(crate) async fn admin_drive_connect(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_connect(&self.state, &self.person).await;
+        to_call_result("admin.drive_connect", out)
+    }
+
+    #[tool(
+        name = "admin.drive_disconnect",
+        description = "Delete the caller's stored Google token; the folders she linked stop syncing until she connects again."
+    )]
+    pub(crate) async fn admin_drive_disconnect(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_disconnect(&self.state, &self.person).await;
+        to_call_result("admin.drive_disconnect", out)
+    }
+
+    #[tool(
+        name = "admin.drive_link",
+        description = "Link one Google Drive folder, given as a URL or an identifier, to a project the caller owns, read only; the folder is read first. Files are copied into target_dir, /drive by default."
+    )]
+    pub(crate) async fn admin_drive_link(
+        &self,
+        Parameters(a): Parameters<DriveLinkArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_link(
+            &self.state,
+            &self.person,
+            &a.project_id,
+            &a.folder,
+            &a.target_dir,
+        )
+        .await;
+        to_call_result("admin.drive_link", out)
+    }
+
+    #[tool(
+        name = "admin.drive_unlink",
+        description = "Unlink the Drive folder of a project the caller owns; the files already copied stay."
+    )]
+    pub(crate) async fn admin_drive_unlink(
+        &self,
+        Parameters(a): Parameters<ProjectIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_unlink(&self.state, &self.person, &a.project_id).await;
+        to_call_result("admin.drive_unlink", out)
+    }
+
+    #[tool(
+        name = "admin.drive_sync",
+        description = "Start a one way copy of the linked Drive folder into the project in the background, refused while one is running; read the result with admin.drive_status."
+    )]
+    pub(crate) async fn admin_drive_sync(
+        &self,
+        Parameters(a): Parameters<ProjectIdArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::drive::drive_sync(&self.state, &self.person, &a.project_id).await;
+        to_call_result("admin.drive_sync", out)
     }
 
     #[tool(
@@ -5455,10 +5536,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 55, "got: {names:?}");
-        assert_eq!(admin_count, 56, "got: {names:?}");
+        assert_eq!(admin_count, 62, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 172, "got: {names:?}");
+        assert_eq!(names.len(), 178, "got: {names:?}");
     }
 
     #[test]
@@ -5795,7 +5876,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 165, "the frozen contract covers 165 non-search tools");
+        assert_eq!(checked, 171, "the frozen contract covers 171 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5816,8 +5897,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 165, "got: {names:?}");
-        assert_eq!(expected.len(), 165, "the golden contract itself must hold 165 names");
+        assert_eq!(names.len(), 171, "got: {names:?}");
+        assert_eq!(expected.len(), 171, "the golden contract itself must hold 171 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(

@@ -1,4 +1,4 @@
-# Tool reference (165 tools)
+# Tool reference (171 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -625,6 +625,12 @@ BL-0153 (no total across cross reference streams).
 | `admin.set_require_mfa` | set `auth.require_mfa`, applied at next start | `require_mfa` | `{require_mfa, restart_required}` | !D,!RO,I,!OW | platform admin |
 | `admin.list_access_tokens` | list personal access tokens (optional owner filter), never raw tokens | `owner:str=null` | `{tokens}` | RO,I,!OW | platform admin |
 | `admin.revoke_access_token` | revoke a personal access token immediately | `token_id` | token view | D,!RO,I,!OW | platform admin; `No such personal access token.` |
+| `admin.drive_status` | Google Drive state of the caller: connection, owned projects, links, last sync | none | `{enabled, connected, email, redirect_uri, projects}` | RO,I,OW | any signed in person; `Google Drive is not enabled` |
+| `admin.drive_connect` | start connecting a Google account: returns the consent URL to open in a browser | none | `{url, expires_in_seconds, redirect_uri}` | !D,!RO,!I,OW | any signed in person; needs `server.public_base_url` |
+| `admin.drive_disconnect` | delete the stored Google token, the person's links wait for a new connection | none | `{disconnected}` | D,!RO,I,!OW | any signed in person |
+| `admin.drive_link` | link a Drive folder (URL or id) to a project, read only, after reading it | `project_id`, `folder`, `target_dir=""` | `{project_id, folder_name, target_dir, state}` | !D,!RO,I,OW | project owner with a connected account |
+| `admin.drive_unlink` | unlink the Drive folder, copied files stay | `project_id` | `{unlinked}` | !D,!RO,I,!OW | project owner |
+| `admin.drive_sync` | start the one way copy in the background | `project_id` | `{project_id, running}` | !D,!RO,!I,OW | project owner; `ERR_NO_CLOBBER` while one runs |
 | `admin.add_member` | add a member | `project_id`, `person` | `project_id`, `person`, `role` | !D,!RO,I,!OW | owner/admin |
 | `admin.remove_member` | remove a member | `project_id`, `person` | `project_id`, `person`, `removed` | D,!RO,I,!OW | owner/admin |
 | `admin.list_members` | members of a project | `project_id` | `project_id`, `members[{person, role, added_by}]` | RO,I,!OW | member or admin |

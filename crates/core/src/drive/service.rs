@@ -16,7 +16,9 @@ const MAX_STATES: usize = 1000;
 const POLL: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const DEFAULT_TARGET: &str = "/drive";
 
-static STATES: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
+/// `state` to (person, started, begun by an MCP or REST call and so completable with no browser session).
+type Pending = (String, Instant, bool);
+static STATES: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
 static BUSY: Mutex<Option<HashSet<(usize, String)>>> = Mutex::new(None);
 
 pub(crate) fn store(state: &AppState) -> Result<DriveStore> {
@@ -38,42 +40,52 @@ fn fail(f: Failure) -> ToolError {
     }
 }
 
-/// The URL to send the person to, after remembering a one use `state` for her.
-pub(crate) fn begin_connect(state: &AppState, person: &str, redirect_uri: &str) -> Result<String> {
+/// The URL to send the person to, after remembering a one use `state` for her. `via_api` is a
+/// connection started from a tool: its browser may hold no session of this server.
+pub(crate) fn begin_connect(
+    state: &AppState,
+    person: &str,
+    redirect_uri: &str,
+    via_api: bool,
+) -> Result<String> {
     ensure_enabled(state)?;
     let google = Google::new(&state.config.drive).map_err(fail)?;
     let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let mut guard = STATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let map = guard.get_or_insert_default();
-    map.retain(|_, (_, at)| at.elapsed() < STATE_LIFETIME);
+    map.retain(|_, (_, at, _)| at.elapsed() < STATE_LIFETIME);
     if map.len() >= MAX_STATES {
         return Err(ToolError::invalid_argument("too many Google connections in progress"));
     }
-    map.insert(token.clone(), (person.to_string(), Instant::now()));
+    map.insert(token.clone(), (person.to_string(), Instant::now(), via_api));
     Ok(google.authorize_url(redirect_uri, &token))
 }
 
-/// Redeems a `state`: once, by the person it was made for, in time.
-fn take_state(token: &str, person: &str) -> bool {
+/// Redeems a `state`, once and in time, and says whose it was. A browser with a session must
+/// be the person the state was made for; with none, only a state begun from a tool is accepted.
+fn take_state(token: &str, session: Option<&str>) -> Option<String> {
     let mut guard = STATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match guard.get_or_insert_default().remove(token) {
-        Some((who, at)) => who == person && at.elapsed() < STATE_LIFETIME,
-        None => false,
-    }
+    let (who, at, via_api) = guard.get_or_insert_default().remove(token)?;
+    let allowed = match session {
+        Some(p) => p == who,
+        None => via_api,
+    };
+    (allowed && at.elapsed() < STATE_LIFETIME).then_some(who)
 }
 
 /// The return from Google: checks the state, trades the code, stores the token.
 pub(crate) async fn finish_connect(
     state: &AppState,
-    person: &str,
+    session: Option<&str>,
     code_: &str,
     st: &str,
     redirect_uri: &str,
 ) -> Result<Account> {
     ensure_enabled(state)?;
-    if !take_state(st, person) {
-        return Err(ToolError::forbidden("the Google connection expired or was not started here"));
-    }
+    let person = take_state(st, session).ok_or_else(|| {
+        ToolError::forbidden("the Google connection expired or was not started here")
+    })?;
+    let person = person.as_str();
     let google = Google::new(&state.config.drive).map_err(fail)?;
     let tokens = google.exchange(code_, redirect_uri).await.map_err(fail)?;
     let refresh = tokens.refresh.ok_or_else(|| {
