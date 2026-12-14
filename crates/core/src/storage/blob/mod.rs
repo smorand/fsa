@@ -3,5 +3,6 @@
 //! `local` writes one file per blob under `{dir}/{bucket}/`; `s3` puts one object
 //! per blob in bucket `{prefix}{project_id}` with the sha256 as the key.
 
+pub mod gdrive;
 pub mod local;
 pub mod s3;

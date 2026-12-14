@@ -25,7 +25,7 @@ pub async fn blob_store(
             .await?
             .ok_or_else(|| ToolError::internal("the storage backend of this project is gone"))?;
         let secrets = store.secrets(&id, registry.master_key()).await?;
-        return build::store_for(&row, &secrets, project);
+        return build::store_for(&row, &secrets, project, &config.drive);
     }
     crate::storage::build_blob_store(config, project)
 }

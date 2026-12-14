@@ -187,7 +187,7 @@ fn store_of(
         }
         _ => Value::Object(Map::new()),
     };
-    build::store_for(&row, &secrets, project)
+    build::store_for(&row, &secrets, project, &config.drive)
 }
 
 /// Restores `name` (a snapshot name or `latest`) into `config`'s stores.

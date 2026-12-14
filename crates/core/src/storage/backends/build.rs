@@ -10,16 +10,27 @@ use std::sync::Arc;
 
 pub(crate) const LOCAL: &str = "local";
 pub(crate) const S3: &str = "s3";
+pub(crate) const GDRIVE: &str = "gdrive";
 /// The secrets of a backend, one JSON object encrypted as a whole.
-pub(crate) const SECRET_KEYS: [&str; 2] = ["access_key", "secret_key"];
+pub(crate) const SECRET_KEYS: [&str; 3] = ["access_key", "secret_key", "refresh_token"];
+
+/// The secrets a kind keeps, for what is shown of them.
+pub(crate) fn secret_keys_of(kind: &str) -> &'static [&'static str] {
+    match kind {
+        S3 => &SECRET_KEYS[..2],
+        GDRIVE => &SECRET_KEYS[2..],
+        _ => &[],
+    }
+}
 
 /// `minio` is an S3 endpoint.
 pub(crate) fn kind_of(raw: &str) -> Result<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "local" => Ok(LOCAL),
         "s3" | "minio" => Ok(S3),
+        "gdrive" | "google_drive" | "drive" => Ok(GDRIVE),
         other => Err(ToolError::invalid_argument(format!(
-            "unknown storage backend kind '{other}', expected local or s3"
+            "unknown storage backend kind '{other}', expected local, s3 or gdrive"
         ))),
     }
 }
@@ -72,6 +83,11 @@ pub(crate) fn normalize(kind: &str, input: &Value) -> Result<Value> {
             out.insert("endpoint".into(), Value::String(endpoint.trim_end_matches('/').into()));
             out.insert("region".into(), Value::String(region.into()));
         }
+        // The root folder id is set when the Google account is connected.
+        GDRIVE => {
+            let root = text(input, "root_id");
+            out.insert("root_id".into(), Value::String(root.into()));
+        }
         _ => return Err(ToolError::invalid_argument("unknown storage backend kind")),
     }
     Ok(Value::Object(out))
@@ -97,6 +113,7 @@ pub(crate) fn store_for(
     row: &BackendRow,
     secrets: &Value,
     project: &str,
+    drive: &crate::config::DriveConfig,
 ) -> Result<Arc<dyn BlobBackend>> {
     let bucket = format!("{}{project}", text(&row.config, "bucket_prefix"));
     match row.kind.as_str() {
@@ -112,15 +129,33 @@ pub(crate) fn store_for(
             };
             Ok(Arc::new(S3BlobStore::new(&cfg, bucket)?))
         }
+        GDRIVE => {
+            let root = text(&row.config, "root_id");
+            if root.is_empty() {
+                return Err(ToolError::invalid_argument(
+                    "this Google Drive backend has no root folder; connect it again",
+                ));
+            }
+            Ok(Arc::new(crate::storage::blob::gdrive::GdriveBlobStore::new(
+                drive,
+                root,
+                bucket,
+                text(secrets, "refresh_token"),
+            )?))
+        }
         other => Err(ToolError::internal(format!("unknown storage backend kind '{other}'"))),
     }
 }
 
 /// A throwaway bucket: create, put, get, delete one object, always cleaned. The text of a
 /// failure never carries a secret.
-pub(crate) async fn probe(row: &BackendRow, secrets: &Value) -> Result<()> {
+pub(crate) async fn probe(
+    row: &BackendRow,
+    secrets: &Value,
+    drive: &crate::config::DriveConfig,
+) -> Result<()> {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let store = store_for(row, secrets, &format!("probe-{}", &id[..12]))?;
+    let store = store_for(row, secrets, &format!("probe-{}", &id[..12]), drive)?;
     let outcome = async {
         store.ensure_bucket().await?;
         let key = "0".repeat(64);

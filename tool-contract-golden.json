@@ -291,7 +291,7 @@
     },
     {
       "name": "admin.create_storage_backend",
-      "description": "Create a storage backend, kind local (dir) or s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint), test it with a throwaway object, and give access to the listed people or * for everyone; secrets are stored encrypted and never returned (platform admin only).",
+      "description": "Create a storage backend, kind local (dir), s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint) or gdrive, test it with a throwaway object, and give access to the listed people or * for everyone; a gdrive backend answers with a Google URL to open in a browser and is saved when Google returns; secrets are stored encrypted and never returned (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -300,7 +300,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "local or s3 (minio is accepted as s3).",
+            "description": "local, s3 (minio is accepted as s3) or gdrive.",
             "type": "string"
           },
           "dir": {
@@ -1083,6 +1083,28 @@
         "readOnlyHint": true,
         "idempotentHint": true,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.reconnect_storage_backend",
+      "description": "Start connecting a Google Drive storage backend again, after its token was revoked: returns the Google consent URL to open in a browser, valid ten minutes (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "description": "Name or id of the backend.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
       }
     },
     {

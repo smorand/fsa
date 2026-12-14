@@ -8,6 +8,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 pub(crate) const SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly openid email";
+/// What a storage backend asks for: only the files fsa itself creates (SPEC-0139).
+pub(crate) const STORAGE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 pub(crate) const FOLDER: &str = "application/vnd.google-apps.folder";
 const ATTEMPTS: u32 = 3;
 const BACKOFF_MS: u64 = 200;
@@ -74,6 +76,38 @@ pub(crate) struct Tokens {
     pub refresh: Option<String>,
 }
 
+/// The five Google addresses, or the stand in of a test.
+pub(crate) struct Endpoints {
+    pub auth: String,
+    pub token: String,
+    pub userinfo: String,
+    pub api: String,
+    pub upload: String,
+}
+
+impl Endpoints {
+    pub(crate) fn of(cfg: &DriveConfig) -> Self {
+        if cfg.test_base.is_empty() {
+            Self {
+                auth: "https://accounts.google.com/o/oauth2/v2/auth".into(),
+                token: "https://oauth2.googleapis.com/token".into(),
+                userinfo: "https://openidconnect.googleapis.com/v1/userinfo".into(),
+                api: "https://www.googleapis.com/drive/v3".into(),
+                upload: "https://www.googleapis.com/upload/drive/v3".into(),
+            }
+        } else {
+            let b = cfg.test_base.trim_end_matches('/');
+            Self {
+                auth: format!("{b}/auth"),
+                token: format!("{b}/token"),
+                userinfo: format!("{b}/userinfo"),
+                api: format!("{b}/drive/v3"),
+                upload: format!("{b}/upload/drive/v3"),
+            }
+        }
+    }
+}
+
 pub(crate) struct Google {
     http: reqwest::Client,
     client_id: String,
@@ -86,22 +120,7 @@ pub(crate) struct Google {
 
 impl Google {
     pub(crate) fn new(cfg: &DriveConfig) -> Result<Self, Failure> {
-        let (auth, token, userinfo, api) = if cfg.test_base.is_empty() {
-            (
-                "https://accounts.google.com/o/oauth2/v2/auth".to_string(),
-                "https://oauth2.googleapis.com/token".to_string(),
-                "https://openidconnect.googleapis.com/v1/userinfo".to_string(),
-                "https://www.googleapis.com/drive/v3".to_string(),
-            )
-        } else {
-            let b = cfg.test_base.trim_end_matches('/');
-            (
-                format!("{b}/auth"),
-                format!("{b}/token"),
-                format!("{b}/userinfo"),
-                format!("{b}/drive/v3"),
-            )
-        };
+        let Endpoints { auth, token, userinfo, api, .. } = Endpoints::of(cfg);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
@@ -119,12 +138,21 @@ impl Google {
     }
 
     pub(crate) fn authorize_url(&self, redirect_uri: &str, state: &str) -> String {
+        self.authorize_url_scope(redirect_uri, state, SCOPE)
+    }
+
+    pub(crate) fn authorize_url_scope(
+        &self,
+        redirect_uri: &str,
+        state: &str,
+        scope: &str,
+    ) -> String {
         let mut url = url::Url::parse(&self.auth).expect("a constant or loopback URL");
         url.query_pairs_mut()
             .append_pair("client_id", &self.client_id)
             .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
-            .append_pair("scope", SCOPE)
+            .append_pair("scope", scope)
             .append_pair("access_type", "offline")
             .append_pair("prompt", "consent")
             .append_pair("state", state);
@@ -226,6 +254,28 @@ impl Google {
             .as_str()
             .map(|e| e.to_ascii_lowercase())
             .ok_or_else(|| Failure::Other("Google gave no email".into()))
+    }
+
+    /// A folder named `name` under `parent`, made with the caller's token.
+    pub(crate) async fn create_folder(
+        &self,
+        access: &str,
+        name: &str,
+        parent: &str,
+    ) -> Result<String, Failure> {
+        let url = format!("{}/files", self.api);
+        let body = serde_json::json!({"name": name, "mimeType": FOLDER, "parents": [parent]});
+        let r = self.send(|| self.http.post(&url).bearer_auth(access).json(&body)).await?;
+        Self::json(r).await?["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| Failure::Other("Google gave no folder id".into()))
+    }
+
+    /// Best effort removal, for what a failed connection left behind.
+    pub(crate) async fn delete(&self, access: &str, id: &str) {
+        let url = format!("{}/files/{id}", self.api);
+        let _ = self.send(|| self.http.delete(&url).bearer_auth(access)).await;
     }
 
     pub(crate) async fn entry(&self, access: &str, id: &str) -> Result<Entry, Failure> {

@@ -6,11 +6,11 @@ use crate::config::{Secret, ServerConfig};
 use crate::state::AppState;
 use std::sync::Arc;
 
-pub(super) const KEY: [u8; 32] = [9u8; 32];
+pub(crate) const KEY: [u8; 32] = [9u8; 32];
 pub(super) const OWNER: &str = "owner@example.com";
 pub(super) const REDIRECT: &str = "http://localhost:5002/app/drive/callback";
 
-pub(super) struct Dk {
+pub(crate) struct Dk {
     pub dir: tempfile::TempDir,
     pub google: FakeGoogle,
     pub state: Arc<AppState>,
@@ -66,7 +66,7 @@ impl Dk {
     }
 
     /// The `state` value of the URL a connect sends the person to.
-    pub fn state_of(url: &str) -> String {
+    pub(crate) fn state_of(url: &str) -> String {
         url::Url::parse(url)
             .unwrap()
             .query_pairs()

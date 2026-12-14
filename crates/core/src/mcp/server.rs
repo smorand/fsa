@@ -1844,7 +1844,7 @@ pub struct UserEmailArgs {
 pub struct CreateStorageBackendArgs {
     /// Name of the backend, unique without regard to case.
     pub name: String,
-    /// local or s3 (minio is accepted as s3).
+    /// local, s3 (minio is accepted as s3) or gdrive.
     pub kind: String,
     /// Local kind: folder that holds the files.
     #[serde(default)]
@@ -3739,7 +3739,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.create_storage_backend",
-        description = "Create a storage backend, kind local (dir) or s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint), test it with a throwaway object, and give access to the listed people or * for everyone; secrets are stored encrypted and never returned (platform admin only)."
+        description = "Create a storage backend, kind local (dir), s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint) or gdrive, test it with a throwaway object, and give access to the listed people or * for everyone; a gdrive backend answers with a Google URL to open in a browser and is saved when Google returns; secrets are stored encrypted and never returned (platform admin only)."
     )]
     pub(crate) async fn admin_create_storage_backend(
         &self,
@@ -3796,6 +3796,19 @@ impl McpServer {
             crate::tools::backends::update_backend(&self.state, &self.person, &a.backend, name, &s)
                 .await;
         to_call_result("admin.update_storage_backend", out)
+    }
+
+    #[tool(
+        name = "admin.reconnect_storage_backend",
+        description = "Start connecting a Google Drive storage backend again, after its token was revoked: returns the Google consent URL to open in a browser, valid ten minutes (platform admin only)."
+    )]
+    pub(crate) async fn admin_reconnect_storage_backend(
+        &self,
+        Parameters(a): Parameters<StorageBackendArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::backends::reconnect_backend(&self.state, &self.person, &a.backend).await;
+        to_call_result("admin.reconnect_storage_backend", out)
     }
 
     #[tool(
@@ -5714,10 +5727,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 55, "got: {names:?}");
-        assert_eq!(admin_count, 67, "got: {names:?}");
+        assert_eq!(admin_count, 68, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 183, "got: {names:?}");
+        assert_eq!(names.len(), 184, "got: {names:?}");
     }
 
     #[test]
@@ -6054,7 +6067,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 176, "the frozen contract covers 176 non-search tools");
+        assert_eq!(checked, 177, "the frozen contract covers 177 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -6075,8 +6088,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 176, "got: {names:?}");
-        assert_eq!(expected.len(), 176, "the golden contract itself must hold 176 names");
+        assert_eq!(names.len(), 177, "got: {names:?}");
+        assert_eq!(expected.len(), 177, "the golden contract itself must hold 177 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(

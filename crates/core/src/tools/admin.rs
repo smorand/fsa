@@ -391,6 +391,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
     super::users::register(reg);
     super::drive::register(reg);
     super::backends::register(reg);
+    super::backends::register_reconnect(reg);
     super::settings::register(reg);
     super::recalc::register(reg);
 }
@@ -1139,7 +1140,8 @@ mod tests {
         r
     }
 
-    const ALL_ADMIN_TOOLS: [&str; 67] = [
+    const ALL_ADMIN_TOOLS: [&str; 68] = [
+        "admin.reconnect_storage_backend",
         "admin.create_storage_backend",
         "admin.list_storage_backends",
         "admin.update_storage_backend",
@@ -1212,7 +1214,7 @@ mod tests {
     #[test]
     fn every_admin_tool_is_registered() {
         let r = registry();
-        assert_eq!(r.len(), 67);
+        assert_eq!(r.len(), 68);
         for name in ALL_ADMIN_TOOLS {
             assert!(r.resolve(name).is_some(), "{name} is missing");
         }

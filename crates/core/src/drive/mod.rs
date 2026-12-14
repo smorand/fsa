@@ -19,4 +19,10 @@ mod e2e_tools;
 #[cfg(test)]
 pub(crate) mod fake;
 #[cfg(test)]
-mod harness;
+pub(crate) mod harness;
+
+/// The `state` query value of a Google URL, for the tests of other modules.
+#[cfg(test)]
+pub(crate) fn harness_state_of(url: &str) -> String {
+    harness::Dk::state_of(url)
+}

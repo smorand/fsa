@@ -197,7 +197,7 @@ admin.revoke_access_token
   required: ['token_id']
   annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=true, openWorldHint=false
 admin.create_storage_backend
-  desc: Create a storage backend, kind local (dir) or s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint), test it with a throwaway object, and give access to the listed people or * for everyone; secrets are stored encrypted and never returned (platform admin only).
+  desc: Create a storage backend, kind local (dir), s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint) or gdrive, test it with a throwaway object, and give access to the listed people or * for everyone; a gdrive backend answers with a Google URL to open in a browser and is saved when Google returns; secrets are stored encrypted and never returned (platform admin only).
   params: name:string, kind:string, dir:string=, endpoint:string=, region:string=, bucket_prefix:string=, access_key:string=, secret_key:string=, access:string=
   required: ['name', 'kind']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=true
@@ -210,6 +210,11 @@ admin.update_storage_backend
   params: backend:string, name:string=, dir:string=, endpoint:string=, region:string=, bucket_prefix:string=, access_key:string=, secret_key:string=
   required: ['backend']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=true
+admin.reconnect_storage_backend
+  desc: Start connecting a Google Drive storage backend again, after its token was revoked: returns the Google consent URL to open in a browser, valid ten minutes (platform admin only).
+  params: backend:string
+  required: ['backend']
+  annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=false, openWorldHint=true
 admin.delete_storage_backend
   desc: Delete a storage backend by name or id, refused while a project uses it (platform admin only).
   params: backend:string
@@ -1062,6 +1067,7 @@ admin.revoke_access_token: {"token_id": "<hex>", "owner_email": "u@x.io", "name"
 admin.create_storage_backend: {"id": "sb-0123456789ab", "name": "main", "kind": "s3", "config": {"endpoint": "https://s3.example.org", "region": "us-east-1", "bucket_prefix": "prefix-"}, "secrets": {"access_key": {"has_value": true, "last4": "0001"}, "secret_key": {"has_value": true, "last4": "wxyz"}}, "access": ["*"], "projects": 0, "created_at": "2026-12-13T10:00:00.000Z", "created_by": "admin@example.com"}
 admin.list_storage_backends: {"backends": [{"id": "sb-0123456789ab", "name": "main", "kind": "s3"}]}
 admin.update_storage_backend: same shape as admin.create_storage_backend
+admin.reconnect_storage_backend: {"pending": true, "url": "https://accounts.google.com/...", "expires_in_seconds": 600, "redirect_uri": "https://host/app/storage/gdrive/callback"}
 admin.delete_storage_backend: {"deleted": true}
 admin.set_storage_backend_access: {"id": "sb-0123456789ab", "name": "main", "access": ["*", "ann@example.com"]}
 admin.drive_status: {"enabled": true, "connected": true, "email": "u@gmail.com", "redirect_uri": "https://host/app/drive/callback", "projects": [{"project_id": "p", "link": {"folder_name": "Shared", "target_dir": "/drive", "state": "ok", "last_status": "ok", "running": false}}]}

@@ -3,6 +3,7 @@
 //! secrets are encrypted under the master key and never returned.
 
 pub(crate) mod build;
+pub(crate) mod connect;
 pub(crate) mod legacy;
 pub(crate) mod store;
 
@@ -14,6 +15,8 @@ mod e2e;
 mod e2e_access;
 #[cfg(test)]
 mod e2e_create;
+#[cfg(test)]
+mod e2e_gdrive;
 #[cfg(test)]
 mod e2e_legacy;
 #[cfg(test)]

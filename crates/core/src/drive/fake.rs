@@ -2,10 +2,11 @@
 //! userinfo endpoints and the read calls of Drive v3, with switches to make it misbehave.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -38,6 +39,12 @@ pub(crate) struct G {
     pub fail_next: u32,
     pub fail_status: u16,
     pub calls: Vec<String>,
+    /// Access tokens Google would accept; empty means every `at-` token (the sync tests).
+    pub valid: HashSet<String>,
+    pub issued: u32,
+    /// Uploads answer `storageQuotaExceeded`.
+    pub full: bool,
+    pub next_id: u32,
 }
 
 pub(crate) struct FakeGoogle {
@@ -59,8 +66,8 @@ fn digest(data: &[u8]) -> String {
 }
 
 fn meta(f: &F) -> Value {
-    let mut v =
-        json!({"id": f.id, "name": f.name, "mimeType": f.mime, "version": f.version.to_string()});
+    let mut v = json!({"id": f.id, "name": f.name, "mimeType": f.mime,
+        "version": f.version.to_string(), "modifiedTime": "2026-01-01T00:00:00.000Z"});
     if f.mime != FOLDER && !f.mime.starts_with("application/vnd.google-apps.") {
         v["size"] = json!(f.content.len().to_string());
         v["md5Checksum"] = json!(digest(&f.content));
@@ -68,17 +75,21 @@ fn meta(f: &F) -> Value {
     v
 }
 
-fn denied(headers: &HeaderMap) -> bool {
-    !headers
+fn denied(g: &G, headers: &HeaderMap) -> bool {
+    let Some(token) = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("Bearer at-"))
+        .and_then(|v| v.strip_prefix("Bearer "))
+    else {
+        return true;
+    };
+    !token.starts_with("at-") || (!g.valid.is_empty() && !g.valid.contains(token))
 }
 
 /// The call is logged, then refused when a failure was asked for.
 fn gate(g: &mut G, headers: &HeaderMap, call: String) -> Option<Response> {
     g.calls.push(call);
-    if denied(headers) {
+    if denied(g, headers) {
         return Some(StatusCode::UNAUTHORIZED.into_response());
     }
     if g.fail_next > 0 {
@@ -98,6 +109,7 @@ async fn token(State(s): State<S>, Form(f): Form<HashMap<String, String>>) -> Re
     let bad = || (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
     match f.get("grant_type").map(String::as_str) {
         Some("authorization_code") if f.get("code").map(String::as_str) == Some(GOOD_CODE) => {
+            g.valid.insert("at-first".into());
             let mut v = json!({"access_token": "at-first", "expires_in": 3600});
             if !g.no_refresh {
                 v["refresh_token"] = json!(REFRESH);
@@ -109,7 +121,10 @@ async fn token(State(s): State<S>, Form(f): Form<HashMap<String, String>>) -> Re
             if t != REFRESH || g.revoked.contains(&t) {
                 return bad();
             }
-            Json(json!({"access_token": "at-refreshed", "expires_in": 3600})).into_response()
+            g.issued += 1;
+            let token = format!("at-refreshed-{}", g.issued);
+            g.valid.insert(token.clone());
+            Json(json!({"access_token": token, "expires_in": 3600})).into_response()
         }
         _ => bad(),
     }
@@ -117,10 +132,19 @@ async fn token(State(s): State<S>, Form(f): Form<HashMap<String, String>>) -> Re
 
 async fn userinfo(State(s): State<S>, headers: HeaderMap) -> Response {
     let g = s.lock().unwrap();
-    if denied(&headers) {
+    if denied(&g, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     Json(json!({"email": g.email})).into_response()
+}
+
+/// `bytes=a-b` as an inclusive range, clamped to the content.
+fn byte_range(headers: &HeaderMap, len: usize) -> Option<(usize, usize)> {
+    let v = headers.get("range")?.to_str().ok()?.strip_prefix("bytes=")?;
+    let (a, b) = v.split_once('-')?;
+    let start: usize = a.parse().ok()?;
+    let end = b.parse::<usize>().map_or(len.saturating_sub(1), |e| e.min(len.saturating_sub(1)));
+    (start <= end && start < len).then_some((start, end))
 }
 
 async fn one(
@@ -138,7 +162,15 @@ async fn one(
     }
     match g.files.iter().find(|f| f.id == id && !f.trashed) {
         None => StatusCode::NOT_FOUND.into_response(),
-        Some(f) if media => f.content.clone().into_response(),
+        Some(f) if media => match byte_range(&headers, f.content.len()) {
+            Some((a, b)) => {
+                (StatusCode::PARTIAL_CONTENT, f.content[a..=b].to_vec()).into_response()
+            }
+            None if headers.contains_key("range") => {
+                StatusCode::RANGE_NOT_SATISFIABLE.into_response()
+            }
+            None => f.content.clone().into_response(),
+        },
         Some(f) => Json(meta(f)).into_response(),
     }
 }
@@ -160,6 +192,143 @@ async fn export(
     }
 }
 
+/// The three conditions the clients send: `'P' in parents`, `name='X'` and `mimeType='M'`.
+fn parse_q(q: &str) -> (String, Option<String>, Option<String>) {
+    let quoted_after = |key: &str| {
+        let at = q.find(key)? + key.len();
+        let mut out = String::new();
+        let mut chars = q[at..].chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.extend(chars.next()),
+                '\'' => return Some(out),
+                c => out.push(c),
+            }
+        }
+        None
+    };
+    let parent = q
+        .find("' in parents")
+        .and_then(|end| q[..end].rfind('\'').map(|start| q[start + 1..end].to_string()))
+        .unwrap_or_default();
+    (parent, quoted_after("name='"), quoted_after("mimeType='"))
+}
+
+fn fresh_id(g: &mut G) -> String {
+    g.next_id += 1;
+    format!("gf-{:06}", g.next_id)
+}
+
+async fn create_folder(State(s): State<S>, headers: HeaderMap, body: Bytes) -> Response {
+    let mut g = s.lock().unwrap();
+    if let Some(r) = gate(&mut g, &headers, "create-folder".into()) {
+        return r;
+    }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let id = fresh_id(&mut g);
+    let parent = v["parents"][0].as_str().unwrap_or("root").to_string();
+    g.files.push(F {
+        id: id.clone(),
+        name: v["name"].as_str().unwrap_or_default().into(),
+        mime: v["mimeType"].as_str().unwrap_or(FOLDER).into(),
+        parent,
+        content: vec![],
+        trashed: false,
+        version: 1,
+    });
+    let f = g.files.last().unwrap();
+    Json(meta(f)).into_response()
+}
+
+/// The two parts of a `multipart/related` upload: metadata JSON, then the bytes.
+fn related_parts(headers: &HeaderMap, body: &[u8]) -> Option<(Value, Vec<u8>)> {
+    let ct = headers.get("content-type")?.to_str().ok()?;
+    let boundary = ct.split("boundary=").nth(1)?.trim_matches('"').to_string();
+    let delim = format!("--{boundary}").into_bytes();
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut from = 0;
+    let mut at = Vec::new();
+    while let Some(i) = body[from..].windows(delim.len()).position(|w| w == delim.as_slice()) {
+        at.push(from + i);
+        from += i + delim.len();
+    }
+    for pair in at.windows(2) {
+        let seg = &body[pair[0] + delim.len()..pair[1]];
+        let split = seg.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let data = &seg[split + 4..];
+        parts.push(data.strip_suffix(b"\r\n").unwrap_or(data));
+    }
+    let meta: Value = serde_json::from_slice(parts.first()?).ok()?;
+    Some((meta, parts.get(1)?.to_vec()))
+}
+
+async fn upload_create(State(s): State<S>, headers: HeaderMap, body: Bytes) -> Response {
+    let mut g = s.lock().unwrap();
+    if let Some(r) = gate(&mut g, &headers, "upload-create".into()) {
+        return r;
+    }
+    if g.full {
+        let e = json!({"error": {"errors": [{"reason": "storageQuotaExceeded"}]}});
+        return (StatusCode::FORBIDDEN, Json(e)).into_response();
+    }
+    let Some((m, content)) = related_parts(&headers, &body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let parent = m["parents"][0].as_str().unwrap_or("root");
+    if parent != "root" && !g.files.iter().any(|f| f.id == parent) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let id = fresh_id(&mut g);
+    g.files.push(F {
+        id,
+        name: m["name"].as_str().unwrap_or_default().into(),
+        mime: "application/octet-stream".into(),
+        parent: m["parents"][0].as_str().unwrap_or("root").into(),
+        content,
+        trashed: false,
+        version: 1,
+    });
+    Json(meta(g.files.last().unwrap())).into_response()
+}
+
+async fn upload_update(
+    State(s): State<S>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let mut g = s.lock().unwrap();
+    if let Some(r) = gate(&mut g, &headers, format!("upload-update:{id}")) {
+        return r;
+    }
+    if g.full {
+        let e = json!({"error": {"errors": [{"reason": "storageQuotaExceeded"}]}});
+        return (StatusCode::FORBIDDEN, Json(e)).into_response();
+    }
+    match g.files.iter_mut().find(|f| f.id == id) {
+        None => StatusCode::NOT_FOUND.into_response(),
+        Some(f) => {
+            f.content = body.to_vec();
+            f.version += 1;
+            Json(meta(f)).into_response()
+        }
+    }
+}
+
+async fn delete_file(State(s): State<S>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let mut g = s.lock().unwrap();
+    if let Some(r) = gate(&mut g, &headers, format!("delete:{id}")) {
+        return r;
+    }
+    let before = g.files.len();
+    g.files.retain(|f| f.id != id && f.parent != id);
+    if g.files.len() == before {
+        StatusCode::NOT_FOUND.into_response()
+    } else {
+        StatusCode::NO_CONTENT.into_response()
+    }
+}
+
 async fn list(
     State(s): State<S>,
     headers: HeaderMap,
@@ -167,11 +336,20 @@ async fn list(
 ) -> Response {
     let mut g = s.lock().unwrap();
     let query = q.get("q").cloned().unwrap_or_default();
-    let parent = query.split('\'').nth(1).unwrap_or_default().to_string();
+    let (parent, name, mime) = parse_q(&query);
     if let Some(r) = gate(&mut g, &headers, format!("list:{parent}")) {
         return r;
     }
-    let mut kids: Vec<&F> = g.files.iter().filter(|f| f.parent == parent && !f.trashed).collect();
+    let mut kids: Vec<&F> = g
+        .files
+        .iter()
+        .filter(|f| {
+            f.parent == parent
+                && !f.trashed
+                && name.as_ref().is_none_or(|n| &f.name == n)
+                && mime.as_ref().is_none_or(|m| &f.mime == m)
+        })
+        .collect();
     kids.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let start: usize = q.get("pageToken").and_then(|t| t.parse().ok()).unwrap_or(0);
     let page: Vec<Value> = kids.iter().skip(start).take(g.page_size).map(|f| meta(f)).collect();
@@ -193,13 +371,20 @@ impl FakeGoogle {
             fail_next: 0,
             fail_status: 429,
             calls: vec![],
+            valid: HashSet::new(),
+            issued: 0,
+            full: false,
+            next_id: 0,
         }));
         let app = axum::Router::new()
             .route("/token", post(token))
             .route("/userinfo", get(userinfo))
-            .route("/drive/v3/files", get(list))
-            .route("/drive/v3/files/{id}", get(one))
+            .route("/drive/v3/files", get(list).post(create_folder))
+            .route("/drive/v3/files/{id}", get(one).delete(delete_file))
+            .route("/upload/drive/v3/files", post(upload_create))
+            .route("/upload/drive/v3/files/{id}", patch(upload_update))
             .route("/drive/v3/files/{id}/export", get(export))
+            .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(g.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

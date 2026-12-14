@@ -31,6 +31,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/app/storage/update", post(form_update))
         .route("/app/storage/delete", post(form_delete))
         .route("/app/storage/access", post(form_access))
+        .route("/app/storage/reconnect", post(form_reconnect))
+        .route("/app/storage/gdrive/callback", get(gdrive_callback))
         .route("/api/storage/backends", get(api_list).post(api_create))
         .route("/api/storage/backends/{backend}", put(api_update).delete(api_delete))
         .route("/api/storage/backends/{backend}/access", put(api_access))
@@ -202,12 +204,108 @@ async fn done(s: &S, person: &str, headers: &HeaderMap, r: Result<Value>) -> Res
     }
 }
 
+/// `<public_base_url>/app/storage/gdrive/callback`, or the request host when it names this machine.
+fn redirect_uri(app: &AppState, headers: &HeaderMap) -> Option<String> {
+    let base = app.config.server.public_base_url.trim().trim_end_matches('/');
+    if !base.is_empty() {
+        return Some(format!("{base}/app/storage/gdrive/callback"));
+    }
+    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?.trim().to_ascii_lowercase();
+    let name = host.rsplit_once(':').map_or(host.as_str(), |(n, _)| n);
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
+        .then(|| format!("http://{host}/app/storage/gdrive/callback"))
+}
+
+async fn form_reconnect(State(s): State<S>, headers: HeaderMap, Form(f): Form<F>) -> Response {
+    let p = match guard(&s, &headers, f.csrf_token.as_deref()) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let r = async {
+        s.app.require_admin(&p)?;
+        let store = s
+            .app
+            .stores
+            .relational()
+            .backends()
+            .ok_or_else(|| ToolError::not_supported("no registry"))?;
+        let row =
+            store.find(&f.backend).await?.ok_or_else(|| ToolError::not_found("no such backend"))?;
+        let uri = redirect_uri(&s.app, &headers)
+            .ok_or_else(|| ToolError::invalid_argument("set server.public_base_url"))?;
+        ops::begin_gdrive_at(&s.app, &p, &row.name, &[], Some(row.id), &uri, false)
+    }
+    .await;
+    match r {
+        Ok(url) => see_other(&url),
+        Err(e) => app_shell::refuse(&s.app, &p, &headers, Screen::Storage, &e).await,
+    }
+}
+
+#[derive(Deserialize)]
+struct Back {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    error: String,
+}
+
+async fn gdrive_callback(
+    State(s): State<S>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<Back>,
+) -> Response {
+    let session = resolve_person(&s.app.identity, &headers).ok().map(|(p, _)| p);
+    let result = if !q.error.is_empty() {
+        Err(ToolError::invalid_argument("Google did not grant access to Drive"))
+    } else {
+        match redirect_uri(&s.app, &headers) {
+            Some(uri) => ops::finish_gdrive(&s.app, session.as_deref(), &q.code, &q.state, &uri)
+                .await
+                .map(|_| ()),
+            None => Err(ToolError::invalid_argument("unknown redirect address")),
+        }
+    };
+    match (result, session) {
+        (Ok(()), Some(_)) => see_other("/app/storage"),
+        (Ok(()), None) => app_shell::html(
+            StatusCode::OK,
+            app_shell::bare(
+                "Storage",
+                "<p>The Google Drive backend is saved. You can close this tab and go back to your tool.</p>".to_string(),
+                None,
+            ),
+        ),
+        (Err(e), Some(person)) => app_shell::refuse(&s.app, &person, &headers, Screen::Storage, &e).await,
+        (Err(e), None) => json_error(&e),
+    }
+}
+
 async fn form_create(State(s): State<S>, headers: HeaderMap, Form(f): Form<F>) -> Response {
     let p = match guard(&s, &headers, f.csrf_token.as_deref()) {
         Ok(p) => p,
         Err(r) => return r,
     };
     let access = ops::split_access(&f.access);
+    if f.kind.eq_ignore_ascii_case("gdrive") {
+        let r = async {
+            s.app.require_admin(&p)?;
+            let name = crate::storage::backends::build::valid_name(&f.name)?;
+            let uri = redirect_uri(&s.app, &headers).ok_or_else(|| {
+                ToolError::invalid_argument(
+                    "set server.public_base_url so Google knows where to return",
+                )
+            })?;
+            ops::begin_gdrive_at(&s.app, &p, &name, &access, None, &uri, false)
+        }
+        .await;
+        return match r {
+            Ok(url) => see_other(&url),
+            Err(e) => app_shell::refuse(&s.app, &p, &headers, Screen::Storage, &e).await,
+        };
+    }
     let r = ops::create_backend(&s.app, &p, &f.name, &f.kind, &f.settings(), &access).await;
     done(&s, &p, &headers, r).await
 }
@@ -290,12 +388,16 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> Stri
         let cfg = b["config"].as_object();
         let detail = match (b["kind"].as_str(), cfg) {
             (Some("local"), Some(c)) => {
-                format!("folder {}", escape_html(c["dir"].as_str().unwrap_or("")))
+                format!(
+                    "folder {}",
+                    escape_html(c.get("dir").and_then(Value::as_str).unwrap_or(""))
+                )
             }
+            (Some("gdrive"), Some(_)) => "Google Drive, folder fsa blobs".to_string(),
             (_, Some(c)) => format!(
                 "{} ({})",
-                escape_html(c["endpoint"].as_str().unwrap_or("")),
-                escape_html(c["region"].as_str().unwrap_or(""))
+                escape_html(c.get("endpoint").and_then(Value::as_str).unwrap_or("")),
+                escape_html(c.get("region").and_then(Value::as_str).unwrap_or(""))
             ),
             _ => String::new(),
         };
@@ -306,6 +408,14 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> Stri
             .filter_map(|a| a.as_str().map(escape_html))
             .collect();
         let used = b["projects"].as_i64().unwrap_or(0);
+        let reconnect = if b["kind"] == "gdrive" {
+            format!(
+                "<form method=\"post\" action=\"/app/storage/reconnect\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
+                 <button class=\"btn sm ghost\" type=\"submit\" data-tip=\"Sign in to Google again if the token was revoked\">Reconnect</button></form>"
+            )
+        } else {
+            String::new()
+        };
         rows.push_str(&format!(
             "<tr><td><strong>{}</strong><div class=\"small\">{}</div></td><td>{}</td><td>{detail}</td><td>{used}</td>\
              <td><form method=\"post\" action=\"/app/storage/access\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
@@ -314,7 +424,7 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> Stri
              <td><details><summary class=\"btn sm ghost\" data-tip=\"Rename it or change its settings; it is tested again\">Edit</summary>\
              <form method=\"post\" action=\"/app/storage/update\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">{}{}\
              <button class=\"btn sm\" type=\"submit\" data-tip=\"Save and test the backend\">Save</button></form></details>\
-             <form method=\"post\" action=\"/app/storage/delete\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
+             {reconnect}<form method=\"post\" action=\"/app/storage/delete\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
              <button class=\"btn sm ghost\" type=\"submit\" data-tip=\"Delete it. Refused while a project uses it\">Delete</button></form></td></tr>",
             g("name"),
             g("kind"),
@@ -338,7 +448,7 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> Stri
     let create = format!(
         "<div class=\"card\"><h3>New backend</h3><p class=\"small\">A backend is a place where the files of projects are kept. It is tested before it is saved. Local or S3 (MinIO is S3). Access: people emails separated by commas, or * for everyone.</p>\
          <form method=\"post\" action=\"/app/storage/create\">{tok}{}\
-         <div class=\"field\"><label>Kind</label><select class=\"select\" name=\"kind\"><option value=\"local\">Local folder</option><option value=\"s3\">S3 or MinIO</option></select></div>{}{}\
+         <div class=\"field\"><label>Kind</label><select class=\"select\" name=\"kind\"><option value=\"local\">Local folder</option><option value=\"s3\">S3 or MinIO</option><option value=\"gdrive\">Google Drive (you will sign in to Google)</option></select></div>{}{}\
          <button class=\"btn\" type=\"submit\" data-tip=\"Test the backend, then save it\">Create backend</button></form></div>",
         field(
             "Name",
