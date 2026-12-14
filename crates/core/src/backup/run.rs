@@ -54,7 +54,7 @@ pub(crate) async fn backup(state: &AppState, now: DateTime<Utc>) -> Result<Outco
     let dumped = dump::dump(config, relational).await?;
 
     let (blobs, files_sent) = if config.backup.include_files {
-        copy_blobs(config, &bucket, &dumped).await?
+        copy_blobs(config, relational, &bucket, &dumped).await?
     } else {
         Default::default()
     };
@@ -95,12 +95,17 @@ type Blobs = BTreeMap<String, Vec<String>>;
 /// Copies the blobs of every project that the bucket does not hold yet: what the
 /// blob store lists plus what the rows point at. Returns the keys per project and
 /// how many were sent.
-async fn copy_blobs(config: &ServerConfig, bucket: &Bucket, dumped: &Dump) -> Result<(Blobs, u64)> {
+async fn copy_blobs(
+    config: &ServerConfig,
+    registry: &crate::storage::RelationalRegistry,
+    bucket: &Bucket,
+    dumped: &Dump,
+) -> Result<(Blobs, u64)> {
     let there: BTreeSet<String> = bucket.list(BLOBS).await?.into_iter().collect();
     let mut listed = Blobs::new();
     let mut sent = 0;
     for project in &dumped.projects {
-        let store = crate::storage::build_blob_store(config, project)?;
+        let store = crate::storage::backends::legacy::blob_store(config, registry, project).await?;
         let referenced = dumped.referenced.get(project).cloned().unwrap_or_default();
         let mut keys = referenced.clone();
         keys.extend(store.list().await?.into_iter().map(|e| e.key));

@@ -63,7 +63,7 @@ async fn e2e_0124_it001_preview_allows_raster_and_pdf_sandboxed_and_forces_downl
     let (app, state, _dir) = setup(false).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let bob = sign_in_cookie(&state, "bob@x.io", false).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs", None).await.unwrap();
     let vol = state.stores.client("docs").await.unwrap();
     vol.write_bytes_atomic("/pic.png", &[0x89, b'P', b'N', b'G']).await.unwrap();
     vol.write_bytes_atomic("/paper.pdf", b"%PDF-1.4\n").await.unwrap();
@@ -118,7 +118,7 @@ async fn e2e_0124_it002_search_route_disabled_and_authorized() {
     let (app, state, _dir) = setup(false).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let bob = sign_in_cookie(&state, "bob@x.io", false).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs", None).await.unwrap();
 
     // Non member gets 403.
     let (st, _, _) =
@@ -167,7 +167,7 @@ async fn e2e_0124_e2e002_project_page_mounts_explorer_for_members_only() {
     let (app, state, _dir) = setup(false).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let adm = sign_in_cookie(&state, "adm@x.io", true).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "work").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "work", None).await.unwrap();
 
     let (st, _, bytes) = req(
         &app,
@@ -202,7 +202,7 @@ async fn e2e_0124_e2e002_project_page_mounts_explorer_for_members_only() {
 async fn e2e_0124_e2e003_full_explorer_flow_over_api_fs_with_session_cookie() {
     let (app, state, _dir) = setup(false).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "work").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "work", None).await.unwrap();
 
     let json_h = [("Cookie", ann.as_str()), ("Content-Type", "application/json")];
 
@@ -307,7 +307,7 @@ async fn e2e_0129_e2e003_row_icons_recalculate_through_one_rest_route() {
     let (app, state, _dir) = setup(false).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let bob = sign_in_cookie(&state, "bob@x.io", false).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs", None).await.unwrap();
     let url = "/api/fs/docs/recalculate?path=/a.txt&kind=conversion";
     // A non member is refused; a member asking for a file that is not there gets a plain refusal.
     let (st, _, _) = req(&app, Method::POST, url, &[("Cookie", &bob)], vec![]).await;

@@ -139,6 +139,57 @@ async fn write_store(
     Ok(written)
 }
 
+/// The store of `project` as the snapshot says: its backend row and the secrets of that row
+/// decrypted with the master key, else the configured `infra.blob` (a snapshot made before
+/// the registry).
+fn store_of(
+    config: &ServerConfig,
+    snapshot: &Snapshot,
+    plan: &[TablePlan],
+    key: Option<[u8; 32]>,
+    project: &str,
+) -> Result<std::sync::Arc<dyn crate::storage::BlobBackend>> {
+    use crate::storage::backends::{BackendRow, build};
+    let rows = |table: &str| -> Result<Rows> {
+        plan.iter().find(|t| t.table == table).map_or(Ok(Vec::new()), |t| parse(snapshot, t))
+    };
+    let text = |r: &Map<String, Value>, k: &str| {
+        r.get(k).and_then(Value::as_str).unwrap_or_default().to_string()
+    };
+    let backend_id = rows("project")?
+        .iter()
+        .find(|r| r.get("id").and_then(Value::as_str) == Some(project))
+        .map(|r| text(r, "backend_id"))
+        .filter(|id| !id.is_empty());
+    let Some(id) = backend_id else { return crate::storage::build_blob_store(config, project) };
+    let all = rows("storage_backend")?;
+    let r =
+        all.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(id.as_str())).ok_or_else(
+            || refuse(format!("the storage backend of project {project} is not in the snapshot")),
+        )?;
+    let row = BackendRow {
+        id: text(r, "id"),
+        name: text(r, "name"),
+        kind: text(r, "kind"),
+        config: serde_json::from_str(&text(r, "config")).unwrap_or(Value::Null),
+        created_at: text(r, "created_at"),
+        created_by: text(r, "created_by"),
+        has_secret: r.get("secret_enc").is_some_and(|v| !v.is_null()),
+    };
+    let secrets = match r.get("secret_enc") {
+        Some(Value::Object(o)) => {
+            let blob = o.get("$hex").and_then(Value::as_str).and_then(|h| hex::decode(h).ok());
+            let plain =
+                blob.and_then(|b| crate::settings::secrets::decrypt(key, &b)).ok_or_else(|| {
+                    refuse("the secrets of a storage backend cannot be read with this key")
+                })?;
+            serde_json::from_str(plain.expose()).unwrap_or(Value::Null)
+        }
+        _ => Value::Object(Map::new()),
+    };
+    build::store_for(&row, &secrets, project)
+}
+
 /// Restores `name` (a snapshot name or `latest`) into `config`'s stores.
 pub(crate) async fn restore(
     config: &ServerConfig,
@@ -198,11 +249,22 @@ pub(crate) async fn restore(
         }
     }
 
-    // Checks done: from here on, writes.
+    // Every backend must answer before the first write.
     let plan = dump::plan();
+    for project in m.blobs.keys() {
+        let store = store_of(config, &snapshot, &plan, key, project)?;
+        store.exists("fsa-restore-probe").await.map_err(|e| {
+            refuse(format!(
+                "the storage backend of project {project} is not reachable: {}",
+                e.message
+            ))
+        })?;
+    }
+
+    // Checks done: from here on, writes.
     let mut report = Report { snapshot: name, ..Report::default() };
     for (project, keys) in &m.blobs {
-        let store = crate::storage::build_blob_store(config, project)?;
+        let store = store_of(config, &snapshot, &plan, key, project)?;
         store.ensure_bucket().await?;
         for k in keys {
             let bytes = bucket.get(&format!("blobs/{project}/{k}")).await?;

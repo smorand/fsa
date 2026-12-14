@@ -16,6 +16,8 @@ fn required(key: &str, backend: &str) -> ToolError {
 pub(crate) fn blob_rules(candidate: &ServerConfig) -> Result<()> {
     let b = &candidate.infra.blob;
     match b.backend.as_str() {
+        // No storage until an administrator creates a backend (SPEC-0138).
+        "none" => {}
         "local" => {
             if b.dir.trim().is_empty() {
                 return Err(required("dir", "local"));

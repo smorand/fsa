@@ -1538,6 +1538,9 @@ pub struct CreateProjectArgs {
     /// Days after soft-delete before a project is purged. Must be > 0 when present; absent disables this axis.
     #[serde(default)]
     pub project_retention_days: Option<i64>,
+    /// Storage backend, by name or id; optional when the caller may use only one.
+    #[serde(default)]
+    pub backend: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1835,6 +1838,76 @@ pub struct SetRequireMfaArgs {
 pub struct UserEmailArgs {
     /// Email of the user.
     pub email: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateStorageBackendArgs {
+    /// Name of the backend, unique without regard to case.
+    pub name: String,
+    /// local or s3 (minio is accepted as s3).
+    pub kind: String,
+    /// Local kind: folder that holds the files.
+    #[serde(default)]
+    pub dir: String,
+    /// S3 kind: http or https address of the store.
+    #[serde(default)]
+    pub endpoint: String,
+    /// S3 kind: region; empty means us-east-1.
+    #[serde(default)]
+    pub region: String,
+    /// Prefix of the bucket of each project; empty keeps the default prefix.
+    #[serde(default)]
+    pub bucket_prefix: String,
+    /// S3 kind: access key, write only.
+    #[serde(default)]
+    pub access_key: String,
+    /// S3 kind: secret key, write only.
+    #[serde(default)]
+    pub secret_key: String,
+    /// People allowed to use it: emails separated by commas, or * for everyone.
+    #[serde(default)]
+    pub access: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UpdateStorageBackendArgs {
+    /// Name or id of the backend.
+    pub backend: String,
+    /// New name; empty keeps it.
+    #[serde(default)]
+    pub name: String,
+    /// Local kind: folder; empty keeps it.
+    #[serde(default)]
+    pub dir: String,
+    /// S3 kind: address; empty keeps it.
+    #[serde(default)]
+    pub endpoint: String,
+    /// S3 kind: region; empty keeps it.
+    #[serde(default)]
+    pub region: String,
+    /// Bucket prefix; empty keeps it.
+    #[serde(default)]
+    pub bucket_prefix: String,
+    /// S3 kind: new access key; empty keeps the stored one.
+    #[serde(default)]
+    pub access_key: String,
+    /// S3 kind: new secret key; empty keeps the stored one.
+    #[serde(default)]
+    pub secret_key: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StorageBackendArgs {
+    /// Name or id of the backend.
+    pub backend: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StorageBackendAccessArgs {
+    /// Name or id of the backend.
+    pub backend: String,
+    /// Emails separated by commas, or * for everyone; empty clears the list.
+    pub access: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -3361,7 +3434,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.create_project",
-        description = "Create a project for a designated owner and provision its volume (platform admin only)."
+        description = "Create a project for a designated owner and provision its volume on a storage backend, given by name or id and optional when only one is available (platform admin only)."
     )]
     pub(crate) async fn admin_create_project(
         &self,
@@ -3387,11 +3460,23 @@ impl McpServer {
                 file_retention_days: a.file_retention_days,
                 project_retention_days: a.project_retention_days,
             };
+            let chosen = crate::tools::backends::choose_backend(
+                &self.state,
+                &self.person,
+                a.backend.as_deref(),
+            )
+            .await?;
             let project = self
                 .state
                 .admin
                 .create_project_with_purge_config(&a.project_id, &a.owner, config)
                 .await?;
+            if let (Some(id), Some(store)) = (&chosen, self.state.stores.relational().backends())
+                && let Err(e) = store.set_project_backend(&a.project_id, id).await
+            {
+                let _ = self.state.admin.delete_project(&a.project_id).await;
+                return Err(e);
+            }
             if let Err(e) = self.state.stores.provision_volume(&a.project_id).await {
                 let _ = self.state.admin.delete_project(&a.project_id).await;
                 return Err(e);
@@ -3650,6 +3735,99 @@ impl McpServer {
         let out =
             crate::tools::users::set_require_mfa(&self.state, &self.person, a.require_mfa).await;
         to_call_result("admin.set_require_mfa", out)
+    }
+
+    #[tool(
+        name = "admin.create_storage_backend",
+        description = "Create a storage backend, kind local (dir) or s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint), test it with a throwaway object, and give access to the listed people or * for everyone; secrets are stored encrypted and never returned (platform admin only)."
+    )]
+    pub(crate) async fn admin_create_storage_backend(
+        &self,
+        Parameters(a): Parameters<CreateStorageBackendArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let s = crate::tools::backends::settings_of(&[
+            ("dir", &a.dir),
+            ("endpoint", &a.endpoint),
+            ("region", &a.region),
+            ("bucket_prefix", &a.bucket_prefix),
+            ("access_key", &a.access_key),
+            ("secret_key", &a.secret_key),
+        ]);
+        let access = crate::tools::backends::split_access(&a.access);
+        let out = crate::tools::backends::create_backend(
+            &self.state,
+            &self.person,
+            &a.name,
+            &a.kind,
+            &s,
+            &access,
+        )
+        .await;
+        to_call_result("admin.create_storage_backend", out)
+    }
+
+    #[tool(
+        name = "admin.list_storage_backends",
+        description = "List the storage backends the caller may use; a platform admin also sees settings, secret state, access list and project count."
+    )]
+    pub(crate) async fn admin_list_storage_backends(&self) -> Result<CallToolResult, ErrorData> {
+        let out = crate::tools::backends::list_backends(&self.state, &self.person).await;
+        to_call_result("admin.list_storage_backends", out)
+    }
+
+    #[tool(
+        name = "admin.update_storage_backend",
+        description = "Change a storage backend by name or id: rename it or change its settings; a blank field keeps the stored value and the result is tested again (platform admin only)."
+    )]
+    pub(crate) async fn admin_update_storage_backend(
+        &self,
+        Parameters(a): Parameters<UpdateStorageBackendArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let s = crate::tools::backends::settings_of(&[
+            ("dir", &a.dir),
+            ("endpoint", &a.endpoint),
+            ("region", &a.region),
+            ("bucket_prefix", &a.bucket_prefix),
+            ("access_key", &a.access_key),
+            ("secret_key", &a.secret_key),
+        ]);
+        let name = Some(a.name.as_str()).filter(|n| !n.trim().is_empty());
+        let out =
+            crate::tools::backends::update_backend(&self.state, &self.person, &a.backend, name, &s)
+                .await;
+        to_call_result("admin.update_storage_backend", out)
+    }
+
+    #[tool(
+        name = "admin.delete_storage_backend",
+        description = "Delete a storage backend by name or id, refused while a project uses it (platform admin only)."
+    )]
+    pub(crate) async fn admin_delete_storage_backend(
+        &self,
+        Parameters(a): Parameters<StorageBackendArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let out =
+            crate::tools::backends::delete_backend(&self.state, &self.person, &a.backend).await;
+        to_call_result("admin.delete_storage_backend", out)
+    }
+
+    #[tool(
+        name = "admin.set_storage_backend_access",
+        description = "Replace the access list of a storage backend: people emails separated by commas, or * for everyone; an empty list leaves it to the platform admin (platform admin only)."
+    )]
+    pub(crate) async fn admin_set_storage_backend_access(
+        &self,
+        Parameters(a): Parameters<StorageBackendAccessArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let list = crate::tools::backends::split_access(&a.access);
+        let out = crate::tools::backends::set_backend_access(
+            &self.state,
+            &self.person,
+            &a.backend,
+            &list,
+        )
+        .await;
+        to_call_result("admin.set_storage_backend_access", out)
     }
 
     #[tool(
@@ -5416,7 +5594,7 @@ mod tests {
         ),
         (
             "admin.create_project",
-            "Create a project for a designated owner and provision its volume (platform admin only).",
+            "Create a project for a designated owner and provision its volume on a storage backend, given by name or id and optional when only one is available (platform admin only).",
         ),
         ("admin.list_projects", "List projects the caller can access."),
         (
@@ -5536,10 +5714,10 @@ mod tests {
         // SPEC-0106 US-0309 adds admin.create_converter and admin.list_converters: admin 31, total 142. US-0312 adds admin.update_converter: admin 32, total 143.
         // US-0313 adds six default/project converter tools: admin 38, total 149. US-0314 adds admin.delete_converter: admin 39, total 150. SPEC-0107 adds admin.get_indexing_profile and admin.set_indexing_profile: admin 41, total 152. SPEC-0108 adds fs.get_vectors: fs 54, and three admin.recalculate_* tools: admin 44, total 156. SPEC-0109 adds search.chunks and search.images (6 search tools, total 158); SPEC-0110 adds search.documents (7, total 159). SPEC-0114 adds three admin tools (admin 47, total 155 without search, 162 with it).
         assert_eq!(fs_count, 55, "got: {names:?}");
-        assert_eq!(admin_count, 62, "got: {names:?}");
+        assert_eq!(admin_count, 67, "got: {names:?}");
         assert_eq!(search_count, 7, "got: {names:?}");
         assert_eq!(git_count, 54, "got: {names:?}");
-        assert_eq!(names.len(), 178, "got: {names:?}");
+        assert_eq!(names.len(), 183, "got: {names:?}");
     }
 
     #[test]
@@ -5876,7 +6054,7 @@ mod tests {
             let gold = normalize_schema(&entry["inputSchema"], &empty);
             assert_eq!(mine, gold, "schema structurally drifted on {}", tool.name);
         }
-        assert_eq!(checked, 171, "the frozen contract covers 171 non-search tools");
+        assert_eq!(checked, 176, "the frozen contract covers 176 non-search tools");
     }
 
     /// US-0007/DT-007: `tools/list` (the router's own `list_all`) returns exactly
@@ -5897,8 +6075,8 @@ mod tests {
         let expected: std::collections::BTreeSet<String> =
             frozen.iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
 
-        assert_eq!(names.len(), 171, "got: {names:?}");
-        assert_eq!(expected.len(), 171, "the golden contract itself must hold 171 names");
+        assert_eq!(names.len(), 176, "got: {names:?}");
+        assert_eq!(expected.len(), 176, "the golden contract itself must hold 176 names");
         let missing: Vec<&String> = expected.difference(&names).collect();
         let extra: Vec<&String> = names.difference(&expected).collect();
         assert!(
@@ -6144,6 +6322,7 @@ mod tests {
                     use_internal_purge: true,
                     file_retention_days: Some(7),
                     project_retention_days: Some(30),
+                    backend: None,
                 }))
                 .await,
         );
@@ -6170,6 +6349,7 @@ mod tests {
                     use_internal_purge: false,
                     file_retention_days: None,
                     project_retention_days: None,
+                    backend: None,
                 }))
                 .await,
         );
@@ -6192,6 +6372,7 @@ mod tests {
                 use_internal_purge: true,
                 file_retention_days: Some(-1),
                 project_retention_days: None,
+                backend: None,
             }))
             .await
             .unwrap();
@@ -6228,6 +6409,7 @@ mod tests {
                     use_internal_purge: false,
                     file_retention_days: Some(5),
                     project_retention_days: None,
+                    backend: None,
                 }))
                 .await,
         );
@@ -6252,6 +6434,7 @@ mod tests {
                 use_internal_purge: true,
                 file_retention_days: None,
                 project_retention_days: Some(-3),
+                backend: None,
             }))
             .await
             .unwrap();
@@ -6286,6 +6469,7 @@ mod tests {
                 use_internal_purge: true,
                 file_retention_days: Some(0),
                 project_retention_days: None,
+                backend: None,
             }))
             .await
             .unwrap();

@@ -38,13 +38,16 @@ pub enum Screen {
     Users,
     /// The Google Drive screen (SPEC-0137), opened from the person menu.
     Drive,
+    /// The storage backends screen (SPEC-0138), platform admin.
+    Storage,
 }
 
 impl Screen {
     /// The Administration block of the sidebar, in the order it is shown.
-    const ALL: [Screen; 6] = [
+    const ALL: [Screen; 7] = [
         Screen::Users,
         Screen::DeletedProjects,
+        Screen::Storage,
         Screen::Models,
         Screen::Converters,
         Screen::Settings,
@@ -67,6 +70,7 @@ impl Screen {
             Screen::AccessTokens => "/app/access-tokens",
             Screen::Users => "/app/users",
             Screen::Drive => "/app/drive",
+            Screen::Storage => "/app/storage",
         }
     }
 
@@ -95,6 +99,7 @@ impl Screen {
             Screen::AccessTokens => "Access tokens",
             Screen::Users => "Users",
             Screen::Drive => "Google Drive",
+            Screen::Storage => "Storage",
         }
     }
 
@@ -113,6 +118,7 @@ impl Screen {
             Screen::AccessTokens => "key",
             Screen::Users => "users",
             Screen::Drive => "cloud",
+            Screen::Storage => "cloud",
         }
     }
 }
@@ -168,6 +174,7 @@ impl Viewer {
             .filter(|s| match s {
                 Screen::DeletedProjects => true,
                 Screen::Users
+                | Screen::Storage
                 | Screen::Models
                 | Screen::Converters
                 | Screen::Settings

@@ -183,6 +183,7 @@ fn e2e_0118_012_platform_admin_sees_every_screen() {
             [
                 "/app/users",
                 "/app/deleted-projects",
+                "/app/storage",
                 "/app/models",
                 "/app/converters",
                 "/app/settings",

@@ -246,7 +246,12 @@ impl GitRepoStore {
         // This used to open a SQLite file directly, which made the git index the
         // one piece of relational state the configuration could not move.
         let db = crate::storage::build_git_db(&self.config, &self.relational, project_id).await?;
-        let blobs = crate::storage::build_blob_store(&self.config, project_id)?;
+        let blobs = crate::storage::backends::legacy::blob_store(
+            &self.config,
+            &self.relational,
+            project_id,
+        )
+        .await?;
         blobs.ensure_bucket().await?;
         let objects = Arc::new(BlobObjectDb::new(blobs.clone(), db.clone()));
         // Only this repository may take the hydrate fast path, see `hydrate_if_stale`.

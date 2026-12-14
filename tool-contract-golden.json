@@ -202,7 +202,7 @@
     },
     {
       "name": "admin.create_project",
-      "description": "Create a project for a designated owner and provision its volume (platform admin only).",
+      "description": "Create a project for a designated owner and provision its volume on a storage backend, given by name or id and optional when only one is available (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -232,6 +232,11 @@
           "project_retention_days": {
             "description": "Days after soft-delete before a project is purged. Must be > 0 when present; absent disables this axis.",
             "type": "integer",
+            "default": null
+          },
+          "backend": {
+            "description": "Storage backend, by name or id; optional when the caller may use only one.",
+            "type": "string",
             "default": null
           }
         },
@@ -282,6 +287,68 @@
         "readOnlyHint": false,
         "idempotentHint": false,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.create_storage_backend",
+      "description": "Create a storage backend, kind local (dir) or s3 (endpoint, access_key, secret_key; MinIO is an s3 endpoint), test it with a throwaway object, and give access to the listed people or * for everyone; secrets are stored encrypted and never returned (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Name of the backend, unique without regard to case.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "local or s3 (minio is accepted as s3).",
+            "type": "string"
+          },
+          "dir": {
+            "description": "Local kind: folder that holds the files.",
+            "type": "string",
+            "default": ""
+          },
+          "endpoint": {
+            "description": "S3 kind: http or https address of the store.",
+            "type": "string",
+            "default": ""
+          },
+          "region": {
+            "description": "S3 kind: region; empty means us-east-1.",
+            "type": "string",
+            "default": ""
+          },
+          "bucket_prefix": {
+            "description": "Prefix of the bucket of each project; empty keeps the default prefix.",
+            "type": "string",
+            "default": ""
+          },
+          "access_key": {
+            "description": "S3 kind: access key, write only.",
+            "type": "string",
+            "default": ""
+          },
+          "secret_key": {
+            "description": "S3 kind: secret key, write only.",
+            "type": "string",
+            "default": ""
+          },
+          "access": {
+            "description": "People allowed to use it: emails separated by commas, or * for everyone.",
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
       }
     },
     {
@@ -397,6 +464,28 @@
         "readOnlyHint": false,
         "idempotentHint": false,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.delete_storage_backend",
+      "description": "Delete a storage backend by name or id, refused while a project uses it (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "description": "Name or id of the backend.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
       }
     },
     {
@@ -901,6 +990,19 @@
       }
     },
     {
+      "name": "admin.list_storage_backends",
+      "description": "List the storage backends the caller may use; a platform admin also sees settings, secret state, access list and project count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.list_users",
       "description": "List the local users ordered by email: role, state, whether a password change is pending and the creation time, never a password (platform admin only).",
       "inputSchema": {
@@ -1338,6 +1440,33 @@
       }
     },
     {
+      "name": "admin.set_storage_backend_access",
+      "description": "Replace the access list of a storage backend: people emails separated by commas, or * for everyone; an empty list leaves it to the platform admin (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "description": "Name or id of the backend.",
+            "type": "string"
+          },
+          "access": {
+            "description": "Emails separated by commas, or * for everyone; empty clears the list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backend",
+          "access"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "admin.set_user_admin",
       "description": "Give or take the administrator flag of a local user; the last active administrator cannot be demoted (platform admin only).",
       "inputSchema": {
@@ -1577,6 +1706,63 @@
         "readOnlyHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "admin.update_storage_backend",
+      "description": "Change a storage backend by name or id: rename it or change its settings; a blank field keeps the stored value and the result is tested again (platform admin only).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "backend": {
+            "description": "Name or id of the backend.",
+            "type": "string"
+          },
+          "name": {
+            "description": "New name; empty keeps it.",
+            "type": "string",
+            "default": ""
+          },
+          "dir": {
+            "description": "Local kind: folder; empty keeps it.",
+            "type": "string",
+            "default": ""
+          },
+          "endpoint": {
+            "description": "S3 kind: address; empty keeps it.",
+            "type": "string",
+            "default": ""
+          },
+          "region": {
+            "description": "S3 kind: region; empty keeps it.",
+            "type": "string",
+            "default": ""
+          },
+          "bucket_prefix": {
+            "description": "Bucket prefix; empty keeps it.",
+            "type": "string",
+            "default": ""
+          },
+          "access_key": {
+            "description": "S3 kind: new access key; empty keeps the stored one.",
+            "type": "string",
+            "default": ""
+          },
+          "secret_key": {
+            "description": "S3 kind: new secret key; empty keeps the stored one.",
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "backend"
+        ]
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
       }
     },
     {

@@ -208,6 +208,7 @@ async fn spec_0022_bt_011_project_creation_with_a_null_axis() {
         use_internal_purge: false,
         file_retention_days: Some(7),
         project_retention_days: None,
+        backend: None,
     };
     ok_json(f.server().admin_create_project(Parameters(args)).await);
     assert!(f.state.admin.get_project("borea").await.unwrap().is_some(), "borea exists");

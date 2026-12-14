@@ -6,6 +6,7 @@
 //! choice. Blobs are unaffected: bytes never enter a relational database.
 
 pub mod admin;
+pub mod backends;
 pub mod blob;
 /// One set of store assertions run against every engine.
 #[cfg(test)]
@@ -46,9 +47,33 @@ pub struct RelationalRegistry {
     /// The key the start resolved (key file or `FSA_TOKEN_KEY`), so the git token store
     /// encrypts under the same key as the settings secrets (SPEC-0120 FR-MOD-002).
     master_key: std::sync::Mutex<Option<[u8; 32]>>,
+    /// The storage backend registry (SPEC-0138), attached when the admin store is built so
+    /// every holder of this registry can resolve a project to its store.
+    backends: std::sync::Mutex<Option<backends::BackendStore>>,
+    /// Set by a running server: no project is made without a registered backend. Embedded and
+    /// test uses leave it off, and a project with no backend then follows `infra.blob`.
+    strict_backends: std::sync::atomic::AtomicBool,
 }
 
 impl RelationalRegistry {
+    /// From now on a project is only made on a registered backend (SPEC-0138 R3).
+    pub fn require_backends(&self) {
+        self.strict_backends.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn strict_backends(&self) -> bool {
+        self.strict_backends.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Remembers the registry of storage backends.
+    pub fn attach_backends(&self, store: backends::BackendStore) {
+        *self.backends.lock().expect("backends mutex") = Some(store);
+    }
+
+    pub fn backends(&self) -> Option<backends::BackendStore> {
+        self.backends.lock().expect("backends mutex").clone()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -181,6 +206,9 @@ async fn build_postgres(
 pub fn build_blob_store(config: &ServerConfig, project_id: &str) -> Result<Arc<dyn BlobBackend>> {
     let bucket = config.volume_bucket(project_id);
     match config.infra.blob.backend.as_str() {
+        "none" => Err(crate::errors::ToolError::invalid_argument(
+            "no storage backend is available for this project; ask an administrator to create one",
+        )),
         "local" => Ok(Arc::new(blob::local::LocalBlobStore::new(&config.infra.blob.dir, &bucket))),
         "minio" | "s3" => Ok(Arc::new(blob::s3::S3BlobStore::new(&config.infra.blob, bucket)?)),
         other => Err(crate::errors::ToolError::invalid_argument(format!(
@@ -291,6 +319,7 @@ pub async fn build_admin_store(
         || config.admin_db_path(),
     )
     .await?;
+    registry.attach_backends(backends::BackendStore::new(db.clone()));
     Ok(Arc::new(admin::RelationalAdminStore::new(db)))
 }
 
@@ -485,7 +514,7 @@ impl StoreManager {
         let relational_meta =
             build_meta_store_concrete(&self.config, &self.relational, project_id).await?;
         let meta: Arc<dyn MetaBackend> = relational_meta.clone();
-        let blob = build_blob_store(&self.config, project_id)?;
+        let blob = backends::legacy::blob_store(&self.config, &self.relational, project_id).await?;
         blob.ensure_bucket().await?;
         let client =
             Arc::new(VolumeClient::new(project_id, meta, blob).with_trash_store(relational_meta));
@@ -507,7 +536,9 @@ impl StoreManager {
         };
         let blob = match client {
             Some(c) => c.blob.clone(),
-            None => build_blob_store(&self.config, project_id)?,
+            None => {
+                backends::legacy::blob_store(&self.config, &self.relational, project_id).await?
+            }
         };
         blob.remove_bucket().await?;
 

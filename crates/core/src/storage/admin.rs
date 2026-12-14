@@ -341,6 +341,28 @@ pub fn schema() -> SchemaSet {
                 ],
                 vec!["run_id"],
             ),
+            // The storage backends and who may use them (SPEC-0138).
+            Table::new(
+                "storage_backend",
+                vec![
+                    Column::required("id", ColumnType::Text),
+                    Column::required("name", ColumnType::Text),
+                    Column::required("kind", ColumnType::Text),
+                    Column::required("config", ColumnType::Text),
+                    Column::new("secret_enc", ColumnType::Blob),
+                    Column::required("created_at", ColumnType::Text),
+                    Column::required("created_by", ColumnType::Text),
+                ],
+                vec!["id"],
+            ),
+            Table::new(
+                "storage_backend_access",
+                vec![
+                    Column::required("backend_id", ColumnType::Text),
+                    Column::required("person", ColumnType::Text),
+                ],
+                vec!["backend_id", "person"],
+            ),
             // Google Drive (SPEC-0137): the encrypted token of a person, the folder linked to a
             // project and what a sync copied. No `volume_id`: they live in the admin database.
             Table::new(
@@ -535,6 +557,14 @@ pub fn schema() -> SchemaSet {
     .column_migration(ColumnMigration {
         table: "project",
         column: "text_model_id",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    // SPEC-0138: the storage backend of the project, null for a project made before the registry.
+    .column_migration(ColumnMigration {
+        table: "project",
+        column: "backend_id",
         ty: ColumnType::Text,
         not_null: false,
         default: "NULL",

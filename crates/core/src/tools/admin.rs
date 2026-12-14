@@ -62,7 +62,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
     reg.add(
         ToolSchema::new(
             "admin.create_project",
-            "Create a project for a designated owner and provision its volume (platform admin only).",
+            "Create a project for a designated owner and provision its volume on a storage backend, given by name or id and optional when only one is available (platform admin only).",
         )
         .req_str(
             "project_id",
@@ -82,6 +82,10 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
         .opt_nullable_int(
             "project_retention_days",
             "Days after soft-delete before a project is purged. Must be > 0 when present; absent disables this axis.",
+        )
+        .opt_str_null(
+            "backend",
+            "Storage backend, by name or id; optional when the caller may use only one.",
         )
         .read_only(false)
         .destructive(false)
@@ -386,6 +390,7 @@ pub(crate) fn register_with(reg: &mut ToolRegistry, git: Option<Arc<GitRepoStore
     super::profile::register(reg);
     super::users::register(reg);
     super::drive::register(reg);
+    super::backends::register(reg);
     super::settings::register(reg);
     super::recalc::register(reg);
 }
@@ -407,14 +412,24 @@ pub(crate) fn record_project_op(
 
 pub(crate) async fn provision_project(
     state: &crate::state::AppState,
+    actor: &str,
     project_id: &str,
     owner: &str,
+    backend: Option<&str>,
 ) -> Result<crate::storage::traits::Project> {
     crate::storage::admin::validate_project_id(project_id)?;
     if owner.trim().is_empty() {
         return Err(ToolError::invalid_argument("owner is required"));
     }
+    // Chosen before anything is written: a refusal leaves no project behind (SPEC-0138 R3).
+    let chosen = crate::tools::backends::choose_backend(state, actor, backend).await?;
     let project = state.admin.create_project(project_id, owner).await?;
+    if let (Some(id), Some(store)) = (&chosen, state.stores.relational().backends())
+        && let Err(e) = store.set_project_backend(project_id, id).await
+    {
+        let _ = state.admin.delete_project(project_id).await;
+        return Err(e);
+    }
     if let Err(e) = state.stores.provision_volume(project_id).await {
         let _ = state.admin.delete_project(project_id).await;
         return Err(e);
@@ -428,11 +443,12 @@ pub(crate) async fn create_own_project(
     state: &crate::state::AppState,
     person: &str,
     project_id: &str,
+    backend: Option<&str>,
 ) -> Result<crate::storage::traits::Project> {
     if !state.is_admin(person) && !state.allow_project_creation().await {
         return Err(ToolError::forbidden("project creation is disabled by the administrator"));
     }
-    let project = provision_project(state, project_id, person).await?;
+    let project = provision_project(state, person, project_id, person, backend).await?;
     record_project_op(state, person, project_id, "project.create", &format!("owner {person}"));
     Ok(project)
 }
@@ -1123,7 +1139,12 @@ mod tests {
         r
     }
 
-    const ALL_ADMIN_TOOLS: [&str; 62] = [
+    const ALL_ADMIN_TOOLS: [&str; 67] = [
+        "admin.create_storage_backend",
+        "admin.list_storage_backends",
+        "admin.update_storage_backend",
+        "admin.delete_storage_backend",
+        "admin.set_storage_backend_access",
         "admin.drive_status",
         "admin.drive_connect",
         "admin.drive_disconnect",
@@ -1191,7 +1212,7 @@ mod tests {
     #[test]
     fn every_admin_tool_is_registered() {
         let r = registry();
-        assert_eq!(r.len(), 62);
+        assert_eq!(r.len(), 67);
         for name in ALL_ADMIN_TOOLS {
             assert!(r.resolve(name).is_some(), "{name} is missing");
         }
@@ -1204,7 +1225,7 @@ mod tests {
         let s = &r.resolve("admin.create_project").unwrap().schema;
         assert_eq!(
             s.description,
-            "Create a project for a designated owner and provision its volume (platform admin only)."
+            "Create a project for a designated owner and provision its volume on a storage backend, given by name or id and optional when only one is available (platform admin only)."
         );
         let expected: Value = serde_json::from_str(
             r#"{"type":"object","properties":{
@@ -1213,7 +1234,8 @@ mod tests {
                  "autopurge_enabled":{"description":"Whether auto-purge is enabled for this project.","type":"boolean","default":false},
                  "use_internal_purge":{"description":"Whether the internal purge driver is used, as opposed to an external one.","type":"boolean","default":false},
                  "file_retention_days":{"description":"Days of inactivity before a file is purged. Must be > 0 when present; absent disables this axis.","type":"integer","default":null},
-                 "project_retention_days":{"description":"Days after soft-delete before a project is purged. Must be > 0 when present; absent disables this axis.","type":"integer","default":null}},
+                 "project_retention_days":{"description":"Days after soft-delete before a project is purged. Must be > 0 when present; absent disables this axis.","type":"integer","default":null},
+                 "backend":{"description":"Storage backend, by name or id; optional when the caller may use only one.","type":"string","default":null}},
                "required":["project_id","owner"]}"#,
         )
         .unwrap();

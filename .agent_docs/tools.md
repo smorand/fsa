@@ -1,4 +1,4 @@
-# Tool reference (171 tools)
+# Tool reference (176 tools)
 
 Facts below come from `TOOL_CONTRACT.txt` (captured from the running reference
 server) and the `tools/` modules. Parameters are listed as
@@ -625,6 +625,11 @@ BL-0153 (no total across cross reference streams).
 | `admin.set_require_mfa` | set `auth.require_mfa`, applied at next start | `require_mfa` | `{require_mfa, restart_required}` | !D,!RO,I,!OW | platform admin |
 | `admin.list_access_tokens` | list personal access tokens (optional owner filter), never raw tokens | `owner:str=null` | `{tokens}` | RO,I,!OW | platform admin |
 | `admin.revoke_access_token` | revoke a personal access token immediately | `token_id` | token view | D,!RO,I,!OW | platform admin; `No such personal access token.` |
+| `admin.create_storage_backend` | create a storage backend (local or s3), tested with a throwaway object, with its access list | `name`, `kind`, `dir=""`, `endpoint=""`, `region=""`, `bucket_prefix=""`, `access_key=""`, `secret_key=""`, `access=""` | backend view | !D,!RO,!I,OW | platform admin |
+| `admin.list_storage_backends` | the backends the caller may use; admins also see settings, secret state, access and project count | none | `{backends}` | RO,I,!OW | any signed in person |
+| `admin.update_storage_backend` | rename or change a backend, blank keeps the stored value, tested again | `backend`, `name=""`, `dir=""`, `endpoint=""`, `region=""`, `bucket_prefix=""`, `access_key=""`, `secret_key=""` | backend view | !D,!RO,I,OW | platform admin |
+| `admin.delete_storage_backend` | delete a backend, refused while a project uses it | `backend` | `{deleted}` | D,!RO,I,OW | platform admin |
+| `admin.set_storage_backend_access` | replace the access list (emails, `*` for everyone) | `backend`, `access` | `{id, name, access}` | !D,!RO,I,!OW | platform admin |
 | `admin.drive_status` | Google Drive state of the caller: connection, owned projects, links, last sync | none | `{enabled, connected, email, redirect_uri, projects}` | RO,I,OW | any signed in person; `Google Drive is not enabled` |
 | `admin.drive_connect` | start connecting a Google account: returns the consent URL to open in a browser | none | `{url, expires_in_seconds, redirect_uri}` | !D,!RO,!I,OW | any signed in person; needs `server.public_base_url` |
 | `admin.drive_disconnect` | delete the stored Google token, the person's links wait for a new connection | none | `{disconnected}` | D,!RO,I,!OW | any signed in person |

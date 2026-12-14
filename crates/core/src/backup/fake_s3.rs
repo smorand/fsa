@@ -113,6 +113,8 @@ async fn handle(
         return ([("content-type", "application/xml")], xml).into_response();
     }
     match method {
+        // Creating a bucket stores nothing: a real store does not list the bucket as an object.
+        Method::PUT if !path.contains('/') || path.ends_with('/') => StatusCode::OK.into_response(),
         Method::PUT => {
             let refused = objects.refuse_put.lock().unwrap().clone();
             if refused.is_some_and(|r| path.contains(&r)) {

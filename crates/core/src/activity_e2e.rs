@@ -660,7 +660,7 @@ mod ops_table {
         ok(s().admin_undelete_project(args(json!({"project_id": P}))).await);
         fx.one("admin.undelete_project", "project.undelete", P, "/", "").await;
         // The shared engine functions the REST plane and the screens call log too.
-        crate::tools::admin::create_own_project(&fx.state, ADA, "gamma").await.unwrap();
+        crate::tools::admin::create_own_project(&fx.state, ADA, "gamma", None).await.unwrap();
         fx.one("create_own_project", "project.create", "gamma", "/", ADA).await;
         crate::tools::admin::transfer_owner_for(&fx.state, ADA, "gamma", BOB).await.unwrap();
         fx.one("transfer_owner_for", "project.owner_transfer", "gamma", "/", BOB).await;

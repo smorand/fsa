@@ -254,6 +254,24 @@ pub(crate) async fn build_with_install(
         runs.fail_interrupted().await.map_err(|e| anyhow::anyhow!(e.message))?;
     }
 
+    // SPEC-0138 R5: an install made before the registry keeps its projects on a backend called
+    // `default`, built once from `infra.blob`.
+    if let Some(backends) = state.stores.relational().backends() {
+        let moved = crate::storage::backends::legacy::migrate_legacy(
+            &state.config,
+            &backends,
+            state.stores.relational().master_key(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e.message))?;
+        if moved.projects > 0 {
+            tracing::info!(
+                projects = moved.projects,
+                "projects attached to the default storage backend"
+            );
+        }
+    }
+
     // The conversion host first, then the recovery: a recovered job that is due
     // at once finds its host (SPEC-0113 AUTO-035). A failure stops the boot.
     crate::search::derived::conversion::attach(&state);
@@ -280,6 +298,7 @@ pub(crate) async fn build_with_install(
         .merge(crate::app_shell::assets::router())
         .merge(crate::deleted_projects_screen::router(state.clone()))
         .merge(crate::drive_screen::router(state.clone()))
+        .merge(crate::storage_screen::router(state.clone()))
         .merge(crate::models_screen::router(state.clone()))
         .merge(crate::settings_screen::router(state.clone()))
         .merge(crate::file_metadata_screen::router(state.clone()))

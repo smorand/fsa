@@ -138,6 +138,7 @@ impl Fixture {
             use_internal_purge: false,
             file_retention_days: None,
             project_retention_days: None,
+            backend: None,
         };
         ok_json(self.server(ADA).admin_create_project(Parameters(args)).await);
     }

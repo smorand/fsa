@@ -59,6 +59,7 @@ pub mod settings;
 pub mod settings_screen;
 pub mod state;
 pub mod storage;
+pub mod storage_screen;
 pub mod token_screen;
 pub mod tools;
 pub mod trash_screen;

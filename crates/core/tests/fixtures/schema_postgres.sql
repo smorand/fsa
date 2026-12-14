@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS "mfa_proof" ("proof_hash" TEXT NOT NULL, "email_key" 
 
 CREATE TABLE IF NOT EXISTS "backup_run" ("run_id" TEXT NOT NULL, "trigger_kind" TEXT NOT NULL, "state" TEXT NOT NULL, "started_at" TEXT NOT NULL, "ended_at" TEXT, "size" BIGINT NOT NULL, "row_count" BIGINT NOT NULL, "files_sent" BIGINT NOT NULL, "error" TEXT, PRIMARY KEY ("run_id"))
 
+CREATE TABLE IF NOT EXISTS "storage_backend" ("id" TEXT NOT NULL, "name" TEXT NOT NULL, "kind" TEXT NOT NULL, "config" TEXT NOT NULL, "secret_enc" BYTEA, "created_at" TEXT NOT NULL, "created_by" TEXT NOT NULL, PRIMARY KEY ("id"))
+
+CREATE TABLE IF NOT EXISTS "storage_backend_access" ("backend_id" TEXT NOT NULL, "person" TEXT NOT NULL, PRIMARY KEY ("backend_id", "person"))
+
 CREATE TABLE IF NOT EXISTS "drive_account" ("person" TEXT NOT NULL, "email" TEXT NOT NULL, "secret_enc" BYTEA NOT NULL, "connected_at" TEXT NOT NULL, PRIMARY KEY ("person"))
 
 CREATE TABLE IF NOT EXISTS "drive_link" ("project_id" TEXT NOT NULL, "folder_id" TEXT NOT NULL, "folder_name" TEXT NOT NULL, "target_dir" TEXT NOT NULL, "owner" TEXT NOT NULL, "state" TEXT NOT NULL, "last_at" TEXT, "last_status" TEXT, "last_summary" TEXT, "last_error" TEXT, PRIMARY KEY ("project_id"))

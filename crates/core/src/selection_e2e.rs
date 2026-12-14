@@ -30,7 +30,7 @@ async fn env(search: bool) -> Env {
     let (app, state, dir) = setup(search).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let bob = sign_in_cookie(&state, "bob@x.io", false).await;
-    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    crate::tools::admin::create_own_project(&state, "ann@x.io", "docs", None).await.unwrap();
     Env { app, state, ann, bob, _dir: dir }
 }
 

@@ -53,6 +53,9 @@ struct HomeQuery {
 struct CreateProjectForm {
     #[serde(default)]
     project_id: String,
+    /// Storage backend name or id (SPEC-0138); empty when the person may use only one.
+    #[serde(default)]
+    backend: String,
     /// Search and indexing mode: none, bm25, rag or both.
     #[serde(default)]
     index_mode: String,
@@ -370,10 +373,58 @@ async fn new_project_form(app: &AppState, person: &str, is_admin: bool, csrf: &s
     } else {
         "<p class=\"muted\">The project uses the platform default converter. A platform administrator can give it its own.</p>".to_string()
     };
-    let general = labelled(
-        "Project name",
-        "Lowercase letters, digits and hyphens. It cannot be changed later.",
-        "<input class=\"input\" type=\"text\" name=\"project_id\" required maxlength=\"64\" placeholder=\"medical-1\">",
+    let backends: Vec<(String, String)> = crate::tools::backends::list_backends(app, person)
+        .await
+        .ok()
+        .and_then(|v| v["backends"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|b| {
+            (
+                b["id"].as_str().unwrap_or_default().to_string(),
+                format!(
+                    "{} ({})",
+                    b["name"].as_str().unwrap_or_default(),
+                    b["kind"].as_str().unwrap_or_default()
+                ),
+            )
+        })
+        .collect();
+    let backend = if backends.is_empty() {
+        "<p class=\"muted\">No storage backend is available to you. A platform administrator creates one in Storage and gives you access.</p>".to_string()
+    } else {
+        let only = backends.len() == 1;
+        let options: String = backends
+            .iter()
+            .map(|(id, label)| {
+                let sel = if only { " selected" } else { "" };
+                format!(
+                    "<option value=\"{}\"{sel}>{}</option>",
+                    escape_html(id),
+                    escape_html(label)
+                )
+            })
+            .collect();
+        let blank = if only {
+            ""
+        } else {
+            "<option value=\"\" selected disabled>Choose a backend</option>"
+        };
+        labelled(
+            "Storage",
+            "Where the files of the project are kept. It cannot be changed later.",
+            &format!(
+                "<select class=\"select\" name=\"backend\" required>{blank}{options}</select>"
+            ),
+        )
+    };
+    let general = format!(
+        "{}{backend}",
+        labelled(
+            "Project name",
+            "Lowercase letters, digits and hyphens. It cannot be changed later.",
+            "<input class=\"input\" type=\"text\" name=\"project_id\" required maxlength=\"64\" placeholder=\"medical-1\">",
+        )
     );
     let indexing = format!(
         "{}{}{}",
@@ -593,7 +644,7 @@ async fn create_project(
         return resp;
     }
     let id = f.project_id.trim();
-    match admin::create_own_project(&s.app, &person, id).await {
+    match admin::create_own_project(&s.app, &person, id, Some(f.backend.as_str())).await {
         Ok(p) => {
             let warnings = apply_creation_options(&s.app, &person, &p.id, &f).await;
             if warnings.is_empty() {

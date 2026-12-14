@@ -38,17 +38,17 @@ async fn e2e_0123_it001_create_own_project_and_live_setting_toggle() {
     assert!(state.allow_project_creation().await);
 
     // Non admin creates a project and becomes its owner, volume provisioned.
-    let p = admin::create_own_project(&state, "ann@x.io", "my-proj").await.unwrap();
+    let p = admin::create_own_project(&state, "ann@x.io", "my-proj", None).await.unwrap();
     assert_eq!(p.id, "my-proj");
     assert_eq!(p.owner, "ann@x.io");
     assert!(state.authorize("my-proj", "ann@x.io").await.is_ok());
 
     // Duplicate and invalid ids refused.
     assert_eq!(
-        admin::create_own_project(&state, "ann@x.io", "my-proj").await.unwrap_err().code,
+        admin::create_own_project(&state, "ann@x.io", "my-proj", None).await.unwrap_err().code,
         code::PROJECT_EXISTS
     );
-    assert!(admin::create_own_project(&state, "ann@x.io", "../bad").await.is_err());
+    assert!(admin::create_own_project(&state, "ann@x.io", "../bad", None).await.is_err());
 
     // Admin disables self service creation live in DB.
     crate::tools::settings::set_setting(
@@ -61,18 +61,18 @@ async fn e2e_0123_it001_create_own_project_and_live_setting_toggle() {
     .unwrap();
     assert!(!state.allow_project_creation().await);
     assert_eq!(
-        admin::create_own_project(&state, "ann@x.io", "second").await.unwrap_err().code,
+        admin::create_own_project(&state, "ann@x.io", "second", None).await.unwrap_err().code,
         code::FORBIDDEN
     );
     // Platform admin can still create projects.
-    let p_adm = admin::create_own_project(&state, "root@x.io", "adm-proj").await.unwrap();
+    let p_adm = admin::create_own_project(&state, "root@x.io", "adm-proj", None).await.unwrap();
     assert_eq!(p_adm.owner, "root@x.io");
 }
 
 #[tokio::test]
 async fn e2e_0123_it002_transfer_ownership_and_owner_protection() {
     let (_app, state, _dir) = test_app(&["root@x.io"]).await;
-    admin::create_own_project(&state, "ann@x.io", "team").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "team", None).await.unwrap();
     admin::add_member_for(&state, "ann@x.io", "team", "bob@x.io").await.unwrap();
 
     // Removing the owner is refused before transfer.
@@ -108,7 +108,7 @@ async fn e2e_0123_it002_transfer_ownership_and_owner_protection() {
 #[tokio::test]
 async fn e2e_0123_it003_admin_manages_project_without_file_access() {
     let (_app, state, _dir) = test_app(&["root@x.io"]).await;
-    admin::create_own_project(&state, "ann@x.io", "secret").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "secret", None).await.unwrap();
 
     // Platform admin is not a member: file access is still refused.
     assert_eq!(state.authorize("secret", "root@x.io").await.unwrap_err().code, code::FORBIDDEN);
@@ -255,7 +255,7 @@ async fn e2e_0123_e2e002_project_page_members_transfer_quota_and_delete() {
     let (app, state, _dir) = test_app(&["root@x.io"]).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let bob = sign_in_cookie(&state, "bob@x.io", false).await;
-    admin::create_own_project(&state, "ann@x.io", "alpha").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "alpha", None).await.unwrap();
 
     // Non member bob gets 403.
     let (st, _, _) =
@@ -343,7 +343,7 @@ async fn e2e_0123_e2e003_allow_project_creation_toggle_and_admin_scope() {
     let (app, state, _dir) = test_app(&["root@x.io"]).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
     let adm = sign_in_cookie(&state, "adm@x.io", true).await;
-    admin::create_own_project(&state, "ann@x.io", "ann-proj").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "ann-proj", None).await.unwrap();
 
     // Admin sees ann-proj in scope=all and can open its project page, but /api/fs refuses file read.
     let (st, _, body) =
@@ -388,7 +388,7 @@ async fn e2e_0123_e2e004_soft_deleted_project_page_shows_restore_notice() {
 
     let (app, state, _dir) = test_app(&["root@x.io"]).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
-    admin::create_own_project(&state, "ann@x.io", "oldproj").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "oldproj", None).await.unwrap();
     state.admin.soft_delete_project("oldproj").await.unwrap();
 
     let (st, _, body) =
@@ -419,7 +419,7 @@ async fn e2e_0123_e2e005_project_settings_search_mode_profile_and_purge() {
     let (app, state) = crate::app::build_with_state(c).await.unwrap();
 
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
-    admin::create_own_project(&state, "ann@x.io", "medical-1").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "medical-1", None).await.unwrap();
 
     let (st, _, body) =
         send_req(&app, Method::GET, "/app/projects/medical-1", &[("Cookie", &ann), HTML], "").await;
@@ -477,7 +477,7 @@ async fn e2e_0126_e2e001_the_trash_folder_is_reserved_and_has_its_own_calls() {
 
     let (app, state, _dir) = test_app(&["root@x.io"]).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
-    admin::create_own_project(&state, "ann@x.io", "docs").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "docs", None).await.unwrap();
     let vol = state.stores.client("docs").await.unwrap();
     vol.write_bytes_atomic("/keep.txt", b"kept").await.unwrap();
     vol.write_bytes_atomic("/gone.txt", b"gone").await.unwrap();
@@ -647,7 +647,7 @@ async fn e2e_0128_e2e005_the_indexing_profile_is_on_the_overview_tab() {
     use axum::http::Method;
     let (app, state, _dir) = test_app(&["root@x.io"]).await;
     let ann = sign_in_cookie(&state, "ann@x.io", false).await;
-    admin::create_own_project(&state, "ann@x.io", "doc-1").await.unwrap();
+    admin::create_own_project(&state, "ann@x.io", "doc-1", None).await.unwrap();
     let (_, _, body) =
         send_req(&app, Method::GET, "/app/projects/doc-1", &[("Cookie", &ann), HTML], "").await;
     let ov = body.find("id=\"pt-overview\"").expect("overview panel");
