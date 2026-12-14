@@ -285,8 +285,5 @@ choices and the latest 20 converter changes.
 
 ## Google Drive routes (SPEC-0137)
 `GET /api/drive` (state of the caller: connected, her owned projects with their link), `PUT /api/drive/links/{project}` body `{folder, target_dir}`, `DELETE /api/drive/links/{project}`, `POST /api/drive/links/{project}/sync` (202, runs in the background, 409 when one is running), `DELETE /api/drive/account`. A cookie request that changes state needs a same site `Origin`; bearer and token requests are exempt. Browser: `/app/drive`, `/app/drive/connect`, `/app/drive/callback`, four form posts with the single use `csrf_token`.
-<<<<<<< HEAD
 
 The same operations are the six `admin.drive_*` MCP tools (`tools/drive.rs`). A connection begun by `admin.drive_connect` may finish in a browser with no session of this server (the one use `state` is the proof); one begun in the browser needs that browser's session.
-=======
->>>>>>> feat/SPEC-0137-google-drive

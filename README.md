@@ -1148,8 +1148,4 @@ Setup, once, as platform admin:
 1. In Google Cloud Console enable the Drive API and create an OAuth client of type Web application. Register the redirect URL shown on the `/app/drive` screen (`<server.public_base_url>/app/drive/callback`). The scope is `drive.readonly`; in test mode the people who connect must be listed as test users.
 2. Settings, section Google Drive: client id, client secret (write only), automatic sync interval (0 = manual), largest file. Enable it and restart.
 
-<<<<<<< HEAD
 Use, as any person: open Google Drive in the person menu, connect your Google account (the refresh token is stored encrypted under the key file), then on a project you own paste the folder URL and press Link, then Sync now. API: `GET /api/drive`, `PUT|DELETE /api/drive/links/{project}`, `POST /api/drive/links/{project}/sync`, `DELETE /api/drive/account`. MCP: `admin.drive_status`, `admin.drive_connect` (returns the Google URL to open in any browser, no session needed to finish), `admin.drive_disconnect`, `admin.drive_link`, `admin.drive_unlink`, `admin.drive_sync`; needs `server.public_base_url`. The accounts, links and copy records are part of the backup.
-=======
-Use, as any person: open Google Drive in the person menu, connect your Google account (the refresh token is stored encrypted under the key file), then on a project you own paste the folder URL and press Link, then Sync now. API: `GET /api/drive`, `PUT|DELETE /api/drive/links/{project}`, `POST /api/drive/links/{project}/sync`, `DELETE /api/drive/account`. No MCP tool. The accounts, links and copy records are part of the backup.
->>>>>>> feat/SPEC-0137-google-drive

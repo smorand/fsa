@@ -7,11 +7,7 @@ use super::service;
 #[tokio::test]
 async fn e2e_0137_r2_001_the_connect_url_carries_what_google_needs() {
     let dk = Dk::new().await;
-<<<<<<< HEAD
     let url = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap();
-=======
-    let url = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap();
->>>>>>> feat/SPEC-0137-google-drive
     let u = url::Url::parse(&url).unwrap();
     let q: std::collections::HashMap<_, _> = u.query_pairs().into_owned().collect();
     assert_eq!(q["client_id"], "client-id-1");
@@ -43,24 +39,16 @@ async fn e2e_0137_r2_002_a_connection_stores_the_account_and_encrypts_the_token(
 #[tokio::test]
 async fn e2e_0137_r2_003_a_state_cannot_be_used_twice() {
     let dk = Dk::new().await;
-<<<<<<< HEAD
     let url = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap();
     let st = Dk::state_of(&url);
     service::finish_connect(&dk.state, Some(OWNER), GOOD_CODE, &st, REDIRECT).await.unwrap();
     let again = service::finish_connect(&dk.state, Some(OWNER), GOOD_CODE, &st, REDIRECT).await;
-=======
-    let url = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap();
-    let st = Dk::state_of(&url);
-    service::finish_connect(&dk.state, OWNER, GOOD_CODE, &st, REDIRECT).await.unwrap();
-    let again = service::finish_connect(&dk.state, OWNER, GOOD_CODE, &st, REDIRECT).await;
->>>>>>> feat/SPEC-0137-google-drive
     assert_eq!(again.unwrap_err().code, "ERR_FORBIDDEN");
 }
 
 #[tokio::test]
 async fn e2e_0137_r2_004_a_state_of_another_person_or_an_unknown_one_is_refused() {
     let dk = Dk::new().await;
-<<<<<<< HEAD
     let url = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap();
     let st = Dk::state_of(&url);
     let other =
@@ -69,14 +57,6 @@ async fn e2e_0137_r2_004_a_state_of_another_person_or_an_unknown_one_is_refused(
     assert_eq!(other.unwrap_err().code, "ERR_FORBIDDEN");
     let unknown =
         service::finish_connect(&dk.state, Some(OWNER), GOOD_CODE, "nope", REDIRECT).await;
-=======
-    let url = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap();
-    let st = Dk::state_of(&url);
-    let other =
-        service::finish_connect(&dk.state, "mallory@example.com", GOOD_CODE, &st, REDIRECT).await;
-    assert_eq!(other.unwrap_err().code, "ERR_FORBIDDEN");
-    let unknown = service::finish_connect(&dk.state, OWNER, GOOD_CODE, "nope", REDIRECT).await;
->>>>>>> feat/SPEC-0137-google-drive
     assert_eq!(unknown.unwrap_err().code, "ERR_FORBIDDEN");
     assert!(dk.store().account(OWNER).await.unwrap().is_none());
     assert_eq!(dk.google.calls("token:"), 0, "Google is not even asked");
@@ -85,11 +65,7 @@ async fn e2e_0137_r2_004_a_state_of_another_person_or_an_unknown_one_is_refused(
 #[tokio::test]
 async fn e2e_0137_r2_005_a_disabled_drive_connects_nobody() {
     let dk = Dk::with(|c| c.drive.enabled = false).await;
-<<<<<<< HEAD
     let e = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap_err();
-=======
-    let e = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap_err();
->>>>>>> feat/SPEC-0137-google-drive
     assert_eq!(e.code, "ERR_NOT_SUPPORTED");
     assert!(service::disconnect(&dk.state, OWNER).await.is_err());
 }
@@ -98,18 +74,11 @@ async fn e2e_0137_r2_005_a_disabled_drive_connects_nobody() {
 async fn e2e_0137_r2_006_no_refresh_token_means_no_account() {
     let dk = Dk::new().await;
     dk.google.g.lock().unwrap().no_refresh = true;
-<<<<<<< HEAD
     let url = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap();
     let e =
         service::finish_connect(&dk.state, Some(OWNER), GOOD_CODE, &Dk::state_of(&url), REDIRECT)
             .await
             .unwrap_err();
-=======
-    let url = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap();
-    let e = service::finish_connect(&dk.state, OWNER, GOOD_CODE, &Dk::state_of(&url), REDIRECT)
-        .await
-        .unwrap_err();
->>>>>>> feat/SPEC-0137-google-drive
     assert!(e.message.contains("refresh token"), "{}", e.message);
     assert!(dk.store().account(OWNER).await.unwrap().is_none());
 }
@@ -117,18 +86,11 @@ async fn e2e_0137_r2_006_no_refresh_token_means_no_account() {
 #[tokio::test]
 async fn e2e_0137_r2_007_a_code_google_refuses_stores_nothing() {
     let dk = Dk::new().await;
-<<<<<<< HEAD
     let url = service::begin_connect(&dk.state, OWNER, REDIRECT, false).unwrap();
     let e =
         service::finish_connect(&dk.state, Some(OWNER), "bad-code", &Dk::state_of(&url), REDIRECT)
             .await
             .unwrap_err();
-=======
-    let url = service::begin_connect(&dk.state, OWNER, REDIRECT).unwrap();
-    let e = service::finish_connect(&dk.state, OWNER, "bad-code", &Dk::state_of(&url), REDIRECT)
-        .await
-        .unwrap_err();
->>>>>>> feat/SPEC-0137-google-drive
     assert!(!e.message.contains("bad-code") && !e.message.contains(REFRESH), "{}", e.message);
     assert!(dk.store().account(OWNER).await.unwrap().is_none());
 }

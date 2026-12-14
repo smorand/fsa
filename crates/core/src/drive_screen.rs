@@ -69,15 +69,11 @@ fn see_other(to: &str) -> Response {
 }
 
 /// The facts both the page and `GET /api/drive` show.
-<<<<<<< HEAD
 pub(crate) async fn status(
     app: &AppState,
     person: &str,
     redirect: Option<String>,
 ) -> Result<Value> {
-=======
-async fn status(app: &AppState, person: &str, headers: &HeaderMap) -> Result<Value> {
->>>>>>> feat/SPEC-0137-google-drive
     let store = service::store(app)?;
     let account = store.account(person).await?;
     let mut links = Vec::new();
@@ -100,11 +96,7 @@ async fn status(app: &AppState, person: &str, headers: &HeaderMap) -> Result<Val
         "enabled": app.config.drive.enabled,
         "connected": account.is_some(),
         "email": account.map(|a| a.email),
-<<<<<<< HEAD
         "redirect_uri": redirect,
-=======
-        "redirect_uri": redirect_uri(app, headers),
->>>>>>> feat/SPEC-0137-google-drive
         "projects": links,
     }))
 }
@@ -130,11 +122,7 @@ async fn api_status(State(s): State<S>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(r) => return r,
     };
-<<<<<<< HEAD
     match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
-=======
-    match status(&s.app, &person, &headers).await {
->>>>>>> feat/SPEC-0137-google-drive
         Ok(v) => Json(v).into_response(),
         Err(e) => json_error(&e),
     }
@@ -208,11 +196,7 @@ async fn show(State(s): State<S>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(e) => return json_error(&e),
     };
-<<<<<<< HEAD
     match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
-=======
-    match status(&s.app, &person, &headers).await {
->>>>>>> feat/SPEC-0137-google-drive
         Ok(v) => {
             let csrf = s.csrf.issue(&person);
             let viewer = Viewer::load(&s.app, &person).await;
@@ -233,11 +217,7 @@ async fn connect(State(s): State<S>, headers: HeaderMap) -> Response {
         );
         return app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await;
     };
-<<<<<<< HEAD
     match service::begin_connect(&s.app, &person, &uri, false) {
-=======
-    match service::begin_connect(&s.app, &person, &uri) {
->>>>>>> feat/SPEC-0137-google-drive
         Ok(url) => see_other(&url),
         Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
     }
@@ -254,32 +234,20 @@ struct Back {
 }
 
 async fn callback(State(s): State<S>, headers: HeaderMap, Query(q): Query<Back>) -> Response {
-<<<<<<< HEAD
     // A connection begun from a tool may come back in a browser with no session here.
     let session = resolve_person(&s.app.identity, &headers).ok().map(|(p, _)| p);
-=======
-    let (person, _) = match resolve_person(&s.app.identity, &headers) {
-        Ok(p) => p,
-        Err(e) => return json_error(&e),
-    };
->>>>>>> feat/SPEC-0137-google-drive
     let result = if !q.error.is_empty() {
         Err(ToolError::invalid_argument("Google did not grant access to Drive"))
     } else {
         match redirect_uri(&s.app, &headers) {
             Some(uri) => {
-<<<<<<< HEAD
                 service::finish_connect(&s.app, session.as_deref(), &q.code, &q.state, &uri)
                     .await
                     .map(|_| ())
-=======
-                service::finish_connect(&s.app, &person, &q.code, &q.state, &uri).await.map(|_| ())
->>>>>>> feat/SPEC-0137-google-drive
             }
             None => Err(ToolError::invalid_argument("unknown redirect address")),
         }
     };
-<<<<<<< HEAD
     match (result, session) {
         (Ok(()), Some(_)) => see_other("/app/drive"),
         (Ok(()), None) => app_shell::html(
@@ -292,11 +260,6 @@ async fn callback(State(s): State<S>, headers: HeaderMap, Query(q): Query<Back>)
         ),
         (Err(e), Some(person)) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
         (Err(e), None) => json_error(&e),
-=======
-    match result {
-        Ok(()) => see_other("/app/drive"),
-        Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Drive, &e).await,
->>>>>>> feat/SPEC-0137-google-drive
     }
 }
 

@@ -76,15 +76,9 @@ impl Dk {
     }
 
     pub async fn connect(&self, person: &str) {
-<<<<<<< HEAD
         let url = service::begin_connect(&self.state, person, REDIRECT, false).unwrap();
         let st = Self::state_of(&url);
         service::finish_connect(&self.state, Some(person), GOOD_CODE, &st, REDIRECT).await.unwrap();
-=======
-        let url = service::begin_connect(&self.state, person, REDIRECT).unwrap();
-        let st = Self::state_of(&url);
-        service::finish_connect(&self.state, person, GOOD_CODE, &st, REDIRECT).await.unwrap();
->>>>>>> feat/SPEC-0137-google-drive
     }
 
     /// Connected, and `proj` linked to `root-folder` under `/drive`.
