@@ -257,3 +257,60 @@ async fn e2e_0138_r6_008_the_new_project_form_offers_only_the_backends_of_the_pe
     assert!(html.contains("for-ann (local)") && html.contains("for-all (local)"));
     assert!(!html.contains("hidden (local)"));
 }
+
+#[tokio::test]
+async fn e2e_0138_r6_009_every_form_is_in_a_modal_and_shows_only_the_fields_of_its_kind() {
+    let bx = Bx::new().await;
+    bx.make_local("disk", &["*"]).await;
+    let r = crate::storage_screen::router(bx.state.clone());
+    let (_, html, _) = call(&r, &bx, ADMIN, Via::Cookie, "GET", "/app/storage", &[], None).await;
+    // The way in is a button; the form behind it is a modal.
+    assert!(html.contains("data-open=\"storage-new\""), "a New backend button");
+    for id in ["storage-new", "storage-access-", "storage-edit-"] {
+        assert!(html.contains(&format!("id=\"{id}")), "a modal {id}");
+    }
+    let before_first_modal = &html[..html.find("class=\"overlay\"").unwrap()];
+    assert!(
+        !before_first_modal.contains("/app/storage/create"),
+        "no create form on the page itself"
+    );
+    assert!(!before_first_modal.contains("/app/storage/update"));
+    // The create modal: one block of fields per kind, only the first one visible.
+    let create = &html[html.find("id=\"storage-new\"").unwrap()..];
+    let create =
+        &create[..create.find("id=\"storage-").map(|_| create.len()).unwrap_or(create.len())];
+    assert!(
+        create.contains("data-kind-fields=\"local\">")
+            && create.contains("data-kind-fields=\"s3\" hidden>")
+            && create.contains("data-kind-fields=\"gdrive\" hidden>")
+    );
+    let gdrive = &create[create.find("data-kind-fields=\"gdrive\"").unwrap()..];
+    let gdrive = &gdrive[..gdrive.find("</div>").unwrap()];
+    assert!(
+        !gdrive.contains("S3") && !gdrive.contains("endpoint") && !gdrive.contains("Access key"),
+        "{gdrive}"
+    );
+    // The edit modal of a local backend has no S3 or Drive field at all.
+    let edit = &html[html.find("id=\"storage-edit-").unwrap()..];
+    let edit = &edit[..edit.find("id=\"storage-access-").unwrap_or(edit.len())];
+    assert!(
+        edit.contains("name=\"dir\"")
+            && !edit.contains("name=\"endpoint\"")
+            && !edit.contains("S3"),
+        "{edit}"
+    );
+}
+
+#[tokio::test]
+async fn e2e_0138_r6_010_the_script_that_switches_the_fields_is_served_and_has_no_inline_twin() {
+    let bx = Bx::new().await;
+    let r = crate::storage_screen::router(bx.state.clone());
+    let (_, html, _) = call(&r, &bx, ADMIN, Via::Cookie, "GET", "/app/storage", &[], None).await;
+    assert!(html.contains("/app/assets/js/storage.js"));
+    assert!(!html.contains("<script>") && !html.contains("onchange="));
+    let js = include_str!("../../../web/assets/js/storage.js");
+    assert!(
+        js.contains("data-kind-fields") && js.contains("disabled"),
+        "hides and disables the other kinds"
+    );
+}

@@ -353,47 +353,118 @@ fn input(name: &str, placeholder: &str, kind: &str) -> String {
     )
 }
 
-/// The fields of a kind, shared by the create and the edit forms.
-fn settings_fields(secret_hint: &str) -> String {
-    format!(
-        "{}{}{}{}{}{}",
-        field(
+/// The fields one kind needs; `secret_hint` words what an empty secret does.
+fn kind_fields(kind: &str, secret_hint: &str) -> String {
+    match kind {
+        "local" => field(
             "Local folder",
-            "Local kind: the folder that holds the files of the projects.",
-            input("dir", "/data/blobs", "text")
+            "The folder that holds the files of the projects.",
+            input("dir", "/data/blobs", "text"),
         ),
-        field(
-            "S3 endpoint",
-            "S3 kind (MinIO included): the http or https address of the store.",
-            input("endpoint", "https://s3.example.org", "text")
+        "s3" => format!(
+            "{}{}{}{}",
+            field(
+                "S3 endpoint",
+                "The http or https address of the store (MinIO included).",
+                input("endpoint", "https://s3.example.org", "text")
+            ),
+            field("S3 region", "Empty means us-east-1.", input("region", "us-east-1", "text")),
+            field("Access key", secret_hint, input("access_key", "", "password")),
+            field("Secret key", secret_hint, input("secret_key", "", "password")),
         ),
-        field("S3 region", "S3 kind: empty means us-east-1.", input("region", "us-east-1", "text")),
-        field(
-            "Bucket prefix",
-            "Added before the project id to name its bucket. Empty keeps the current one, or the default prefix for a new backend.",
-            input("bucket_prefix", "default prefix", "text")
-        ),
-        field("Access key", secret_hint, input("access_key", "", "password")),
-        field("Secret key", secret_hint, input("secret_key", "", "password")),
+        _ => "<p class=\"muted\">You will sign in to Google when you press Create. fsa keeps its files in a folder \
+              named fsa blobs and sees nothing else in your Drive.</p>"
+            .to_string(),
+    }
+}
+
+fn bucket_prefix_field() -> String {
+    field(
+        "Bucket prefix",
+        "Added before the project id to name its bucket or folder. Empty keeps the current one, or the default prefix for a new backend.",
+        input("bucket_prefix", "default prefix", "text"),
     )
+}
+
+/// The modal that makes a backend: the fields of the chosen kind only, the others hidden by
+/// `storage.js` (and left out of the post).
+fn create_modal(tok: &str) -> String {
+    let kinds = [("local", "Local folder"), ("s3", "S3 or MinIO"), ("gdrive", "Google Drive")];
+    let options: String =
+        kinds.iter().map(|(v, l)| format!("<option value=\"{v}\">{l}</option>")).collect();
+    let blocks: String = kinds
+        .iter()
+        .map(|(v, _)| {
+            let hidden = if *v == "local" { "" } else { " hidden" };
+            format!(
+                "<div data-kind-fields=\"{v}\"{hidden}>{}</div>",
+                kind_fields(v, "Write only, stored encrypted.")
+            )
+        })
+        .collect();
+    let body = format!(
+        "<p class=\"small\">A backend is a place where the files of projects are kept. It is tested before it is saved.</p>\
+         <form method=\"post\" action=\"/app/storage/create\">{tok}{}\
+         <div class=\"field\"><label>Kind</label><select class=\"select\" name=\"kind\" data-kind-select>{options}</select>\
+         <span class=\"muted\">Local folder, S3 or MinIO, or a Google Drive you sign in to.</span></div>{blocks}{}{}\
+         <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+         <button class=\"btn\" type=\"submit\" data-tip=\"Test the backend, then save it\">Create</button></div></form>",
+        field(
+            "Name",
+            "Shown when a project is created. Unique, case does not matter.",
+            input("name", "main", "text")
+        ),
+        bucket_prefix_field(),
+        field(
+            "Who may use it",
+            "People emails separated by commas, or * for everyone. Empty: only platform admins.",
+            input("access", "*", "text")
+        ),
+    );
+    app_shell::modal_box("storage-new", "New storage backend", &body)
+}
+
+fn edit_modal(tok: &str, id: &str, name: &str, kind: &str) -> String {
+    let body = format!(
+        "<form method=\"post\" action=\"/app/storage/update\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">{}{}{}\
+         <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+         <button class=\"btn\" type=\"submit\" data-tip=\"Save and test the backend\">Save</button></div></form>",
+        field("Name", "Leave empty to keep it.", input("name", "", "text")),
+        kind_fields(kind, "Leave empty to keep the stored value. Never shown."),
+        if kind == "gdrive" { String::new() } else { bucket_prefix_field() },
+    );
+    app_shell::modal_box(&format!("storage-edit-{id}"), &format!("Edit {name}"), &body)
+}
+
+fn access_modal(tok: &str, id: &str, name: &str, access: &str) -> String {
+    let body = format!(
+        "<form method=\"post\" action=\"/app/storage/access\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
+         <div class=\"field\"><label>Who may use it</label>\
+         <textarea class=\"input\" name=\"access\" rows=\"3\">{access}</textarea>\
+         <span class=\"muted\">People emails separated by commas, or * for everyone. People already on a project keep it.</span></div>\
+         <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+         <button class=\"btn\" type=\"submit\" data-tip=\"Replace who may create projects on this backend\">Save access</button></div></form>"
+    );
+    app_shell::modal_box(&format!("storage-access-{id}"), &format!("Access to {name}"), &body)
 }
 
 fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> String {
     let csrf = escape_html(csrf);
     let tok = format!("<input type=\"hidden\" name=\"csrf_token\" value=\"{csrf}\">");
     let mut rows = String::new();
+    let mut modals = String::new();
     for b in v["backends"].as_array().into_iter().flatten() {
         let g = |k: &str| escape_html(b[k].as_str().unwrap_or(""));
-        let id = g("id");
+        let (id, name, kind) = (g("id"), g("name"), b["kind"].as_str().unwrap_or("").to_string());
         let cfg = b["config"].as_object();
-        let detail = match (b["kind"].as_str(), cfg) {
-            (Some("local"), Some(c)) => {
+        let detail = match (kind.as_str(), cfg) {
+            ("local", Some(c)) => {
                 format!(
                     "folder {}",
                     escape_html(c.get("dir").and_then(Value::as_str).unwrap_or(""))
                 )
             }
-            (Some("gdrive"), Some(_)) => "Google Drive, folder fsa blobs".to_string(),
+            ("gdrive", Some(_)) => "Google Drive, folder fsa blobs".to_string(),
             (_, Some(c)) => format!(
                 "{} ({})",
                 escape_html(c.get("endpoint").and_then(Value::as_str).unwrap_or("")),
@@ -408,61 +479,56 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, alert: Option<String>) -> Stri
             .filter_map(|a| a.as_str().map(escape_html))
             .collect();
         let used = b["projects"].as_i64().unwrap_or(0);
-        let reconnect = if b["kind"] == "gdrive" {
+        let reconnect = if kind == "gdrive" {
             format!(
-                "<form method=\"post\" action=\"/app/storage/reconnect\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
+                "<form method=\"post\" action=\"/app/storage/reconnect\" class=\"inline\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
                  <button class=\"btn sm ghost\" type=\"submit\" data-tip=\"Sign in to Google again if the token was revoked\">Reconnect</button></form>"
             )
         } else {
             String::new()
         };
+        let delete = app_shell::confirm(
+            &format!("storage-delete-{id}"),
+            "Delete",
+            "Delete this backend?",
+            "It is refused while a project uses it. Nothing else is touched.",
+            "/app/storage/delete",
+            &format!("{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">"),
+        );
         rows.push_str(&format!(
-            "<tr><td><strong>{}</strong><div class=\"small\">{}</div></td><td>{}</td><td>{detail}</td><td>{used}</td>\
-             <td><form method=\"post\" action=\"/app/storage/access\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
-             <textarea class=\"input\" name=\"access\" rows=\"2\" data-tip=\"Emails separated by commas, or * for everyone\">{}</textarea>\
-             <button class=\"btn sm\" type=\"submit\" data-tip=\"Replace who may create projects on this backend\">Save access</button></form></td>\
-             <td><details><summary class=\"btn sm ghost\" data-tip=\"Rename it or change its settings; it is tested again\">Edit</summary>\
-             <form method=\"post\" action=\"/app/storage/update\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">{}{}\
-             <button class=\"btn sm\" type=\"submit\" data-tip=\"Save and test the backend\">Save</button></form></details>\
-             {reconnect}<form method=\"post\" action=\"/app/storage/delete\">{tok}<input type=\"hidden\" name=\"backend\" value=\"{id}\">\
-             <button class=\"btn sm ghost\" type=\"submit\" data-tip=\"Delete it. Refused while a project uses it\">Delete</button></form></td></tr>",
-            g("name"),
-            g("kind"),
-            g("kind"),
+            "<tr><td><strong>{name}</strong><div class=\"small\">{}</div></td><td>{}</td><td>{detail}</td><td>{used}</td>\
+             <td>{}</td><td>{}{}{reconnect}{delete}</td></tr>",
+            escape_html(&kind),
+            escape_html(&kind),
             access.join(", "),
-            field("Name", "Leave empty to keep it.", input("name", "", "text")),
-            settings_fields("Leave empty to keep the stored value. Never shown."),
+            app_shell::modal_trigger(&format!("storage-access-{id}"), "Access", "btn sm ghost", "Change who may create projects on this backend"),
+            app_shell::modal_trigger(&format!("storage-edit-{id}"), "Edit", "btn sm ghost", "Rename it or change its settings; it is tested again"),
         ));
+        modals.push_str(&edit_modal(&tok, &id, &name, &kind));
+        modals.push_str(&access_modal(&tok, &id, &name, &access.join(", ")));
     }
     let table = if rows.is_empty() {
         app_shell::empty_state(
             "cloud",
             "No storage backend yet",
-            "Create one below. Until then nobody can create a project.",
+            "Create one with the New backend button. Until then nobody can create a project.",
         )
     } else {
         format!(
             "<div class=\"table-wrap\"><table><thead><tr><th>Name</th><th>Kind</th><th>Where</th><th>Projects</th><th>Who may use it</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>"
         )
     };
-    let create = format!(
-        "<div class=\"card\"><h3>New backend</h3><p class=\"small\">A backend is a place where the files of projects are kept. It is tested before it is saved. Local or S3 (MinIO is S3). Access: people emails separated by commas, or * for everyone.</p>\
-         <form method=\"post\" action=\"/app/storage/create\">{tok}{}\
-         <div class=\"field\"><label>Kind</label><select class=\"select\" name=\"kind\"><option value=\"local\">Local folder</option><option value=\"s3\">S3 or MinIO</option><option value=\"gdrive\">Google Drive (you will sign in to Google)</option></select></div>{}{}\
-         <button class=\"btn\" type=\"submit\" data-tip=\"Test the backend, then save it\">Create backend</button></form></div>",
-        field(
-            "Name",
-            "Shown when a project is created. Unique, case does not matter.",
-            input("name", "main", "text")
-        ),
-        settings_fields("S3 kind: write only, stored encrypted."),
-        field(
-            "Who may use it",
-            "People emails separated by commas, or * for everyone. Empty: only platform admins.",
-            input("access", "*", "text")
-        ),
+    let new = app_shell::modal_trigger(
+        "storage-new",
+        &format!("{} New backend", app_shell::icon("plus")),
+        "btn",
+        "Add a place where project files are kept",
     );
-    let body = format!("<div class=\"card\"><h3>Storage backends</h3>{table}</div>{create}");
+    let body = format!(
+        "<div class=\"card\"><div class=\"row\"><h3>Storage backends</h3>{new}</div>{table}</div>{}{modals}\
+         <script src=\"/app/assets/js/storage.js\" defer></script>",
+        create_modal(&tok),
+    );
     app_shell::page(viewer, Page { screen: Screen::Storage, title: "Storage", body, alert })
 }
 
