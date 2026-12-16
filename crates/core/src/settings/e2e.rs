@@ -3167,3 +3167,27 @@ async fn e2e_0128_e2e004_change_logs_have_their_own_screen_after_settings() {
         fx.page(&router, Via::Cookie(ALICE), "GET", "/app/models?tab=providers", None).await;
     assert_eq!(st, axum::http::StatusCode::OK);
 }
+
+/// SPEC-0140 R1: a server whose text embedding model lives only in Models (no `search.embedding`
+/// address in the file) answers semantic search; before, it refused for lack of the old field.
+#[cfg(feature = "rag")]
+#[tokio::test]
+async fn e2e_0140_r1_001_a_registry_model_alone_is_enough_for_semantic_search() {
+    let a = EmbedStub::start(1024).await;
+    let fx =
+        Fx::searching(Searching { mode: "both", yaml_url: String::new(), rerank_url: None }).await;
+    fx.default_on("Local GPU", &a.base, None).await;
+    fx.index_mode("both").await;
+    assert_eq!(fx.save("/guide.md", "the guide").await["state"], json!("done"));
+    assert_eq!(fx.search("rag", "guide").await.unwrap(), vec!["/guide.md".to_string()]);
+}
+
+/// SPEC-0140 R1: with no model anywhere the refusal says where to set one.
+#[cfg(feature = "rag")]
+#[tokio::test]
+async fn e2e_0140_r1_002_no_model_anywhere_names_models_in_the_refusal() {
+    let fx =
+        Fx::searching(Searching { mode: "both", yaml_url: String::new(), rerank_url: None }).await;
+    let e = fx.search("rag", "guide").await.unwrap_err();
+    assert!(e.contains("default one in Models") && !e.contains("search.embedding.endpoint"), "{e}");
+}

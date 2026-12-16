@@ -658,3 +658,19 @@ async fn e2e_0128_e2e005_the_indexing_profile_is_on_the_overview_tab() {
     let settings_part = if st > ov { &body[st..] } else { &body[st..ov] };
     assert!(!settings_part.contains("settings/profile"), "and not in the settings panel");
 }
+
+/// SPEC-0140 R5: the project page says whether the vectors are current, where the button is, and
+/// what the last recalculation did.
+#[tokio::test]
+async fn e2e_0140_r5_001_the_project_page_states_the_vectors_and_where_to_rebuild_them() {
+    use axum::http::{Method, StatusCode};
+    let (app, state, _dir) = test_app(&["root@x.io"]).await;
+    let ann = sign_in_cookie(&state, "ann@x.io", false).await;
+    admin::create_own_project(&state, "ann@x.io", "alpha", None).await.unwrap();
+    let (st, _, body) =
+        send_req(&app, Method::GET, "/app/projects/alpha", &[("Cookie", &ann), HTML], "").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert!(body.contains("<h3>Vectors</h3>") && body.contains("up to date"), "the card");
+    assert!(body.contains("Recalculate vectors button is next to the search mode"), "{body}");
+    assert!(!body.contains("<script>") && !body.contains("title=\""));
+}

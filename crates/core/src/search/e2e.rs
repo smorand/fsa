@@ -773,7 +773,7 @@ mod scenarios {
                 crate::errors::code::INVALID_ARGUMENT,
                 "expected ERR_INVALID_ARGUMENT for {mode}, got {err}"
             );
-            assert!(err.message.contains("search.embedding.endpoint"), "{}", err.message);
+            assert!(err.message.contains("default one in Models"), "{}", err.message);
         }
         let read = h
             .call("admin.get_index_mode", json!({"project_id": MOUNT}))

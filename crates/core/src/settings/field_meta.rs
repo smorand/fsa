@@ -220,8 +220,10 @@ pub fn section_state(
             } else {
                 let mode = s("mode");
                 let embed_ready = !s("embedding.endpoint").is_empty() || has_default_embed;
-                let rerank_ok = !b("reranking.enabled") || has_default_rerank;
-                if (mode == "bm25" || embed_ready) && rerank_ok {
+                // Reranking is on when a default reranker model exists (Models), so a search
+                // section is never partial for lack of one.
+                let _ = has_default_rerank;
+                if mode == "bm25" || embed_ready {
                     SectionState::Enabled
                 } else {
                     SectionState::Partial
@@ -1439,6 +1441,29 @@ pub const FIELDS: &[FieldSpec] = &[
     },
 ];
 
+/// Fields kept for files and databases written before the model registry (SPEC-0102): still read
+/// and still valid, but no longer shown or sent by the screen. The text embedding fallback and
+/// the dead reranking keys of `search`; the models themselves live in Models (SPEC-0140).
+const LEGACY: &[(&str, &str)] = &[
+    ("search", "embedding.endpoint"),
+    ("search", "embedding.model"),
+    ("search", "embedding.api_key_env"),
+    ("search", "embedding.dimensions"),
+    ("search", "reranking.enabled"),
+    ("search", "reranking.endpoint"),
+    ("search", "reranking.model"),
+    ("search", "reranking.api_key_env"),
+];
+
+pub fn is_legacy(spec: &FieldSpec) -> bool {
+    LEGACY.iter().any(|(s, p)| *s == spec.section && *p == spec.path)
+}
+
+/// The fields the screen shows and posts: every field of the section but the legacy ones.
+pub fn shown_in_section(section: &str) -> Vec<&'static FieldSpec> {
+    for_section(section).into_iter().filter(|f| !is_legacy(f)).collect()
+}
+
 pub fn for_section(section: &str) -> Vec<&'static FieldSpec> {
     FIELDS.iter().filter(|f| f.section == section).collect()
 }
@@ -1473,7 +1498,7 @@ pub fn build_patch_from_form(section: &str, form: &HashMap<String, String>) -> R
         return Err(ToolError::invalid_argument(format!("unknown setting section '{section}'")));
     }
     let mut out = Map::new();
-    for spec in for_section(section) {
+    for spec in shown_in_section(section) {
         let fk = format!("f.{}", spec.path);
         match spec.kind {
             FieldKind::Bool => {

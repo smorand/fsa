@@ -530,23 +530,12 @@ pub(crate) async fn set_index_mode_for(
     let backend = state.search.as_ref().ok_or_else(|| {
         ToolError::not_supported("search is not enabled; set search.enabled: true in config")
     })?;
-    if new_mode.needs_embedding() {
-        let has_config_ep = !state.config.search.embedding.endpoint.is_empty();
-        let targets = crate::settings::RegistryTargets {
-            admin: state.admin.clone(),
-            fallback: state.config.search.embedding.clone(),
-        };
-        let has_registry_ep = {
-            use crate::search::embedding::EmbedTargets;
-            targets.target_for(project_id).await.is_ok_and(|pt| {
-                pt.target.url.starts_with("http://") || pt.target.url.starts_with("https://")
-            })
-        };
-        if !has_config_ep && !has_registry_ep {
-            return Err(ToolError::invalid_argument(format!(
-                "index mode '{new_mode}' requires an embedding model in /app/models or search.embedding.endpoint"
-            )));
-        }
+    if new_mode.needs_embedding()
+        && !crate::tools::search_semantic::embedding_available(state, project_id).await
+    {
+        return Err(ToolError::invalid_argument(format!(
+            "index mode '{new_mode}' needs a text embedding model: set a default one in Models, or give the project one"
+        )));
     }
 
     let old_mode = state.admin.get_index_mode(project_id).await?;
@@ -1790,7 +1779,7 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(e.code, code::INVALID_ARGUMENT, "{mode} needs an endpoint");
-            assert!(e.message.contains("search.embedding.endpoint"), "{}", e.message);
+            assert!(e.message.contains("default one in Models"), "{}", e.message);
         }
         assert_eq!(f.state.admin.get_index_mode("proj").await.unwrap(), IndexMode::None);
     }

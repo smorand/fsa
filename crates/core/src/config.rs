@@ -1834,14 +1834,9 @@ fn validate_search(cfg: &SearchConfig) -> Result<()> {
     }
     match cfg.mode.as_str() {
         "bm25" => Ok(()),
-        "rag" | "both" => {
-            if cfg.embedding.endpoint.trim().is_empty() {
-                return Err(ToolError::invalid_argument(
-                    "search.mode is 'rag' or 'both' but search.embedding.endpoint is empty",
-                ));
-            }
-            Ok(())
-        }
+        // The embedding model comes from Models (or the project): the file cannot know, so a query
+        // or an index mode change that finds none says so (SPEC-0140 R1).
+        "rag" | "both" => Ok(()),
         other => Err(ToolError::invalid_argument(format!(
             "unknown search.mode '{other}', expected bm25, rag, or both"
         ))),

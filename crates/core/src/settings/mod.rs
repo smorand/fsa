@@ -53,6 +53,8 @@ mod profile_pg_e2e;
 #[cfg(all(test, feature = "rag"))]
 mod search_e2e;
 #[cfg(test)]
+mod search_models_e2e;
+#[cfg(test)]
 mod server_settings10_boot_e2e;
 #[cfg(test)]
 mod server_settings10_check_e2e;

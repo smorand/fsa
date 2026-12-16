@@ -51,6 +51,8 @@ struct GuideState {
     has_models: bool,
     has_default_embed: bool,
     has_default_rerank: bool,
+    /// The three server default models (text, image, reranker) as `admin.get_default_models` says.
+    defaults: Option<Value>,
     has_converters: bool,
     search_enabled: bool,
     require_mfa: bool,
@@ -277,11 +279,42 @@ async fn load_guide(app: &AppState, person: &str) -> GuideState {
         has_models,
         has_default_embed,
         has_default_rerank,
+        defaults,
         has_converters,
         search_enabled: app.config.search.enabled,
         require_mfa: app.identity.local().require_mfa(),
         allow_project_creation: app.allow_project_creation().await,
     }
+}
+
+/// The default models of the server, read only: they are chosen in Models, not here (SPEC-0140).
+fn render_models_card(defaults: Option<&Value>) -> String {
+    let row = |label: &str, kind: &str, absent: &str| {
+        let model = defaults.and_then(|d| d.get(kind)).filter(|v| !v.is_null());
+        let what = match model {
+            Some(m) => format!(
+                "<strong>{}</strong> <span class=\"muted\">{} · {} dimensions</span>",
+                escape_html(m["name"].as_str().unwrap_or("")),
+                escape_html(m["provider"].as_str().unwrap_or("")),
+                m["dimension"].as_i64().map_or_else(|| "?".to_string(), |d| d.to_string())
+            ),
+            None => format!("<span class=\"muted\">{}</span>", escape_html(absent)),
+        };
+        format!("<tr><td>{}</td><td>{what}</td></tr>", escape_html(label))
+    };
+    format!(
+        "<div class=\"card\"><div class=\"card-h row\"><h2>Models used by search</h2>\
+         <a class=\"btn sm\" href=\"/app/models\" data-tip=\"Create models and choose the default of each kind\">Open Models</a></div>\
+         <div class=\"card-b col\"><p class=\"muted\">The models are chosen in Models, not here. A project can override them in its indexing profile.</p>\
+         <div class=\"table-wrap\"><table><tbody>{}{}{}</tbody></table></div></div></div>",
+        row("Text embedding", "text_embedding", "No default model: vector search needs one"),
+        row(
+            "Image embedding",
+            "image_embedding",
+            "No default model: images are not vectorized unless a project names one"
+        ),
+        row("Reranker", "reranker", "No default model: results are not reranked"),
+    )
 }
 
 async fn render(
@@ -523,7 +556,7 @@ fn page(
         let defaults = section_json(&default_cfg, raw_name);
         let secrets_map = sec["secrets"].as_object();
         let mut fields_html = String::new();
-        for spec in field_meta::for_section(raw_name) {
+        for spec in field_meta::shown_in_section(raw_name) {
             fields_html.push_str(&render_field(spec, &sec["value"], secrets_map, &defaults));
         }
         let test_form = if meta.testable {
@@ -535,8 +568,11 @@ fn page(
         } else {
             String::new()
         };
-        let extra =
-            if raw_name == "backup" { render_backup(&csrf, &sec["runs"]) } else { String::new() };
+        let extra = match raw_name {
+            "backup" => render_backup(&csrf, &sec["runs"]),
+            "search" => render_models_card(guide.defaults.as_ref()),
+            _ => String::new(),
+        };
         let panel = format!(
             "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
              <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2>{restart_badge}</div>\

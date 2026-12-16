@@ -491,15 +491,6 @@ pub async fn build_backend(
     let mode = config.search.mode.as_str();
     let meta_backend = config.infra.meta.backend.as_str();
 
-    // RAG and both modes require an embedding endpoint. Config validation
-    // already checks this, but guard again here so the error message is clear
-    // when called from tests that skip boot validation.
-    if matches!(mode, "rag" | "both") && config.search.embedding.endpoint.is_empty() {
-        return Err(ToolError::invalid_argument(
-            "search.mode is 'rag' or 'both' but search.embedding.endpoint is empty",
-        ));
-    }
-
     let backend: Arc<dyn SearchBackend> = match (mode, meta_backend) {
         ("bm25", "postgres") => {
             #[cfg(feature = "postgres")]

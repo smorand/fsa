@@ -558,3 +558,6 @@ A text goes to the model as `input: ["text"]`; an image (a `data:image/...` URI)
 
 ## Checked end to end on the VPS (2026-12-16)
 Project `validation`, converter doco, image model `oa/models/gemini-embedding-2` (3072): `admin.recalculate_start` then `fs.get_vectors kind=image` returns 1 vector, `search.images` "a bar chart" 0.43 against "a cat" 0.29. Needs the inference proxy 0.58.0 or later with the provider setting `google_native` on (the proxy of the VPS was 0.56.1 and answered Google's raw 400 to an image part). A 4xx from the gateway now reads `embedding service refused the request (HTTP 4xx)` in the job reason, a lost request or a 5xx still reads `embedding service unreachable`.
+
+## Models and the Search panel (SPEC-0140, 2026-12-16)
+The text embedding, image embedding and reranker models are chosen in Models (server defaults) and in the indexing profile of a project. The Settings Search panel shows the defaults read only and no longer shows `embedding.*` or the dead `reranking.*` keys; they stay readable in files and in the database (`field_meta::LEGACY`). `search.embedding` is the last fallback of the text model only. A project with no model anywhere is refused with a message that names Models. The Recalculate vectors button is in the project settings next to the search mode; the overview shows whether the vectors are current.

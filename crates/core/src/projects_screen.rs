@@ -1377,6 +1377,7 @@ async fn render_project_settings(
             escape_html(&m.name)
         ));
     }
+    let recalc_html = recalc_card(app, person, mount_id).await;
     let profile_html = format!(
         "<form method=\"post\" action=\"/app/projects/{mid_esc}/settings/profile\" class=\"col\">{}\
          <div class=\"row\">\
@@ -1387,7 +1388,7 @@ async fn render_project_settings(
          <div class=\"field\"><label for=\"prof-img\">Image embedding model</label>\
          <select id=\"prof-img\" class=\"select\" name=\"image_model_id\">{img_opts}</select></div>\
          </div>\
-         <div><button type=\"submit\" class=\"btn\" data-tip=\"Save the chunking and the models used to index this project\">Save indexing profile</button></div></form>",
+         <div><button type=\"submit\" class=\"btn\" data-tip=\"Save the chunking and the models used to index this project\">Save indexing profile</button></div></form>{recalc_html}",
         hidden("csrf_token", csrf)
     );
 
@@ -1553,6 +1554,50 @@ async fn recalculate_vectors(
             .await
         }
     }
+}
+
+/// The vectors of a project and the button that rebuilds them: after a change of model they are
+/// out of date, and nothing rebuilds them by itself (SPEC-0140 R5).
+async fn recalc_card(app: &AppState, person: &str, mount_id: &str) -> String {
+    let Ok(status) = crate::tools::recalc::recalculate_status(app, person, mount_id).await else {
+        return String::new();
+    };
+    let stale = status["vectors_out_of_date"] == true;
+    let job = status["job"].as_object();
+    let running =
+        job.and_then(|j| j.get("state")).and_then(serde_json::Value::as_str) == Some("running");
+    let last = match job {
+        Some(j) => {
+            let state = j.get("state").and_then(serde_json::Value::as_str).unwrap_or("");
+            let progress = j.get("progress").and_then(|p| {
+                Some(format!("{} of {}", p.get("done")?.as_i64()?, p.get("total")?.as_i64()?))
+            });
+            let reason = j.get("reason").and_then(serde_json::Value::as_str).unwrap_or("");
+            format!(
+                "<p class=\"small\">Last recalculation: <strong>{}</strong>{}{}</p>",
+                escape_html(state),
+                progress.map(|p| format!(" ({})", escape_html(&p))).unwrap_or_default(),
+                if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", escape_html(reason))
+                }
+            )
+        }
+        None => String::new(),
+    };
+    let lead = if stale {
+        "<p class=\"muted\">The vectors of this project are out of date: a model changed since they were made. Search by meaning uses the old ones until they are rebuilt.</p>"
+    } else {
+        "<p class=\"muted\">The vectors are up to date. Rebuild them to apply a new model to the files already indexed.</p>"
+    };
+    let button = if running {
+        "<p class=\"small\">A recalculation is running. Reload the page to follow it.</p>"
+            .to_string()
+    } else {
+        "<p class=\"small\">The Recalculate vectors button is next to the search mode, in the project settings.</p>".to_string()
+    };
+    format!("<div class=\"col\"><h3>Vectors</h3>{lead}{last}{button}</div>")
 }
 
 async fn set_profile(
