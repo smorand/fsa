@@ -552,3 +552,6 @@ SPEC-0130: no companion file, no `companion_origin` row for a new conversion.
   when the set no longer holds the text (logged); always drop the row, so a rerun finds nothing.
 - Tests: `cargo test -p fsa-core --lib -- e2e_0113_ e2e_0130_` (e2e_0130 in `search/companion_migration_e2e.rs`; 0113:  `search/conversion_e2e.rs`, a scripted converter on the
   SPEC-0100 `Env`, paused clock; 021 and 023 PostgreSQL need `MCPFS_TEST_PG_DSN`, 021 on the real clock).
+
+## Image inputs of the embedding call (2026-12-14)
+A text goes to the model as `input: ["text"]`; an image (a `data:image/...` URI) goes as one `image_url` part, `input: [[{"type":"image_url","image_url":{"url":"data:..."}}]]`, because gateways of the multimodal shape (the inference proxy in front of Gemini) refuse a data URI sent as a string (HTTP 400). `search::embedding::request_input` decides; the stub of `settings/vectors_e2e.rs` refuses the string form too, so the image tests pin it. Opt in real test: `FSA_TEST_EMBED_URL`, `FSA_TEST_EMBED_MODEL`, `FSA_TEST_EMBED_KEY`, `cargo test -p fsa-core --lib -- real_gateway`. Checked on `oa/models/gemini-embedding-2`: 3072 values for text and image alike, `dimensions` accepted.

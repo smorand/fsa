@@ -84,6 +84,21 @@ impl EmbedTargets for StaticTargets {
 /// Call the embedding endpoint and return the embedding for `text`.
 ///
 /// `client` is the shared `reqwest::Client`; build it once at boot.
+/// An image is handed over as a data URI. Gateways that follow the multimodal embeddings shape
+/// (the inference proxy, Gemini) refuse such a string as a text input and want the item as an
+/// array of parts, so the image goes as one `image_url` part and everything else as a string.
+fn is_image_uri(input: &str) -> bool {
+    input.starts_with("data:image/")
+}
+
+pub(crate) fn request_input(input: &str) -> Value {
+    if is_image_uri(input) {
+        serde_json::json!([[{"type": "image_url", "image_url": {"url": input}}]])
+    } else {
+        serde_json::json!([input])
+    }
+}
+
 pub async fn embed(client: &Client, target: &EmbedTarget, text: &str) -> Result<Vec<f32>> {
     let mut req = client.post(&target.url).header("Content-Type", "application/json");
 
@@ -93,7 +108,7 @@ pub async fn embed(client: &Client, target: &EmbedTarget, text: &str) -> Result<
 
     let body = serde_json::json!({
         "model": target.model,
-        "input": [text],
+        "input": request_input(text),
     });
 
     let resp = req.json(&body).send().await.map_err(|e| {
@@ -155,6 +170,51 @@ pub async fn embed_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_is_sent_as_a_part_and_a_text_as_a_string() {
+        assert_eq!(request_input("ocelot"), serde_json::json!(["ocelot"]));
+        assert_eq!(
+            request_input("data:image/png;base64,AAAA"),
+            serde_json::json!([[{"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]])
+        );
+        // A text that merely mentions an image is still a text.
+        assert_eq!(request_input("see data:image/png"), serde_json::json!(["see data:image/png"]));
+    }
+
+    /// Opt in, against a real gateway: `FSA_TEST_EMBED_URL` (the `/embeddings` address),
+    /// `FSA_TEST_EMBED_MODEL` and `FSA_TEST_EMBED_KEY`. A text and an image come back as vectors of
+    /// one width, and the red image sits nearer "a red square" than "a blue square".
+    #[tokio::test]
+    async fn real_gateway_embeds_a_text_and_an_image() {
+        let (Ok(url), Ok(model), Ok(key)) = (
+            std::env::var("FSA_TEST_EMBED_URL"),
+            std::env::var("FSA_TEST_EMBED_MODEL"),
+            std::env::var("FSA_TEST_EMBED_KEY"),
+        ) else {
+            eprintln!("skipped: FSA_TEST_EMBED_URL, _MODEL and _KEY are not set");
+            return;
+        };
+        let target = EmbedTarget { url, model, bearer: Some(SecretText::new(key)) };
+        let client = Client::new();
+        // A 2x2 red PNG.
+        let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGO4IycHRAwQCgAhpgRhTxp8CQAAAABJRU5ErkJggg==";
+        let text = embed(&client, &target, "a red square").await.unwrap();
+        let other = embed(&client, &target, "a blue square").await.unwrap();
+        let image = embed(&client, &target, red).await.unwrap();
+        assert_eq!(text.len(), image.len());
+        let cos = |a: &[f32], b: &[f32]| {
+            let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+            let n = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            dot / (n(a) * n(b))
+        };
+        assert!(
+            cos(&image, &text) > cos(&image, &other),
+            "{} vs {}",
+            cos(&image, &text),
+            cos(&image, &other)
+        );
+    }
 
     #[test]
     fn check_vector_refuses_the_unusable() {

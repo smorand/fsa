@@ -79,7 +79,21 @@ impl ModelStub {
             axum::Json(body): axum::Json<Value>,
         ) -> (axum::http::StatusCode, axum::Json<Value>) {
             let model = body["model"].as_str().unwrap_or("").to_string();
-            let input = body["input"][0].as_str().unwrap_or("").to_string();
+            // The shape the inference proxy enforces: an image is an array of parts, and a data
+            // URI sent as a plain string is refused like the real gateway refuses it.
+            let first = &body["input"][0];
+            if first.as_str().is_some_and(|s| s.starts_with("data:image/")) {
+                return (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    axum::Json(
+                        json!({"error": {"message": "an image cannot be sent as a text string"}}),
+                    ),
+                );
+            }
+            let input = match first.as_str() {
+                Some(text) => text.to_string(),
+                None => first[0]["image_url"]["url"].as_str().unwrap_or("").to_string(),
+            };
             calls.lock().unwrap().push((model.clone(), input.clone()));
             let wait = *delay.lock().unwrap();
             if wait > 0 {
