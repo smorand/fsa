@@ -761,3 +761,33 @@ async fn bt_0058_e2e_006_conversion_to_ndjson_writes_the_same_text_as_csv() {
         assert_eq!(first[name].as_str().unwrap(), csv_cells[i], "{name}");
     }
 }
+
+/// An `initialize` sent with `host` as its Host header.
+async fn initialize_as(app: &Router, token: &str, host: &str) -> StatusCode {
+    let init = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "host-test", "version": "0.0"}}});
+    let mut req = rpc(token, None, &init);
+    req.headers_mut().insert("Host", host.parse().unwrap());
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn e2e_0140_the_mcp_route_answers_under_the_public_address_of_the_server() {
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut c, token) = setup(dir.path());
+        c.server.public_base_url = "https://fsa.example.org".into();
+        let (app, _state) = app_with_atlas(c).await;
+        assert_eq!(initialize_as(&app, &token, "fsa.example.org").await, StatusCode::OK);
+        assert_eq!(initialize_as(&app, &token, "localhost").await, StatusCode::OK);
+        // Any other name stays refused: the list is not a wildcard.
+        assert_eq!(initialize_as(&app, &token, "evil.example.net").await, StatusCode::FORBIDDEN);
+        let with_port = crate::app::mcp_allowed_hosts("http://box.lan:5002");
+        assert!(
+            with_port.contains(&"box.lan".to_string())
+                && with_port.contains(&"box.lan:5002".to_string())
+        );
+        assert_eq!(crate::app::mcp_allowed_hosts("").len(), 3, "no base URL: loopback only");
+    }
+}

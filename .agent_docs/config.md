@@ -690,3 +690,6 @@ Tables `storage_backend` (id, name, kind local or s3, config json without secret
 
 ## Google Drive storage kind (SPEC-0139)
 `storage/blob/gdrive.rs` (`GdriveBlobStore`, token cache and retries, folder per project under `config.root_id`), kind `gdrive` in `storage/backends/build.rs`, the pending connection map in `storage/backends/connect.rs`, the finish in `tools/backends.rs::finish_gdrive` and the callback `/app/storage/gdrive/callback` in `storage_screen.rs`. Config `{root_id, bucket_prefix}`, secret `{refresh_token}`. Tests: `cargo test -p fsa-core --lib -- e2e_0139_` (the stand in Google of `drive/fake.rs` handles folders, uploads, ranges and deletes).
+
+## MCP route and the Host header (2026-12-16)
+`rmcp` refuses any `Host` it does not know ("Forbidden: Host header is not allowed"). `app::mcp_allowed_hosts` gives it the loopback names plus the host (and host:port) of `server.public_base_url`, so a server behind its public address answers MCP calls; set `server.public_base_url` or MCP over the public name is refused. Test: `e2e_0140_`.

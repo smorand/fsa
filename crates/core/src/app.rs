@@ -541,13 +541,32 @@ async fn health() -> Json<Value> {
 fn build_mcp_service(
     state: Arc<AppState>,
 ) -> StreamableHttpService<crate::mcp::server::McpServer, LocalSessionManager> {
+    let state_public_base = state.config.server.public_base_url.clone();
     let factory = move || {
         let person = CURRENT_PERSON.with(Clone::clone);
         Ok(crate::mcp::server::McpServer::new(state.clone(), person))
     };
     let mut config = StreamableHttpServerConfig::default();
     config.legacy_session_mode = true;
+    config.allowed_hosts = mcp_allowed_hosts(&state_public_base);
     StreamableHttpService::new(factory, Arc::new(LocalSessionManager::default()), config)
+}
+
+/// The `Host` values the MCP route accepts. `rmcp` knows only the loopback names by default, which
+/// refuses every call that reaches the server under its public address ("Forbidden: Host header
+/// is not allowed"); the host of `server.public_base_url` is added, with and without its port.
+/// The bearer token is the access control, this list is the guard against DNS rebinding.
+pub(crate) fn mcp_allowed_hosts(public_base_url: &str) -> Vec<String> {
+    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(String::from).to_vec();
+    if let Ok(url) = url::Url::parse(public_base_url.trim())
+        && let Some(host) = url.host_str()
+    {
+        hosts.push(host.to_string());
+        if let Some(port) = url.port() {
+            hosts.push(format!("{host}:{port}"));
+        }
+    }
+    hosts
 }
 
 /// Identity gate in front of the `rmcp` MCP route.
