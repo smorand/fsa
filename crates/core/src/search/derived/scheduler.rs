@@ -851,6 +851,16 @@ async fn dispatch(scheduler: Weak<Scheduler>, wake: Arc<Notify>) {
 /// DEC-019: the two failure texts of the embedding call read as the service
 /// being unreachable; any other error keeps its code and message.
 pub fn failure_reason(e: &ToolError) -> String {
+    // A 4xx is the gateway answering: the request was refused, not lost (a wrong model, an image
+    // type it does not take, a key without the model). Only the status is kept.
+    if let Some(code) = e
+        .message
+        .strip_prefix("embedding endpoint returned HTTP ")
+        .and_then(|c| c.trim().parse::<u16>().ok())
+        .filter(|c| (400..500).contains(c))
+    {
+        return format!("embedding service refused the request (HTTP {code})");
+    }
     if e.message.starts_with("embedding request failed")
         || e.message.starts_with("embedding endpoint returned")
     {
@@ -868,6 +878,8 @@ mod tests {
         for msg in ["embedding request failed: refused", "embedding endpoint returned HTTP 503"] {
             assert_eq!(failure_reason(&ToolError::internal(msg)), "embedding service unreachable");
         }
+        let refused = ToolError::internal("embedding endpoint returned HTTP 400");
+        assert_eq!(failure_reason(&refused), "embedding service refused the request (HTTP 400)");
         let other = ToolError::invalid_argument("bad");
         assert_eq!(failure_reason(&other), "ERR_INVALID_ARGUMENT: bad");
     }

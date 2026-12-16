@@ -110,7 +110,12 @@ async fn index_one(
 /// reason a rebuild job records (SPEC-0100 DEC-019); any other error is kept.
 fn unreachable_text(e: ToolError) -> ToolError {
     let reason = crate::search::derived::scheduler::failure_reason(&e);
-    if reason == "embedding service unreachable" { ToolError::internal(reason) } else { e }
+    if reason == "embedding service unreachable" || reason.starts_with("embedding service refused")
+    {
+        ToolError::internal(reason)
+    } else {
+        e
+    }
 }
 
 /// `search.query`: the engine results, each with its chunk number and the
