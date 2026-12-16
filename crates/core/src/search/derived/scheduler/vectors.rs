@@ -271,14 +271,7 @@ impl Scheduler {
                     images.push(crate::search::ImageInput {
                         number: u32::try_from(row.seq).unwrap_or(0),
                         text,
-                        data_uri: format!(
-                            "data:image/{};base64,{}",
-                            image.format,
-                            base64::Engine::encode(
-                                &base64::engine::general_purpose::STANDARD,
-                                bytes
-                            )
-                        ),
+                        data_uri: crate::search::embedding::image_data_uri(&image.format, &bytes),
                     });
                 }
                 offset += i64::try_from(rows.len()).unwrap_or(PAGE);

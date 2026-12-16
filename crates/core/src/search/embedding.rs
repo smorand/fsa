@@ -91,6 +91,22 @@ fn is_image_uri(input: &str) -> bool {
     input.starts_with("data:image/")
 }
 
+/// The data URI of an image kept as `bytes` in `format` (the extension the converter wrote).
+/// Gateways name the types they take (`image/jpeg`, never `image/jpg`), so the common aliases are
+/// spelled as media types here.
+pub(crate) fn image_data_uri(format: &str, bytes: &[u8]) -> String {
+    let format = format.trim().trim_start_matches('.').to_ascii_lowercase();
+    let subtype = match format.as_str() {
+        "jpg" | "jpe" | "jfif" => "jpeg",
+        "tif" => "tiff",
+        other => other,
+    };
+    format!(
+        "data:image/{subtype};base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+    )
+}
+
 pub(crate) fn request_input(input: &str) -> Value {
     if is_image_uri(input) {
         serde_json::json!([[{"type": "image_url", "image_url": {"url": input}}]])
@@ -170,6 +186,24 @@ pub async fn embed_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_extension_becomes_its_media_type() {
+        for (format, subtype) in [
+            ("png", "png"),
+            ("jpg", "jpeg"),
+            (".JPG", "jpeg"),
+            ("jpeg", "jpeg"),
+            ("webp", "webp"),
+            ("tif", "tiff"),
+        ] {
+            assert!(
+                image_data_uri(format, b"x").starts_with(&format!("data:image/{subtype};base64,")),
+                "{format}"
+            );
+        }
+        assert!(image_data_uri("png", b"hello").ends_with("aGVsbG8="));
+    }
 
     #[test]
     fn an_image_is_sent_as_a_part_and_a_text_as_a_string() {
