@@ -782,3 +782,80 @@ async fn e2e_0109_018_the_tools_on_postgres() {
 }
 
 mod documents_e2e;
+
+/// A converter that answers what doco answers for a picture: the Markdown with its reference, the
+/// picture file and the sidecar json.
+struct Picture;
+
+#[async_trait]
+impl DocService for Picture {
+    async fn convert(&self, bytes: &[u8], _file_name: &str) -> ToolResult<Conversion> {
+        let sidecar = r#"{"enrichment":{"image_ocr":{"status":"ok","text":"RED GREEN BLUE"},"image_caption":{"status":"ok","text":"Three bars"}}}"#;
+        Ok(Conversion {
+            markdown: "**Image i001**\n![i001](images/i001.png)\n\nDescription: three bars.\n"
+                .into(),
+            files: [
+                ("images/i001.png".to_string(), bytes.to_vec()),
+                ("images/i001.json".to_string(), sidecar.as_bytes().to_vec()),
+            ]
+            .into_iter()
+            .collect(),
+            manifest: None,
+        })
+    }
+    fn accepted_extensions(&self) -> &[String] {
+        static EXTS: std::sync::LazyLock<Vec<String>> =
+            std::sync::LazyLock::new(|| vec![".png".into()]);
+        &EXTS
+    }
+    fn max_input_bytes(&self) -> u64 {
+        1 << 20
+    }
+}
+
+/// SPEC-0141 R5: a picture converted on its own is vectorized with the image model with no
+/// recalculation: the conversion schedules the rebuild that embeds its pictures.
+#[tokio::test]
+async fn e2e_0141_r5_004_a_converted_picture_is_vectorized_without_a_recalculation() {
+    let mut w =
+        World::in_mode("rag", &[("mk", "text_embedding", 8), ("imk", "image_embedding", 8)]).await;
+    w.stub.set(Answer::Keyed);
+    w.mode(PROJ, "rag").await;
+    w.profile(
+        PROJ,
+        json!({"text_model_id": w.model_id("mk").await, "image_model_id": w.model_id("imk").await}),
+    )
+    .await;
+    w.set_converter(Some(Arc::new(Picture)));
+    w.png(PROJ, "/bars.png", b"\x89PNG-bytes").await;
+    let state = w.fx.state.clone();
+    let client = state.stores.client(PROJ).await.unwrap();
+    let svc = state.doc_service.clone().unwrap();
+    let done = crate::core::fs_ops::documentize(
+        &client,
+        &state.safety,
+        Some(svc.as_ref()),
+        ALICE,
+        PROJ,
+        "/bars.png",
+        true,
+    )
+    .await
+    .unwrap();
+    crate::search::indexer::after_companion(&state, PROJ, &done, &client).await;
+    let mut seen = 0;
+    for _ in 0..200 {
+        let v = w.vectors(BOB, PROJ, "/bars.png", json!({"kind": "image"})).await;
+        seen = v.map_or(0, |v| v["vectors"].as_array().map_or(0, Vec::len));
+        if seen == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(seen, 1, "the picture was never vectorized");
+    let calls = w.stub.calls.lock().unwrap().clone();
+    assert!(
+        calls.iter().any(|(m, i)| m == "imk" && i.starts_with("data:image/png;base64,")),
+        "{calls:?}"
+    );
+}
