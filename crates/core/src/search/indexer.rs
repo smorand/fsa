@@ -478,7 +478,7 @@ pub async fn index_converted(state: &AppState, volume_id: &str, path: &str, clie
     if let Some(backend) = active_backend(state, volume_id).await
         && let Ok(Some(text)) = fs_ops::converted_text(client, path).await
     {
-        let indexer = ProjectIndexer::new(&backend, state.config.search.chunking());
+        let indexer = ProjectIndexer::new(backend, state.config.search.chunking());
         drop(indexer.spawn_index(volume_id, path, &text, client.meta.clone(), true));
         // The pictures of the conversion are vectorized by the rebuild of the file, which the
         // text index above does not run: schedule it when an image model applies (SPEC-0141 R5).
