@@ -82,3 +82,32 @@ async fn e2e_0140_r3_001_the_models_card_names_the_defaults_and_says_what_is_mis
     assert!(with.contains("<strong>qwen3-embedding-0.6b</strong>"), "{with}");
     assert!(with.contains("data-tip="), "the link carries its tip");
 }
+
+/// SPEC-0141 R7: the Extract panel held only the OCR keys; it is gone from the screen, the old
+/// values stay readable and valid, and nothing reads them.
+#[tokio::test]
+async fn e2e_0141_r7_001_the_extract_panel_is_gone_and_the_old_values_stay() {
+    let fx = Fx::new().await;
+    let old = json!({"ocr": {"provider": "multimodal", "endpoint": "http://old.example/v1", "model": "vision"}});
+    let (st, out) =
+        fx.rest(ALICE, "PUT", "/api/admin/settings/extract", Some(json!({"value": old}))).await;
+    assert_eq!(st, 200, "{out}");
+    let router = crate::settings_screen::router(fx.state.clone());
+    let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
+    assert_eq!(st, 200);
+    assert!(!html.contains("data-section=\"extract\""), "no empty panel");
+    assert!(!html.contains("f.ocr.provider") && !html.contains("multimodal"));
+    let (_, now) = fx.rest(ALICE, "GET", "/api/admin/settings/extract", None).await;
+    assert_eq!(now["value"]["ocr"]["provider"], "multimodal", "the stored value is kept");
+    assert!(!crate::docs::provider_from_config(&fx.state.config.extract.ocr).enabled());
+}
+
+#[tokio::test]
+async fn e2e_0141_r7_002_a_provider_named_in_the_config_is_still_the_null_one() {
+    let named = crate::config::OcrConfig {
+        provider: "multimodal".into(),
+        endpoint: "http://x".into(),
+        ..Default::default()
+    };
+    assert!(!crate::docs::provider_from_config(&named).enabled());
+}

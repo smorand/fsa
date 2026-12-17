@@ -27,6 +27,8 @@ pub(crate) enum Answer {
     /// A value too large for a 32 bit float.
     Huge,
     Down,
+    /// A 400, as a gateway answers a request it refuses.
+    Refuse,
     /// The vector follows the words of the input (SPEC-0109): component `j` is
     /// 0.01 plus the number of times `KEYED_WORDS[j % 8]` occurs in it; a `data:`
     /// input is decoded first, so a picture is what its bytes say.
@@ -101,6 +103,12 @@ impl ModelStub {
             }
             let n = dims.lock().unwrap().get(&model).copied().unwrap_or(8);
             let v: Vec<f64> = match *mode.lock().unwrap() {
+                Answer::Refuse => {
+                    return (
+                        axum::http::StatusCode::BAD_REQUEST,
+                        axum::Json(json!({"error": "refused"})),
+                    );
+                }
                 Answer::Down => {
                     return (
                         axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -554,6 +562,16 @@ impl World {
     /// A converted document `path` of `proj` holding these pictures
     /// (caption, ocr text), committed as the conversion would.
     pub async fn seed_images(&self, path: &str, pictures: &[(&str, Option<&str>)]) {
+        self.seed_images_as(path, "png", pictures).await;
+    }
+
+    /// The same, the pictures being kept as `format` (the extension the converter wrote).
+    pub async fn seed_images_as(
+        &self,
+        path: &str,
+        format: &str,
+        pictures: &[(&str, Option<&str>)],
+    ) {
         use crate::storage::meta::{NewArtifactSet, NewDocHeading, NewDocImage};
         let client = self.fx.state.stores.client(PROJ).await.unwrap();
         client.write_bytes_atomic(path, b"%PDF-1.4\n\xff\xfe").await.unwrap();
@@ -568,7 +586,7 @@ impl World {
                 seq: i as i64 + 1,
                 caption: (*caption).into(),
                 page: None,
-                format: "png".into(),
+                format: format.into(),
                 sha256: sha,
                 size: bytes.len() as i64,
                 line_start: 0,
@@ -904,4 +922,66 @@ async fn e2e_0108_021_a_mode_change_stops_the_job() {
     // The project is free again: a start under the new mode is refused for its mode, not as running.
     let e = w.start(BOB, PROJ, None).await.unwrap_err();
     assert!(e.contains("no vectors"), "{e}");
+}
+
+/// SPEC-0141 R5: a picture on its own (a `.jpg` the converter described) is vectorized with the
+/// image model like the pictures of a document, sent as `image/jpeg` and as an image part.
+#[tokio::test]
+async fn e2e_0141_r5_001_a_standalone_jpg_is_vectorized_as_image_jpeg() {
+    let w = World::new(&[("m8", "text_embedding", 8), ("img4", "image_embedding", 4)]).await;
+    w.mode(PROJ, "rag").await;
+    w.profile(
+        PROJ,
+        json!({"text_model_id": w.model_id("m8").await, "image_model_id": w.model_id("img4").await}),
+    )
+    .await;
+    w.seed_images_as("/photo.jpg", "jpg", &[("Three bars", Some("RED GREEN BLUE"))]).await;
+    w.start(BOB, PROJ, Some("/photo.jpg")).await.unwrap();
+    let done = w.wait_for(PROJ, &["done", "failed"]).await;
+    assert_eq!(done["job"]["state"], "done", "{done}");
+    let v = w.vectors(BOB, PROJ, "/photo.jpg", json!({"kind": "image"})).await.unwrap();
+    assert_eq!(v["vectors"].as_array().unwrap().len(), 1);
+    assert_eq!(v["vectors"][0]["text"], "Three bars\nRED GREEN BLUE");
+    let calls = w.stub.calls.lock().unwrap().clone();
+    let sent: Vec<&(String, String)> = calls.iter().filter(|(m, _)| m == "img4").collect();
+    assert!(sent[0].1.starts_with("data:image/jpeg;base64,"), "{}", sent[0].1);
+}
+
+/// SPEC-0141 R5: with no image model the pictures keep their metadata and get no vector, and no
+/// call goes out.
+#[tokio::test]
+async fn e2e_0141_r5_002_no_image_model_means_no_image_vector_and_no_error() {
+    let w = World::new(&[("m8", "text_embedding", 8)]).await;
+    w.mode(PROJ, "rag").await;
+    w.profile(PROJ, json!({"text_model_id": w.model_id("m8").await})).await;
+    w.seed_images_as("/photo.png", "png", &[("Three bars", None)]).await;
+    w.start(BOB, PROJ, Some("/photo.png")).await.unwrap();
+    let done = w.wait_for(PROJ, &["done", "failed"]).await;
+    assert_eq!(done["job"]["state"], "done", "{done}");
+    let v = w.vectors(BOB, PROJ, "/photo.png", json!({"kind": "image"})).await.unwrap();
+    assert_eq!(v["vectors"], json!([]));
+    assert!(w.stub.calls.lock().unwrap().iter().all(|(m, _)| m != "img4"));
+}
+
+/// SPEC-0141 R5: a gateway that refuses the picture (HTTP 400) makes the recalculation fail with
+/// the words "refused the request", not "unreachable".
+#[tokio::test]
+async fn e2e_0141_r5_003_a_refused_picture_is_reported_as_refused() {
+    let w = World::new(&[("m8", "text_embedding", 8), ("img4", "image_embedding", 4)]).await;
+    w.mode(PROJ, "rag").await;
+    w.profile(
+        PROJ,
+        json!({"text_model_id": w.model_id("m8").await, "image_model_id": w.model_id("img4").await}),
+    )
+    .await;
+    w.seed_images_as("/photo.png", "png", &[("Three bars", None)]).await;
+    // A stub that refuses with a 4xx.
+    w.stub.set(Answer::Refuse);
+    w.start(BOB, PROJ, Some("/photo.png")).await.unwrap();
+    let done = w.wait_for(PROJ, &["done", "failed"]).await;
+    assert_eq!(done["job"]["state"], "failed", "{done}");
+    assert!(
+        done["job"]["reason"].as_str().unwrap().contains("refused the request (HTTP 400)"),
+        "{done}"
+    );
 }

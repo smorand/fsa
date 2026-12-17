@@ -1477,7 +1477,7 @@ pub struct ExtractTextArgs {
     /// Number of leading characters returned as a preview.
     #[serde(default = "def_preview_chars")]
     pub preview_chars: i64,
-    /// Enable OCR for images via a configured multimodal provider.
+    /// No effect since pictures are read by the document converter; still accepted.
     #[serde(default = "def_true")]
     pub ocr: bool,
     /// Force re-extraction even if the companion .md is up to date.
@@ -2160,7 +2160,7 @@ fn edit_specs(v: &Value) -> Result<Vec<Value>, ToolError> {
 const EXTRACT_DESC: &str = "Extract a document to Markdown and store it as a companion .md next to the source \
 (report.pdf -> report.md), reusing it if already up to date. Returns md_path + a preview; \
 read the .md with fs.read for the full content. Handles PDF, DOCX, PPTX, XLSX, HTML, CSV, \
-images (OCR via a configured multimodal provider) and text; audio/video unsupported.";
+images (read from their stored conversion by the document converter) and text; audio/video unsupported.";
 
 // `vis = "pub"` (US-0013): the REST `/api/swagger.json` catalog (`api/openapi.rs`)
 // needs the 94 contract tool schemas with no live session, and this static,

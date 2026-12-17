@@ -589,7 +589,8 @@ async fn e2e_0114_005_the_screen_lists_edits_and_records() {
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    for s in super::server_settings::SECTIONS {
+    // `extract` only held the OCR keys, kept for old files and no longer shown (SPEC-0141).
+    for s in super::server_settings::SECTIONS.iter().filter(|s| **s != "extract") {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert!(html.contains("Secret api.auth_token: set, ends with 3456"), "{html}");

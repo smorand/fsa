@@ -514,8 +514,8 @@ runs: `could not convert <path>: not a valid OOXML package: <reason>`
 source is still stored and the same error lands in `documentation.error`.
 
 `fs.extract_text` reuses an up to date companion (`cached: true`, nothing
-written) and handles PDF, DOCX, PPTX, XLSX, HTML, CSV, images (OCR through a
-configured multimodal provider, disabled by default) and text. Audio and video
+written) and handles PDF, DOCX, PPTX, XLSX, HTML, CSV, images (read from their stored conversion by the
+document converter) and text. Audio and video
 are unsupported (`ERR_NOT_SUPPORTED`). `fs.write_docx` requires a `.docx` path.
 (2026-10-19, SPEC-0041 US-0049.) A malformed OOXML package (local header vs directory
 mismatch, duplicate part names, overlapping parts) is refused with `could not extract

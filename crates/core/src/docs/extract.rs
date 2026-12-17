@@ -10,7 +10,7 @@
 //! | HTML                            | hand rolled tag stripper (no html crate) |
 //! | CSV                             | hand rolled RFC 4180 parser              |
 //! | text, markdown, json, yaml, ... | decoded, optionally fenced               |
-//! | images                          | the configured `OcrProvider`             |
+//! | images                          | the stored conversion (the converter reads them) |
 //!
 //! NOT supported, by design and exactly like the C#: audio and video. Those
 //! return `ERR_NOT_SUPPORTED`; transcription needs a speech model and belongs
@@ -474,7 +474,7 @@ impl<'a> Extractor<'a> {
         let note = if self.ocr.enabled() {
             "image: the OCR provider returned no text"
         } else {
-            "image: no OCR text. Configure extract.ocr.provider=multimodal to enable image understanding"
+            "image: no text read. Convert it with the document converter (fs.documentize) to get its description and text"
         };
         Ok(ExtractResult::of("image", String::new()).with_note(note))
     }
@@ -2084,7 +2084,7 @@ pub(crate) mod tests {
         let r = e.extract(b"\x89PNG", "/a/scan.png", 1000, true).await.unwrap();
         assert_eq!(r.fmt, "image");
         assert_eq!(r.text, "");
-        assert!(r.note.contains("extract.ocr.provider=multimodal"));
+        assert!(r.note.contains("document converter"), "{}", r.note);
     }
 
     #[tokio::test]
@@ -2547,7 +2547,7 @@ pub(crate) mod tests {
         assert_eq!(out["md_path"], Value::Null);
         assert_eq!(out["format"], json!("image"));
         assert!(!v.exists("/scan.md").await.unwrap());
-        assert!(out["note"].as_str().unwrap().contains("multimodal"));
+        assert!(out["note"].as_str().unwrap().contains("document converter"));
     }
 
     #[tokio::test]

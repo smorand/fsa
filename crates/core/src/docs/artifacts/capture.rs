@@ -9,13 +9,16 @@ use crate::docs::artifacts::headings;
 use crate::docs::artifacts::parse::{PictureRef, parse};
 use crate::docs::artifacts::{CsvQuality, table_csv, table_markdown, width};
 use crate::docs::extract::BuiltinTable;
-use crate::docs::manifest::{self, Heading, MAX_CSV_CHARS, MAX_HEADINGS, Manifest, TableMeta};
+use crate::docs::manifest::{
+    self, Heading, MAX_CSV_CHARS, MAX_HEADINGS, Manifest, PictureMeta, TableMeta,
+};
 use crate::docs::service::Conversion;
 use crate::errors::{Result, ToolError};
 use crate::storage::VolumeClient;
 use crate::storage::meta::{
     NewArtifactSet, NewDocHeading, NewDocImage, NewDocTable, RelationalMetaStore,
 };
+use serde_json::Value;
 
 /// Source extensions whose pictures carry a page: the PDF page, the
 /// PowerPoint slide (FR-NEW-001). Every other format has none.
@@ -430,6 +433,10 @@ fn picture<'a>(
     // The manifest is keyed by the target as written; a converter keying it
     // by the resolved file path is read the same way.
     let meta = manifest.and_then(|m| m.pictures.get(&r.target).or_else(|| m.pictures.get(&key)));
+    // A converter whose manifest says nothing of the picture (doco) leaves a `<name>.json` beside
+    // it with the caption and the text it read (SPEC-0141).
+    let sidecar = if meta.is_none() { doco_sidecar(conversion, &key) } else { None };
+    let meta = meta.or(sidecar.as_ref());
     let caption_failed = meta.is_some_and(|m| m.caption_failed);
     // A failed description leaves the caption empty (FR-NEW-033).
     let caption = meta.filter(|m| !m.caption_failed).map(|m| m.caption.clone()).unwrap_or_default();
@@ -456,6 +463,41 @@ fn picture<'a>(
     let ocr_text = meta.map(|m| m.ocr_text.clone()).filter(|t| !t.is_empty());
     let image = SetImage { seq: r.seq, caption, page, format, bytes, line: r.line, ocr_text };
     Ok((image, lines))
+}
+
+/// What doco wrote beside a picture: `images/i001.json` next to `images/i001.png`, with the page
+/// of a PDF picture and, under `enrichment`, the caption and the text read inside it, each with
+/// a status (`ok`, `no_text`, `failed`). `None` for any other converter (no `enrichment`).
+fn doco_sidecar(conversion: &Conversion, key: &str) -> Option<PictureMeta> {
+    let (stem, _) = key.rsplit_once('.')?;
+    let raw = conversion.files.get(&format!("{stem}.json"))?;
+    let v: Value = serde_json::from_slice(raw).ok()?;
+    let enrichment = v.get("enrichment")?.as_object()?;
+    let step = |name: &str| {
+        let e = enrichment.get(name)?;
+        let status = e.get("status")?.as_str()?;
+        let text = e.get("text").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        Some((status.to_string(), text))
+    };
+    let mut meta =
+        PictureMeta { page: v.get("page").and_then(Value::as_i64), ..Default::default() };
+    match step("image_caption") {
+        Some((s, t)) if s == "ok" => meta.caption = t,
+        Some((s, _)) if s == "failed" => meta.caption_failed = true,
+        _ => {}
+    }
+    match step("image_ocr") {
+        Some((s, t)) if s == "ok" => {
+            if t.chars().nth(manifest::MAX_OCR_CHARS).is_some() {
+                meta.ocr_too_long = true;
+            } else {
+                meta.ocr_text = t;
+            }
+        }
+        Some((s, _)) if s == "failed" => meta.ocr_failed = true,
+        _ => {}
+    }
+    Some(meta)
 }
 
 /// The `Conversion.files` key a target names (DEC-007): its relative path

@@ -230,7 +230,7 @@ async fn e2e_0115_019_the_screen_lists_eleven_sections_and_applies_a_hosts_patch
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    for s in super::server_settings::SECTIONS {
+    for s in super::server_settings::SECTIONS.iter().filter(|s| **s != "extract") {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert!(html.contains("data-section=\"context7\""));

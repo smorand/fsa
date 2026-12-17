@@ -1122,7 +1122,7 @@ const RECORDED: [(&str, Option<&str>); 8] = [
         None,
     ),
     (
-        r###"{"path":"/docs/scan.png","md_path":null,"format":"image","chars":0,"cached":false,"preview":"","truncated":false,"meta":{},"note":"image: no OCR text. Configure extract.ocr.provider=multimodal to enable image understanding","artifacts_report":"0 images, 0 tables"}"###,
+        r###"{"path":"/docs/scan.png","md_path":null,"format":"image","chars":0,"cached":false,"preview":"","truncated":false,"meta":{},"note":"image: no text read. Convert it with the document converter (fs.documentize) to get its description and text","artifacts_report":"0 images, 0 tables"}"###,
         None,
     ),
 ];

@@ -47,6 +47,7 @@ pub const DOC_SERVICE_EXTS: &[&str] = &[
     ".pdf", // PDF
     ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma", // audio
     ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpeg", ".mpg", // video
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", // pictures (SPEC-0141)
 ];
 
 /// The `User-Agent` of every request made to the document service.
@@ -1017,7 +1018,9 @@ mod tests {
         assert!(eligible("/talk.mp4"));
         assert!(!eligible("/notes.txt"));
         assert!(!eligible("/sheet.xlsx"));
-        assert!(!eligible("/logo.png"));
+        // Pictures are converted like documents (SPEC-0141).
+        assert!(eligible("/logo.png") && eligible("/Scan.JPG") && eligible("/a/b.tiff"));
+        assert!(!eligible("/logo.png.txt") && !eligible("/logo.svg"));
         assert!(!eligible("/noext"));
     }
 

@@ -20,7 +20,7 @@ const CAP: u64 = 16 * 1_048_576;
 
 /// The sources the stand in converters accept.
 fn extensions() -> Vec<String> {
-    ["pdf", "docx", "xlsx"].map(String::from).to_vec()
+    ["pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp"].map(String::from).to_vec()
 }
 
 /// How a file of a stand in bundle is written: plain text, `b64:` then base64

@@ -314,7 +314,7 @@ async fn e2e_0117_016_the_screen_lists_fourteen_sections_and_shows_the_secrets_a
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    for s in FOURTEEN {
+    for s in FOURTEEN.iter().filter(|s| **s != "extract") {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert!(html.contains("Secret blob.secret_key: set, ends with cdef"), "{html}");

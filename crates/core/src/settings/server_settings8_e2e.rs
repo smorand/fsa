@@ -6,8 +6,7 @@ use super::server_settings_e2e::{KEY_A, boot, boot_config, load_yaml, yaml_for};
 use super::server_settings4_e2e::{get, lines, nothing_stored, set};
 use super::server_settings5_e2e::put_raw;
 use super::server_settings6_e2e::{capture_logs, logged};
-use crate::config::{EmbeddingConfig, GitConfig, OcrConfig};
-use crate::docs::ocr::{MultimodalOcrProvider, OcrProvider};
+use crate::config::{EmbeddingConfig, GitConfig};
 use crate::git::oauth::device_flow::{DeviceFlowClient, HttpDeviceFlowClient};
 use crate::search::embedding::{EmbedTargets, StaticTargets};
 use serde_json::{Value, json};
@@ -328,41 +327,6 @@ fn token_forms(seen: &Seen) -> Vec<HashMap<String, String>> {
     seen.lock().unwrap().iter().filter(|f| f.contains_key("device_code")).cloned().collect()
 }
 
-/// A stand in for an OCR endpoint: records the `Authorization` header of each request.
-async fn ocr_stand_in() -> (String, Arc<Mutex<Vec<Option<String>>>>) {
-    use axum::{Router, http::HeaderMap, routing::post};
-    let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
-    let s = seen.clone();
-    let app = Router::new().route(
-        "/v1/chat",
-        post(move |headers: HeaderMap| {
-            let s = s.clone();
-            async move {
-                let auth =
-                    headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
-                s.lock().unwrap().push(auth);
-                axum::Json(json!({"choices": [{"message": {"content": "text"}}]}))
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}/v1/chat"), seen)
-}
-
-fn ocr_config(endpoint: &str, name: Option<&str>) -> OcrConfig {
-    OcrConfig {
-        provider: "multimodal".into(),
-        endpoint: endpoint.into(),
-        model: "m".into(),
-        api_key_env: name.map(str::to_string),
-        prompt: "p".into(),
-    }
-}
-
 const MARKER: &str = "s3cret-marker";
 
 /// Sets `name` to the marker for the duration of a test; the name is the test's own.
@@ -414,24 +378,6 @@ async fn e2e_0116_053_a_device_flow_never_reads_a_master_name() {
 }
 
 #[tokio::test]
-async fn e2e_0116_057_an_ocr_read_never_reads_a_master_name() {
-    let (url, seen) = ocr_stand_in().await;
-    let _v = EnvVar::set("FSA_DATABASE_URL");
-    let p = MultimodalOcrProvider::new(ocr_config(&url, Some("FSA_DATABASE_URL")));
-    let e = p.extract_text(b"x", "image/png").await.unwrap_err();
-    assert_eq!(
-        e.message,
-        "OCR key variable 'FSA_DATABASE_URL' is not allowed: the server reserves it"
-    );
-    assert_eq!(e.code, crate::errors::code::INVALID_ARGUMENT);
-    assert!(seen.lock().unwrap().is_empty());
-    let _k = EnvVar::set("E2E116_057_OCR_KEY");
-    let p = MultimodalOcrProvider::new(ocr_config(&url, Some("E2E116_057_OCR_KEY")));
-    p.extract_text(b"x", "image/png").await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), [Some(format!("Bearer {MARKER}"))]);
-}
-
-#[tokio::test]
 async fn e2e_0116_058_an_embedding_call_never_reads_a_master_name() {
     let cfg =
         EmbeddingConfig { api_key_env: "MCPFS_TOKEN_KEY".into(), ..EmbeddingConfig::default() };
@@ -446,7 +392,6 @@ async fn e2e_0116_058_an_embedding_call_never_reads_a_master_name() {
 #[tokio::test]
 async fn e2e_0116_106_every_master_name_is_refused_by_every_sink() {
     let (base, seen) = provider().await;
-    let (url, ocr_seen) = ocr_stand_in().await;
     for name in MASTER {
         // The variable holds the marker for the length of this iteration.
         // The two names the process itself reads from its environment are never set here:
@@ -477,14 +422,6 @@ async fn e2e_0116_106_every_master_name_is_refused_by_every_sink() {
                 ),
             ),
             (
-                MultimodalOcrProvider::new(ocr_config(&url, Some(name)))
-                    .extract_text(b"x", "image/png")
-                    .await
-                    .unwrap_err()
-                    .message,
-                format!("OCR key variable '{name}' is not allowed: the server reserves it"),
-            ),
-            (
                 StaticTargets(EmbeddingConfig {
                     api_key_env: name.into(),
                     ..EmbeddingConfig::default()
@@ -500,7 +437,7 @@ async fn e2e_0116_106_every_master_name_is_refused_by_every_sink() {
             assert_eq!(got, want);
         }
     }
-    assert!(token_forms(&seen).is_empty() && ocr_seen.lock().unwrap().is_empty());
+    assert!(token_forms(&seen).is_empty());
 }
 
 // ---- at the start ----------------------------------------------------------------------
@@ -698,35 +635,6 @@ async fn e2e_0116_136_a_stored_master_name_is_kept_and_a_read_says_no_restart() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_0116_137_a_stored_master_name_for_ocr_warns_once_and_is_refused_at_use() {
-    let d = tempfile::tempdir().unwrap();
-    let (url, seen) = ocr_stand_in().await;
-    let (logs, _g) = capture_logs();
-    let (_r, first) = boot(boot_config(d.path()), Some(KEY_A)).await.unwrap();
-    let mut v = get_value(&first, "extract").await;
-    v["ocr"]["api_key_env"] = json!("MCPFS_TOKEN_KEY");
-    put_text(&first, "extract", &v.to_string()).await;
-    drop((_r, first));
-    logs.lock().unwrap().clear();
-    let (_r, state) = boot(boot_config(d.path()), Some(KEY_A)).await.unwrap();
-    let log = logged(&logs);
-    assert_eq!(
-        log.matches(&master_warning("extract.ocr.api_key_env", "MCPFS_TOKEN_KEY")).count(),
-        1
-    );
-    assert!(!log.contains("the stored name is not used"));
-    let mut ocr = state.config.extract.ocr.clone();
-    ocr.provider = "multimodal".into();
-    ocr.endpoint = url;
-    let e = MultimodalOcrProvider::new(ocr).extract_text(b"x", "image/png").await.unwrap_err();
-    assert_eq!(
-        e.message,
-        "OCR key variable 'MCPFS_TOKEN_KEY' is not allowed: the server reserves it"
-    );
-    assert!(seen.lock().unwrap().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn e2e_0116_128_a_stored_name_outside_the_namespace_is_not_used() {
     let d = tempfile::tempdir().unwrap();
     let (base, seen) = provider().await;
@@ -758,30 +666,6 @@ async fn e2e_0116_128_a_stored_name_outside_the_namespace_is_not_used() {
     let out = s.get("git").await.unwrap();
     assert_eq!(out["value"]["gitlab_client_secret_env"], "E2E116_STORED_KEY");
     assert_eq!(out["restart_required"], true);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn e2e_0116_129_a_stored_ocr_name_outside_the_namespace_sends_no_key() {
-    let d = tempfile::tempdir().unwrap();
-    let (url, seen) = ocr_stand_in().await;
-    let (logs, _g) = capture_logs();
-    let _v = EnvVar::set("E2E116_STORED_OCR");
-    let (_r, first) = boot(boot_config(d.path()), Some(KEY_A)).await.unwrap();
-    let mut v = get_value(&first, "extract").await;
-    v["ocr"]["api_key_env"] = json!("E2E116_STORED_OCR");
-    put_text(&first, "extract", &v.to_string()).await;
-    drop((_r, first));
-    logs.lock().unwrap().clear();
-    let (_r, state) = boot(boot_config(d.path()), Some(KEY_A)).await.unwrap();
-    assert_eq!(
-        logged(&logs).matches(&not_used("extract.ocr.api_key_env", "E2E116_STORED_OCR")).count(),
-        1
-    );
-    let mut ocr = state.config.extract.ocr.clone();
-    ocr.provider = "multimodal".into();
-    ocr.endpoint = url;
-    MultimodalOcrProvider::new(ocr).extract_text(b"x", "image/png").await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), [None], "no Authorization header");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -876,47 +760,6 @@ async fn e2e_0116_104_a_yaml_github_name_outside_the_namespace_warns_and_is_read
     );
     poll(state.config.git.clone(), &base, "github").await.unwrap();
     assert_eq!(token_forms(&seen)[0]["client_secret"], MARKER);
-    assert!(!logged(&logs).contains(MARKER));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn e2e_0116_084_a_yaml_ocr_name_outside_the_namespace_warns_and_is_read() {
-    let d = tempfile::tempdir().unwrap();
-    let (url, seen) = ocr_stand_in().await;
-    let (logs, _g) = capture_logs();
-    let _v = EnvVar::set("E2E116_OCR_KEY");
-    let path = yaml_with(d.path(), json!({"extract": {"ocr": {"api_key_env": "E2E116_OCR_KEY"}}}));
-    let (_r, state) = boot(load_yaml(&path), Some(KEY_A)).await.unwrap();
-    assert_eq!(
-        logged(&logs).matches(&outside("extract.ocr.api_key_env", "E2E116_OCR_KEY")).count(),
-        1
-    );
-    let mut ocr = state.config.extract.ocr.clone();
-    ocr.provider = "multimodal".into();
-    ocr.endpoint = url;
-    MultimodalOcrProvider::new(ocr).extract_text(b"x", "image/png").await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), [Some(format!("Bearer {MARKER}"))]);
-    assert!(!logged(&logs).contains(MARKER));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn e2e_0116_109_an_ambient_ocr_name_in_a_yaml_file_warns_and_is_read() {
-    let d = tempfile::tempdir().unwrap();
-    let (url, seen) = ocr_stand_in().await;
-    let (logs, _g) = capture_logs();
-    let _v = EnvVar::set("AWS_SECRET_ACCESS_KEY");
-    let path =
-        yaml_with(d.path(), json!({"extract": {"ocr": {"api_key_env": "AWS_SECRET_ACCESS_KEY"}}}));
-    let (_r, state) = boot(load_yaml(&path), Some(KEY_A)).await.unwrap();
-    assert_eq!(
-        logged(&logs).matches(&outside("extract.ocr.api_key_env", "AWS_SECRET_ACCESS_KEY")).count(),
-        1
-    );
-    let mut ocr = state.config.extract.ocr.clone();
-    ocr.provider = "multimodal".into();
-    ocr.endpoint = url;
-    MultimodalOcrProvider::new(ocr).extract_text(b"x", "image/png").await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), [Some(format!("Bearer {MARKER}"))]);
     assert!(!logged(&logs).contains(MARKER));
 }
 
@@ -1136,15 +979,6 @@ async fn e2e_0116_186_the_converter_url_receives_the_stored_token() {
     let svc = crate::docs::service::from_config(&cfg).unwrap().unwrap();
     svc.to_markdown(b"PK", "deck.pptx").await.unwrap();
     assert_eq!(seen.lock().unwrap().as_slice(), [Some(MARKER.to_string())]);
-}
-
-#[tokio::test]
-async fn e2e_0116_187_the_ocr_endpoint_receives_the_key() {
-    let (url, seen) = ocr_stand_in().await;
-    let _v = EnvVar::set("FSA_SECRET_OCR_PIN187");
-    let p = MultimodalOcrProvider::new(ocr_config(&url, Some("FSA_SECRET_OCR_PIN187")));
-    p.extract_text(b"x", "image/png").await.unwrap();
-    assert_eq!(seen.lock().unwrap().as_slice(), [Some(format!("Bearer {MARKER}"))]);
 }
 
 #[tokio::test]

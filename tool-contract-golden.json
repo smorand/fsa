@@ -2310,7 +2310,7 @@
     },
     {
       "name": "fs.extract_text",
-      "description": "Extract a document to Markdown and store it as a companion .md next to the source (report.pdf -> report.md), reusing it if already up to date. Returns md_path + a preview; read the .md with fs.read for the full content. Handles PDF, DOCX, PPTX, XLSX, HTML, CSV, images (OCR via a configured multimodal provider) and text; audio/video unsupported.",
+      "description": "Extract a document to Markdown and store it as a companion .md next to the source (report.pdf -> report.md), reusing it if already up to date. Returns md_path + a preview; read the .md with fs.read for the full content. Handles PDF, DOCX, PPTX, XLSX, HTML, CSV, images (read from their stored conversion by the document converter) and text; audio/video unsupported.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2333,7 +2333,7 @@
             "default": 4000
           },
           "ocr": {
-            "description": "Enable OCR for images via a configured multimodal provider.",
+            "description": "No effect since pictures are read by the document converter; still accepted.",
             "type": "boolean",
             "default": true
           },

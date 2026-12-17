@@ -724,7 +724,8 @@ async fn e2e_0116_045_the_screen_lists_thirteen_sections_and_shows_a_refused_key
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    for s in super::server_settings::SECTIONS {
+    // `extract` only held the OCR keys, kept for old files and no longer shown (SPEC-0141).
+    for s in super::server_settings::SECTIONS.iter().filter(|s| **s != "extract") {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert_eq!(super::server_settings::SECTIONS.len(), 16);

@@ -4278,7 +4278,7 @@ mod tests {
     /// extension must leave nothing behind, not a file without its companion.
     #[tokio::test]
     async fn documented_write_refuses_an_ineligible_extension_before_writing() {
-        for path in ["/notes.txt", "/sheet.xlsx", "/logo.png"] {
+        for path in ["/notes.txt", "/sheet.xlsx", "/logo.svg"] {
             let f = fixture().await;
             let stub = StubDocService::ok(MD);
             let e = write_bytes_documented(

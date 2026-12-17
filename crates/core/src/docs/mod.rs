@@ -20,6 +20,8 @@ pub mod doco_service;
 pub(crate) mod doco_testkit;
 pub mod docx;
 pub mod extract;
+#[cfg(test)]
+mod image_input_e2e;
 pub mod manifest;
 #[cfg(test)]
 pub(crate) mod manifest_e2e;
@@ -34,6 +36,6 @@ pub(crate) mod zip_check;
 pub use docx::render_markdown_to_docx;
 pub use extract::{ExtractResult, Extractor, companion_md_path, extract_text};
 pub use mime::guess as guess_mime;
-pub use ocr::{MultimodalOcrProvider, NullOcrProvider, OcrProvider, provider_from_config};
+pub use ocr::{NullOcrProvider, OcrProvider, provider_from_config};
 pub use service::{ApiDocService, CliDocService, DOC_SERVICE_EXTS, DocService, redact};
 pub use symbols::{Definition, Reference, find_definitions, find_references, language_for};

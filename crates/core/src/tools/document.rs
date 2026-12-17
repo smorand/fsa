@@ -16,7 +16,7 @@ use crate::tools::{norm, volume};
 const EXTRACT_DESC: &str = "Extract a document to Markdown and store it as a companion .md next to the source \
 (report.pdf -> report.md), reusing it if already up to date. Returns md_path + a preview; \
 read the .md with fs.read for the full content. Handles PDF, DOCX, PPTX, XLSX, HTML, CSV, \
-images (OCR via a configured multimodal provider) and text; audio/video unsupported.";
+images (read from their stored conversion by the document converter) and text; audio/video unsupported.";
 
 #[cfg(test)]
 pub(crate) fn register(reg: &mut ToolRegistry) {
@@ -26,7 +26,11 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .req_str("path", "Absolute POSIX path of the source document.")
             .opt_int("max_chars", 200_000, "Maximum characters of Markdown to store.")
             .opt_int("preview_chars", 4_000, "Number of leading characters returned as a preview.")
-            .opt_bool("ocr", true, "Enable OCR for images via a configured multimodal provider.")
+            .opt_bool(
+                "ocr",
+                true,
+                "No effect since pictures are read by the document converter; still accepted.",
+            )
             .opt_bool(
                 "refresh",
                 false,
@@ -164,7 +168,7 @@ mod tests {
                  "path":{"description":"Absolute POSIX path of the source document.","type":"string"},
                  "max_chars":{"description":"Maximum characters of Markdown to store.","type":"integer","default":200000},
                  "preview_chars":{"description":"Number of leading characters returned as a preview.","type":"integer","default":4000},
-                 "ocr":{"description":"Enable OCR for images via a configured multimodal provider.","type":"boolean","default":true},
+                 "ocr":{"description":"No effect since pictures are read by the document converter; still accepted.","type":"boolean","default":true},
                  "refresh":{"description":"Force re-extraction even if the companion .md is up to date.","type":"boolean","default":false}},
                "required":["mount_id","path"]}"#,
         );
@@ -179,7 +183,7 @@ mod tests {
             "Extract a document to Markdown and store it as a companion .md next to the source \
              (report.pdf -> report.md), reusing it if already up to date. Returns md_path + a preview; \
              read the .md with fs.read for the full content. Handles PDF, DOCX, PPTX, XLSX, HTML, CSV, \
-             images (OCR via a configured multimodal provider) and text; audio/video unsupported.",
+             images (read from their stored conversion by the document converter) and text; audio/video unsupported.",
         );
     }
 

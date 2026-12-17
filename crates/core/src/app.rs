@@ -254,6 +254,13 @@ pub(crate) async fn build_with_install(
         runs.fail_interrupted().await.map_err(|e| anyhow::anyhow!(e.message))?;
     }
 
+    // SPEC-0141: the multimodal OCR provider is gone; a configuration that still names one says so.
+    if state.config.extract.ocr.provider != "none" {
+        tracing::warn!(
+            "extract.ocr.provider is ignored: images are read by the document converter (set one in Converters)"
+        );
+    }
+
     // SPEC-0138 R5: an install made before the registry keeps its projects on a backend called
     // `default`, built once from `infra.blob`.
     if let Some(backends) = state.stores.relational().backends() {

@@ -1453,6 +1453,12 @@ const LEGACY: &[(&str, &str)] = &[
     ("search", "reranking.endpoint"),
     ("search", "reranking.model"),
     ("search", "reranking.api_key_env"),
+    // The multimodal OCR provider is gone: the converter reads images (SPEC-0141).
+    ("extract", "ocr.provider"),
+    ("extract", "ocr.endpoint"),
+    ("extract", "ocr.model"),
+    ("extract", "ocr.api_key_env"),
+    ("extract", "ocr.prompt"),
 ];
 
 pub fn is_legacy(spec: &FieldSpec) -> bool {
