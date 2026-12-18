@@ -32,8 +32,6 @@ const YAML_MODEL: &str = "yaml-model";
 pub(crate) struct Searching {
     pub mode: &'static str,
     pub yaml_url: String,
-    /// The `search.reranking` block's URL, when the configuration has it on.
-    pub rerank_url: Option<String>,
 }
 
 fn key_b64() -> String {
@@ -133,11 +131,6 @@ impl Fx {
             config.search.embedding.endpoint = s.yaml_url.clone();
             config.search.embedding.model = YAML_MODEL.into();
             config.search.settle_delay_seconds = "0".into();
-            if let Some(url) = &s.rerank_url {
-                config.search.reranking.enabled = true;
-                config.search.reranking.endpoint = url.clone();
-                config.search.reranking.model = "yaml-reranker".into();
-            }
         }
         let config = Arc::new(config);
         let db = Arc::new(SqliteRelationalDb::open(root.join("admin.db")).unwrap());
@@ -1139,7 +1132,7 @@ async fn e2e_0102_022_deleting_a_provider_with_models() {
     let fx = Fx::new().await;
     let gpu = id_of(&fx.local("Local GPU").await, "provider_id");
     fx.model_of(&gpu, "a", "chat").await;
-    fx.model_of(&gpu, "b", "ocr").await;
+    fx.model_of(&gpu, "b", "reranker").await;
     let e = fx.delete_as(ALICE, &gpu).await.unwrap_err();
     assert_eq!(e, "ERR_INVALID_ARGUMENT: provider 'Local GPU' still has 2 model(s)");
     assert_eq!(fx.providers().await.len(), 1);
@@ -1280,7 +1273,7 @@ async fn e2e_0102_053_listing_the_models_of_one_provider_and_one_kind() {
     let e = fx.models_as(ALICE, "", "vision", "").await.unwrap_err();
     assert_eq!(
         e,
-        "ERR_INVALID_ARGUMENT: kind must be one of text_embedding, image_embedding, reranker, ocr, chat"
+        "ERR_INVALID_ARGUMENT: kind must be one of text_embedding, image_embedding, reranker, chat"
     );
 }
 
@@ -1336,10 +1329,7 @@ async fn e2e_0102_092_invalid_model_fields() {
             with(base("reranker"), "max_input_tokens", 1000001),
             "max_input_tokens must be between 1 and 1000000",
         ),
-        (
-            base("vision"),
-            "kind must be one of text_embedding, image_embedding, reranker, ocr, chat",
-        ),
+        (base("vision"), "kind must be one of text_embedding, image_embedding, reranker, chat"),
         (with(base("chat"), "dimension", 0), "dimension applies to embedding kinds only"),
         (
             json!({"provider_id": gpu, "name": "", "kind": "chat"}),
@@ -1558,7 +1548,7 @@ async fn e2e_0102_033_a_kind_that_has_no_default() {
     let text =
         "ERR_INVALID_ARGUMENT: kind must be 'text_embedding', 'image_embedding' or 'reranker'";
     assert_eq!(fx.set_default("chat", &mid_of(&m)).await.unwrap_err(), text);
-    assert_eq!(fx.clear_default("ocr").await.unwrap_err(), text);
+    assert_eq!(fx.clear_default("chat").await.unwrap_err(), text);
     assert_eq!(
         fx.defaults().await,
         json!({"text_embedding": null, "image_embedding": null, "reranker": null})
@@ -1900,12 +1890,7 @@ fn embedding_calls(stub: &EmbedStub) -> Vec<Call> {
 
 #[cfg(feature = "rag")]
 async fn searching_on(yaml: &EmbedStub, mode: &'static str) -> Fx {
-    Fx::searching(Searching {
-        mode,
-        yaml_url: format!("{}/v1/embeddings", yaml.base),
-        rerank_url: None,
-    })
-    .await
+    Fx::searching(Searching { mode, yaml_url: format!("{}/v1/embeddings", yaml.base) }).await
 }
 
 /// SPEC-0102/E2E-016: the default's provider secret cannot be read once the
@@ -2028,10 +2013,8 @@ async fn e2e_0102_042_the_dimension_of_vectors_matches_the_default() {
         .model(json!({"provider_id": p, "name": "narrow", "kind": "text_embedding", "dimension": 1023}))
         .await
         .unwrap();
-    assert_eq!(
-        fx.set_default("text_embedding", &id_of(&narrow, "model_id")).await.unwrap_err(),
-        "ERR_INVALID_ARGUMENT: the default text embedding model must have dimension 1024"
-    );
+    // Since SPEC-0108 a model has its own width, so a default of another width is accepted.
+    fx.set_default("text_embedding", &id_of(&narrow, "model_id")).await.unwrap();
 }
 
 /// SPEC-0102/E2E-100: no default: the configuration's service is called.
@@ -2110,7 +2093,7 @@ async fn e2e_0102_113_a_default_embedding_model_with_search_mode_bm25() {
     assert_eq!(fx.search("bm25", "guide").await.unwrap(), vec!["/guide.md".to_string()]);
     assert!(a.calls().is_empty() && c.calls().is_empty());
     let yaml_url = format!("{}/v1/embeddings", c.base);
-    fx.restart_searching(Searching { mode: "both", yaml_url, rerank_url: None }).await;
+    fx.restart_searching(Searching { mode: "both", yaml_url }).await;
     fx.index_mode("both").await;
     assert_eq!(fx.save("/next.md", "the next page").await["state"], json!("done"));
     let calls = embedding_calls(&a);
@@ -2240,14 +2223,9 @@ impl Fx {
 }
 
 #[cfg(feature = "rag")]
-async fn searching_with_rerank(c: &EmbedStub, r: &RerankStub) -> Fx {
+async fn searching_with_rerank(c: &EmbedStub) -> Fx {
     let yaml_url = format!("{}/v1/embeddings", c.base);
-    Fx::searching(Searching {
-        mode: "both",
-        yaml_url,
-        rerank_url: Some(format!("{}/v1/rerank", r.base)),
-    })
-    .await
+    Fx::searching(Searching { mode: "both", yaml_url }).await
 }
 
 #[cfg(feature = "rag")]
@@ -2264,7 +2242,7 @@ fn rerank_calls(stub: &RerankStub) -> Vec<Call> {
 #[tokio::test]
 async fn e2e_0102_040_the_default_reranker_drives_reranking() {
     let (c, r) = (EmbedStub::start(1024).await, RerankStub::start().await);
-    let fx = searching_with_rerank(&c, &r).await;
+    let fx = searching_with_rerank(&c).await;
     fx.twenty_guides().await;
     let fused = fx.ranked(20, false).await;
     assert_eq!(fused.len(), 20);
@@ -2291,7 +2269,7 @@ async fn e2e_0102_040_the_default_reranker_drives_reranking() {
 #[tokio::test]
 async fn e2e_0102_102_a_registry_without_defaults_changes_nothing() {
     let (c, r) = (EmbedStub::start(1024).await, RerankStub::start().await);
-    let fx = searching_with_rerank(&c, &r).await;
+    let fx = searching_with_rerank(&c).await;
     fx.twenty_guides().await;
     let before = fx.ranked(20, true).await;
     let p = id_of(
@@ -2315,7 +2293,7 @@ async fn e2e_0102_102_a_registry_without_defaults_changes_nothing() {
 async fn e2e_0102_107_a_bearer_reranker() {
     let (c, r) = (EmbedStub::start(1024).await, RerankStub::start().await);
     r.require("rk-1");
-    let fx = searching_with_rerank(&c, &r).await;
+    let fx = searching_with_rerank(&c).await;
     fx.twenty_guides().await;
     let fused = fx.ranked(20, false).await;
     fx.reranker_on("Rerank Cloud", &r.base, Some("rk-1")).await;
@@ -2332,7 +2310,7 @@ async fn e2e_0102_107_a_bearer_reranker() {
 #[tokio::test]
 async fn e2e_0102_108_a_reranker_that_answers_with_an_error() {
     let (c, r) = (EmbedStub::start(1024).await, RerankStub::start().await);
-    let fx = searching_with_rerank(&c, &r).await;
+    let fx = searching_with_rerank(&c).await;
     fx.twenty_guides().await;
     let fused = fx.ranked(20, false).await;
     fx.reranker_on("Local Rerank", &r.base, None).await;
@@ -2349,7 +2327,7 @@ async fn e2e_0102_108_a_reranker_that_answers_with_an_error() {
 #[tokio::test]
 async fn e2e_0102_114_reranking_not_asked_for() {
     let (c, r) = (EmbedStub::start(1024).await, RerankStub::start().await);
-    let fx = searching_with_rerank(&c, &r).await;
+    let fx = searching_with_rerank(&c).await;
     fx.twenty_guides().await;
     fx.reranker_on("Local Rerank", &r.base, None).await;
     let off = fx.ranked(20, false).await;
@@ -3174,8 +3152,7 @@ async fn e2e_0128_e2e004_change_logs_have_their_own_screen_after_settings() {
 #[tokio::test]
 async fn e2e_0140_r1_001_a_registry_model_alone_is_enough_for_semantic_search() {
     let a = EmbedStub::start(1024).await;
-    let fx =
-        Fx::searching(Searching { mode: "both", yaml_url: String::new(), rerank_url: None }).await;
+    let fx = Fx::searching(Searching { mode: "both", yaml_url: String::new() }).await;
     fx.default_on("Local GPU", &a.base, None).await;
     fx.index_mode("both").await;
     assert_eq!(fx.save("/guide.md", "the guide").await["state"], json!("done"));
@@ -3186,8 +3163,7 @@ async fn e2e_0140_r1_001_a_registry_model_alone_is_enough_for_semantic_search() 
 #[cfg(feature = "rag")]
 #[tokio::test]
 async fn e2e_0140_r1_002_no_model_anywhere_names_models_in_the_refusal() {
-    let fx =
-        Fx::searching(Searching { mode: "both", yaml_url: String::new(), rerank_url: None }).await;
+    let fx = Fx::searching(Searching { mode: "both", yaml_url: String::new() }).await;
     let e = fx.search("rag", "guide").await.unwrap_err();
     assert!(e.contains("default one in Models") && !e.contains("search.embedding.endpoint"), "{e}");
 }

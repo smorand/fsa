@@ -126,3 +126,26 @@ async fn e2e_0141_r7_003_a_stored_extract_row_is_dropped_at_the_start() {
     super::server_settings_boot::apply(config, fx.state.admin.as_ref(), None).await.unwrap();
     assert!(!store.all_server_settings().await.unwrap().iter().any(|r| r.section == "extract"));
 }
+
+/// A `search` row written before the reranking keys went away still starts the server.
+#[tokio::test]
+async fn e2e_0141_r8_001_a_stored_search_row_with_the_old_reranking_keys_still_starts() {
+    let fx = Fx::new().await;
+    let store = fx.state.admin.settings().unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let row = super::server_settings_store::ServerSettingRow {
+        section: "search".into(),
+        value: r#"{"reranking":{"enabled":true,"endpoint":"http://x","model":"m","api_key_env":"","top_n":7}}"#
+            .into(),
+        secret_enc: None,
+        updated_at: "2026-12-18T00:00:00Z".into(),
+        updated_by: "system:yaml".into(),
+    };
+    super::store::SettingsStore::put_server_setting(&mut tx, &row, false).await.unwrap();
+    tx.commit().await.unwrap();
+    let config = (*fx.state.config).clone();
+    let out = super::server_settings_boot::apply(config, fx.state.admin.as_ref(), None)
+        .await
+        .expect("the old keys are dropped, not refused");
+    assert_eq!(out.search.reranking.top_n, 7);
+}

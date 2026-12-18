@@ -77,7 +77,7 @@ struct SecretKey {
     empty_ok: bool,
 }
 
-const SECRET_KEYS: [SecretKey; 4] = [
+const SECRET_KEYS: [SecretKey; 3] = [
     SecretKey {
         section: "git",
         pointer: "/github_client_secret_env",
@@ -99,14 +99,6 @@ const SECRET_KEYS: [SecretKey; 4] = [
         pointer: "/embedding/api_key_env",
         dotted: "search.embedding.api_key_env",
         sink: "EMBEDDING",
-        null_ok: false,
-        empty_ok: true,
-    },
-    SecretKey {
-        section: "search",
-        pointer: "/reranking/api_key_env",
-        dotted: "search.reranking.api_key_env",
-        sink: "RERANKING",
         null_ok: false,
         empty_ok: true,
     },

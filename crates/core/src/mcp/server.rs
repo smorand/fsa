@@ -1943,7 +1943,7 @@ pub struct CreateModelArgs {
     pub provider_id: String,
     /// Name of the model, 1 to 128 characters, unique within its provider without regard to case.
     pub name: String,
-    /// Kind: text_embedding, image_embedding, reranker, ocr or chat.
+    /// Kind: text_embedding, image_embedding, reranker or chat.
     pub kind: String,
     /// Size of the vectors, 1 to 8192; optional for the two embedding kinds (measured on the provider when omitted), refused for the others.
     #[serde(default)]
@@ -4494,7 +4494,7 @@ impl McpServer {
 
     #[tool(
         name = "admin.create_model",
-        description = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only)."
+        description = "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only)."
     )]
     pub(crate) async fn admin_create_model(
         &self,

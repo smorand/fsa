@@ -346,7 +346,7 @@ fn labelled(label: &str, control: &str) -> String {
 }
 
 fn kind_options(selected: &str) -> String {
-    ["text_embedding", "image_embedding", "reranker", "ocr", "chat"]
+    ["text_embedding", "image_embedding", "reranker", "chat"]
         .iter()
         .map(|k| format!("<option{}>{k}</option>", if *k == selected { " selected" } else { "" }))
         .collect()
@@ -607,7 +607,7 @@ fn page(
     out.push_str(&format!(
         "<section class=\"panel{}\" id=\"mt-models\"><div class=\"card\"><div class=\"card-h row\"><div class=\"row\"><h2>Models</h2>{}</div>{new_model}</div>",
         on("models"),
-        app_shell::tip("A model is registered under a provider with its type: text embedding (search by text), image embedding (search by image), reranker, ocr or chat. The star makes it the server default of its type; the play button sends it a real request."),
+        app_shell::tip("A model is registered under a provider with its type: text embedding (search by text), image embedding (search by image), reranker or chat. The star makes it the server default of its type; the play button sends it a real request."),
     ));
     if models_.is_empty() {
         let hint = if providers.is_empty() {

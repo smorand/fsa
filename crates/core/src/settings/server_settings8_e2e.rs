@@ -34,16 +34,14 @@ fn patch_of(dotted: &str, v: Value) -> (&'static str, Value) {
         "git.github_client_secret_env" => ("git", json!({"github_client_secret_env": v})),
         "git.gitlab_client_secret_env" => ("git", json!({"gitlab_client_secret_env": v})),
         "search.embedding.api_key_env" => ("search", json!({"embedding": {"api_key_env": v}})),
-        "search.reranking.api_key_env" => ("search", json!({"reranking": {"api_key_env": v}})),
         other => panic!("{other}"),
     }
 }
 
-const FIVE: [&str; 4] = [
+const FIVE: [&str; 3] = [
     "git.github_client_secret_env",
     "git.gitlab_client_secret_env",
     "search.embedding.api_key_env",
-    "search.reranking.api_key_env",
 ];
 
 fn sink(dotted: &str) -> &'static str {
@@ -51,7 +49,7 @@ fn sink(dotted: &str) -> &'static str {
         "git.github_client_secret_env" => "GITHUB",
         "git.gitlab_client_secret_env" => "GITLAB",
         "search.embedding.api_key_env" => "EMBEDDING",
-        _ => "RERANKING",
+        _ => "EMBEDDING",
     }
 }
 
@@ -118,9 +116,6 @@ async fn e2e_0116_051_a_name_outside_the_namespace_or_the_form_is_refused() {
     let e = "search.embedding.api_key_env";
     assert_eq!(refused_name(&fx, e, json!("a b")).await, form(e, "a b"));
     assert_eq!(refused_name(&fx, e, Value::Null).await, form(e, ""));
-    let r = "search.reranking.api_key_env";
-    assert_eq!(refused_name(&fx, r, json!("x y")).await, form(r, "x y"));
-    assert_eq!(refused_name(&fx, r, Value::Null).await, form(r, ""));
     for section in ["git", "search"] {
         assert_eq!(get(&fx, section).await["source"], "default");
     }
@@ -130,7 +125,6 @@ async fn e2e_0116_051_a_name_outside_the_namespace_or_the_form_is_refused() {
     }
     try_name(&fx, g, Value::Null).await.unwrap();
     try_name(&fx, e, json!("")).await.unwrap();
-    try_name(&fx, r, json!("")).await.unwrap();
 }
 
 #[tokio::test]
@@ -149,15 +143,11 @@ async fn e2e_0116_052_a_stored_name_is_not_judged_by_a_change_that_does_not_give
 async fn e2e_0116_065_an_empty_or_null_name_where_none_is_not_allowed_is_refused() {
     let fx = Fx::new().await;
     let e = "search.embedding.api_key_env";
-    let r = "search.reranking.api_key_env";
     let g = "git.github_client_secret_env";
-    for (d, n) in
-        [(e, "FSA_SECRET_EMBEDDING_A"), (r, "FSA_SECRET_RERANKING_A"), (g, "FSA_SECRET_GITHUB_A")]
-    {
+    for (d, n) in [(e, "FSA_SECRET_EMBEDDING_A"), (g, "FSA_SECRET_GITHUB_A")] {
         try_name(&fx, d, json!(n)).await.unwrap();
     }
     assert_eq!(refused_name(&fx, e, Value::Null).await, form(e, ""));
-    assert_eq!(refused_name(&fx, r, Value::Null).await, form(r, ""));
     assert_eq!(refused_name(&fx, g, json!("")).await, form(g, ""));
     assert_eq!(get(&fx, "git").await["value"]["github_client_secret_env"], "FSA_SECRET_GITHUB_A");
 }
@@ -183,14 +173,14 @@ async fn e2e_0116_072_each_key_accepts_its_own_defaults_only() {
 #[tokio::test]
 async fn e2e_0116_073_an_ambient_variable_is_refused_a_namespace_name_is_accepted() {
     let fx = Fx::new().await;
-    let o = "search.reranking.api_key_env";
+    let o = "search.embedding.api_key_env";
     for n in ["DATABASE_URL", "PGPASSWORD", "HOME", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY"] {
         assert_eq!(refused_name(&fx, o, json!(n)).await, form(o, n));
     }
     let g = "git.github_client_secret_env";
     assert_eq!(refused_name(&fx, g, json!("GITHUB_TOKEN")).await, form(g, "GITHUB_TOKEN"));
     nothing_stored(&fx, "search").await;
-    try_name(&fx, o, json!("FSA_SECRET_RERANKING_OPENAI")).await.unwrap();
+    try_name(&fx, o, json!("FSA_SECRET_EMBEDDING_OPENAI")).await.unwrap();
 }
 
 #[tokio::test]
@@ -760,19 +750,6 @@ async fn e2e_0116_091_a_yaml_embedding_name_outside_the_namespace_warns_and_is_r
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn e2e_0116_092_a_yaml_reranking_name_outside_the_namespace_warns() {
-    let d = tempfile::tempdir().unwrap();
-    let (logs, _g) = capture_logs();
-    let path =
-        yaml_with(d.path(), json!({"search": {"reranking": {"api_key_env": "E2E116_RR_KEY"}}}));
-    let _booted = boot(load_yaml(&path), Some(KEY_A)).await.unwrap();
-    assert_eq!(
-        logged(&logs).matches(&outside("search.reranking.api_key_env", "E2E116_RR_KEY")).count(),
-        1
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn e2e_0116_093_namespace_and_default_names_are_not_warned_about() {
     let d = tempfile::tempdir().unwrap();
     let (logs, _g) = capture_logs();
@@ -794,10 +771,7 @@ async fn e2e_0116_093_namespace_and_default_names_are_not_warned_about() {
 async fn e2e_0116_107_an_empty_name_is_not_warned_about() {
     let d = tempfile::tempdir().unwrap();
     let (logs, _g) = capture_logs();
-    let path = yaml_with(
-        d.path(),
-        json!({"search": {"embedding": {"api_key_env": ""}, "reranking": {"api_key_env": ""}}}),
-    );
+    let path = yaml_with(d.path(), json!({"search": {"embedding": {"api_key_env": ""}}}));
     let _booted = boot(load_yaml(&path), Some(KEY_A)).await.unwrap();
     assert!(!logged(&logs).contains("outside the secret namespace"));
 }

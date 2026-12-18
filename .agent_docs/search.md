@@ -19,10 +19,6 @@ search:
     dimensions: 1536    # must match the model; frozen after first index call
 
   reranking:
-    enabled: false      # set true to call the rerank endpoint on search.query
-    endpoint: ""        # Cohere/Jina rerank URL
-    model: ""
-    api_key_env: FSA_SECRET_RERANKING_KEY  # same rule, FSA_SECRET_RERANKING_
     top_n: 10           # how many chunks to send to the reranker
 ```
 

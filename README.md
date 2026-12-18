@@ -610,7 +610,7 @@ document from its document view. Run the acceptance tests with
 Platform administrators keep the model providers and their models in the admin database (SPEC-0102):
 a provider has a name, an endpoint, an authentication scheme (`none` or `bearer`) and, for `bearer`, a
 secret stored encrypted under `FSA_TOKEN_KEY` and never returned (answers carry `has_secret` only). A model
-has a provider, a kind (`text_embedding`, `image_embedding`, `reranker`, `ocr`, `chat`), a dimension for
+has a provider, a kind (`text_embedding`, `image_embedding`, `reranker`, `chat`), a dimension for
 the embedding kinds and an optional input token limit. The server defaults, one text embedding model and
 one reranker, replace the `search.embedding` and `search.reranking` YAML blocks while set (clearing a
 default returns to the YAML); a text embedding default is used at its own measured dimension (no platform width to declare); projects indexed before must recalculate.
@@ -861,8 +861,8 @@ the `Authorization` header and every message of the token check are unchanged. `
 through the tools (it prefixes export links that carry a credential); the MCP path must be one the router can mount.
 
 The variables that name a secret (`git.github_client_secret_env`, `git.gitlab_client_secret_env`,
-`search.embedding.api_key_env`, `search.reranking.api_key_env`) accept, through the tools, the default name of the key or
-`FSA_SECRET_<GITHUB|GITLAB|EMBEDDING|RERANKING>_` followed by capital letters, digits and underscores; the twelve variables
+`search.embedding.api_key_env`) accept, through the tools, the default name of the key or
+`FSA_SECRET_<GITHUB|GITLAB|EMBEDDING>_` followed by capital letters, digits and underscores; the twelve variables
 the server itself reads (`FSA_TOKEN_KEY`, `FSA_DATABASE_URL`, the MinIO and DSN variables) are never read as such a secret.
 A YAML file keeps any other name with a warning at the start; a name that a stored section holds outside the namespace is
 not used.

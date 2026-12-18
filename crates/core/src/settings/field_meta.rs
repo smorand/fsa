@@ -626,38 +626,6 @@ pub const FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         section: "search",
-        path: "reranking.enabled",
-        label: "Enable reranking",
-        kind: FieldKind::Bool,
-        unit: None,
-        helper: "Re scores top search hits via a Cohere/Jina compatible HTTP POST /rerank API ({model, query, documents, top_n} -> {results: [{index, relevance_score}]}). Configure the reranker provider, endpoint, API key and default model in /app/models (kind: reranker).",
-    },
-    FieldSpec {
-        section: "search",
-        path: "reranking.endpoint",
-        label: "Reranking endpoint URL (legacy)",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "Legacy YAML field. At runtime FSA calls the default 'reranker' model registered in /app/models (Cohere/Jina compatible /rerank endpoint).",
-    },
-    FieldSpec {
-        section: "search",
-        path: "reranking.model",
-        label: "Reranking model name (legacy)",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "Legacy YAML field. Register your reranker model (for example jina-reranker-v2-base-multilingual or rerank-v3.5) and mark it default in /app/models.",
-    },
-    FieldSpec {
-        section: "search",
-        path: "reranking.api_key_env",
-        label: "Reranking API key env var (legacy)",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "Legacy YAML field. Store your reranker provider's API key encrypted in /app/models instead.",
-    },
-    FieldSpec {
-        section: "search",
         path: "reranking.top_n",
         label: "Reranking top N",
         kind: FieldKind::Int,
@@ -1385,17 +1353,13 @@ pub const FIELDS: &[FieldSpec] = &[
 ];
 
 /// Fields kept for files and databases written before the model registry (SPEC-0102): still read
-/// and still valid, but no longer shown or sent by the screen. The text embedding fallback and
-/// the dead reranking keys of `search`; the models themselves live in Models (SPEC-0140).
+/// and still valid, but no longer shown or sent by the screen. The text embedding fallback of
+/// `search`; the models themselves live in Models (SPEC-0140).
 const LEGACY: &[(&str, &str)] = &[
     ("search", "embedding.endpoint"),
     ("search", "embedding.model"),
     ("search", "embedding.api_key_env"),
     ("search", "embedding.dimensions"),
-    ("search", "reranking.enabled"),
-    ("search", "reranking.endpoint"),
-    ("search", "reranking.model"),
-    ("search", "reranking.api_key_env"),
 ];
 
 pub fn is_legacy(spec: &FieldSpec) -> bool {

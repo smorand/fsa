@@ -26,11 +26,10 @@ struct SecretName {
     sink: &'static str,
 }
 
-const SECRET_NAMES: [SecretName; 4] = [
+const SECRET_NAMES: [SecretName; 3] = [
     SecretName { section: "git", dotted: "git.github_client_secret_env", sink: "GITHUB" },
     SecretName { section: "git", dotted: "git.gitlab_client_secret_env", sink: "GITLAB" },
     SecretName { section: "search", dotted: "search.embedding.api_key_env", sink: "EMBEDDING" },
-    SecretName { section: "search", dotted: "search.reranking.api_key_env", sink: "RERANKING" },
 ];
 
 impl SecretName {
@@ -39,8 +38,7 @@ impl SecretName {
         match self.dotted {
             "git.github_client_secret_env" => c.git.github_client_secret_env.clone(),
             "git.gitlab_client_secret_env" => Some(c.git.gitlab_client_secret_env.clone()),
-            "search.embedding.api_key_env" => Some(c.search.embedding.api_key_env.clone()),
-            _ => Some(c.search.reranking.api_key_env.clone()),
+            _ => Some(c.search.embedding.api_key_env.clone()),
         }
     }
 
@@ -52,8 +50,7 @@ impl SecretName {
                 c.git.gitlab_client_secret_env =
                     crate::config::GitConfig::default().gitlab_client_secret_env
             }
-            "search.embedding.api_key_env" => c.search.embedding.api_key_env = String::new(),
-            _ => c.search.reranking.api_key_env = String::new(),
+            _ => c.search.embedding.api_key_env = String::new(),
         }
     }
 
@@ -99,6 +96,26 @@ fn yaml_importable(section: &str, config: &ServerConfig) -> anyhow::Result<bool>
 /// do not sit in the database for good (`extract`, the OCR keys, SPEC-0141).
 const RETIRED: [&str; 1] = ["extract"];
 
+/// Keys a stored section may still hold from an older version: dropped before the section is read,
+/// so a database written before their removal still starts (the search reranking keys, which the
+/// default reranker of Models replaced in SPEC-0102).
+const RETIRED_KEYS: [(&str, &str, &str); 4] = [
+    ("search", "reranking", "enabled"),
+    ("search", "reranking", "endpoint"),
+    ("search", "reranking", "model"),
+    ("search", "reranking", "api_key_env"),
+];
+
+fn drop_retired_keys(section: &str, value: &mut Value) {
+    for (sec, parent, key) in RETIRED_KEYS {
+        if sec == section {
+            if let Some(o) = value.get_mut(parent).and_then(Value::as_object_mut) {
+                o.remove(key);
+            }
+        }
+    }
+}
+
 /// `config` as the stored settings make it. An unreadable secret, a stored
 /// value the sections no longer accept, or a result `validate()` refuses stops
 /// the boot naming the section.
@@ -121,6 +138,7 @@ pub async fn apply(
             Some(row) => {
                 let mut full: Value = serde_json::from_str(&row.value)
                     .map_err(|_| anyhow::anyhow!("the stored setting '{section}' is unreadable"))?;
+                drop_retired_keys(section, &mut full);
                 if let Some(blob) = &row.secret_enc {
                     let secrets = decrypt_all(key, blob).ok_or_else(|| {
                         anyhow::anyhow!(

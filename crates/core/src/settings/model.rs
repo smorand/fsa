@@ -22,7 +22,7 @@ pub struct Provider {
     pub updated_at: String,
 }
 
-pub const KINDS: [&str; 5] = ["text_embedding", "image_embedding", "reranker", "ocr", "chat"];
+pub const KINDS: [&str; 4] = ["text_embedding", "image_embedding", "reranker", "chat"];
 
 /// A model as every surface answers it; `is_default` is computed from the
 /// `default_model` table, never stored on the model.

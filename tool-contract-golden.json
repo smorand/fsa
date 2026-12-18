@@ -160,7 +160,7 @@
     },
     {
       "name": "admin.create_model",
-      "description": "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker, ocr or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only).",
+      "description": "Register a model of a provider: a name, a kind (text_embedding, image_embedding, reranker or chat), for the embedding kinds the dimension is measured with one request to the provider, and optionally a limit of input tokens (platform admin only).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -173,7 +173,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Kind: text_embedding, image_embedding, reranker, ocr or chat.",
+            "description": "Kind: text_embedding, image_embedding, reranker or chat.",
             "type": "string"
           },
           "dimension": {

@@ -531,7 +531,7 @@ pub(crate) async fn set_index_mode_for(
         ToolError::not_supported("search is not enabled; set search.enabled: true in config")
     })?;
     if new_mode.needs_embedding()
-        && !crate::tools::search_semantic::embedding_available(state, project_id).await
+        && !crate::tools::search_semantic::embedding_available(state, project_id).await?
     {
         return Err(ToolError::invalid_argument(format!(
             "index mode '{new_mode}' needs a text embedding model: set a default one in Models, or give the project one"

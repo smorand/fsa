@@ -174,12 +174,9 @@ impl World {
         let mut dims: Vec<(&str, usize)> = vec![("yaml-model", 1024)];
         dims.extend(models.iter().map(|(n, _, d)| (*n, *d)));
         let stub = ModelStub::start(&dims).await;
-        let fx = Fx::searching(Searching {
-            mode,
-            yaml_url: format!("{}/v1/embeddings", stub.base),
-            rerank_url: None,
-        })
-        .await;
+        let fx =
+            Fx::searching(Searching { mode, yaml_url: format!("{}/v1/embeddings", stub.base) })
+                .await;
         let p = fx
             .create(json!({"name": "Local", "endpoint": format!("{}/v1", stub.base)}))
             .await

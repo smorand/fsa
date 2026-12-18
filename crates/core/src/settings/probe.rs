@@ -372,7 +372,7 @@ pub async fn probe_converter(
     Ok(out)
 }
 
-/// Tests remote connectivity for a supported `/app/settings` section (`extract`, `doc_service`,
+/// Tests remote connectivity for a supported `/app/settings` section (`doc_service`,
 /// `search`, `context7`).
 pub async fn probe_setting(state: &AppState, person: &str, section: &str) -> Result<ProbeResult> {
     state.require_admin(person)?;
@@ -380,26 +380,6 @@ pub async fn probe_setting(state: &AppState, person: &str, section: &str) -> Res
     let sec = ss.get(section).await?;
     let v = &sec["value"];
     let res = match section {
-        "extract" => {
-            let prov = v.pointer("/ocr/provider").and_then(Value::as_str).unwrap_or("none");
-            if prov == "none" {
-                ProbeResult::fail("OCR provider is set to 'none'.")
-            } else {
-                let ep = v.pointer("/ocr/endpoint").and_then(Value::as_str).unwrap_or("");
-                let env_key = v
-                    .pointer("/ocr/api_key_env")
-                    .and_then(Value::as_str)
-                    .and_then(|k| std::env::var(k).ok());
-                let models_url = join_url(ep, "/models");
-                probe_http_reach(
-                    &format!("OCR ({prov})"),
-                    &models_url,
-                    Some("Authorization"),
-                    env_key.as_deref(),
-                )
-                .await
-            }
-        }
         "doc_service" => {
             let mode = v.get("mode").and_then(Value::as_str).unwrap_or("cli");
             if mode == "cli" {
@@ -471,23 +451,13 @@ pub async fn probe_setting(state: &AppState, person: &str, section: &str) -> Res
                     notes.push(r.message);
                 }
             }
-            if v.pointer("/reranking/enabled").and_then(Value::as_bool) == Some(true) {
-                let reg =
-                    Registry::of(state.admin.as_ref(), state.config.search.embedding.dimensions)?;
-                let defs = reg.default_models().await?;
-                if let Some(rm) = defs.reranker {
-                    let rr = probe_model(state, person, &rm.model_id).await?;
-                    if !rr.ok {
-                        all_ok = false;
-                    }
-                    notes.push(rr.message);
-                } else {
+            let reg = Registry::of(state.admin.as_ref(), state.config.search.embedding.dimensions)?;
+            if let Some(rm) = reg.default_models().await?.reranker {
+                let rr = probe_model(state, person, &rm.model_id).await?;
+                if !rr.ok {
                     all_ok = false;
-                    notes.push(
-                        "Reranking is enabled, but no default reranker model is set in /app/models."
-                            .to_string(),
-                    );
                 }
+                notes.push(rr.message);
             }
             ProbeResult { ok: all_ok, message: notes.join(" ") }
         }

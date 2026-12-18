@@ -109,15 +109,16 @@ async fn index_one(
 /// Whether `project` can embed text: its own model, else the server default model of Models, else
 /// the fallback of the file configuration (`search.embedding`). The registry comes first: a server
 /// that only has models in Models must not be refused for lacking the old endpoint field.
-pub(crate) async fn embedding_available(state: &AppState, project: &str) -> bool {
+/// A model that exists but cannot be used (its secret is unreadable) is an error, not an absence:
+/// the caller must read the real cause.
+pub(crate) async fn embedding_available(state: &AppState, project: &str) -> Result<bool> {
     use crate::search::embedding::EmbedTargets;
     let targets = crate::settings::RegistryTargets {
         admin: state.admin.clone(),
         fallback: state.config.search.embedding.clone(),
     };
-    targets.target_for(project).await.is_ok_and(|pt| {
-        pt.target.url.starts_with("http://") || pt.target.url.starts_with("https://")
-    })
+    let pt = targets.target_for(project).await?;
+    Ok(pt.target.url.starts_with("http://") || pt.target.url.starts_with("https://"))
 }
 
 /// The embedding failure texts read as the service being unreachable, the
@@ -149,7 +150,7 @@ pub(crate) async fn query(
     let backend = backend(state)?;
 
     if matches!(mode.as_str(), "rag" | "both") {
-        if !embedding_available(state, mount).await {
+        if !embedding_available(state, mount).await? {
             return Err(ToolError::not_supported(
                 "mode rag/both needs a text embedding model: set a default one in Models, or give the project one",
             ));
