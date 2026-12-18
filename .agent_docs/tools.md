@@ -497,7 +497,7 @@ Rules (2026-10-10, SPEC-0019):
 
 | Tool | Purpose | Parameters | Returns | Annotations | Auth |
 |---|---|---|---|---|---|
-| `fs.extract_text` | document to Markdown, stored as a companion `.md` | `path`, `max_chars:int=200000`, `preview_chars:int=4000`, `ocr:bool=true`, `refresh:bool=false` | `path`, `md_path`, `format`, `chars`, `cached`, `preview` (+ `note` on a PDF, see SPEC-0094 below) | !D,!RO,I,OW | member |
+| `fs.extract_text` | document to Markdown, stored as a companion `.md` | `path`, `max_chars:int=200000`, `preview_chars:int=4000`, `refresh:bool=false` | `path`, `md_path`, `format`, `chars`, `cached`, `preview` (+ `note` on a PDF, see SPEC-0094 below) | !D,!RO,I,OW | member |
 | `fs.write_docx` | render Markdown into a `.docx` | `path`, `markdown`, `title=null`, `overwrite:bool=false` | `path`, `bytes_written`, `overwritten` | D,!RO,!I,!OW | member |
 | `fs.documentize` | convert a stored document through the external `doc_service` | `path`, `overwrite:bool=false` (ignored) | `path`, `characters`, `artifacts_report` | !D,!RO,I,OW | member |
 

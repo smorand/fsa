@@ -83,31 +83,46 @@ async fn e2e_0140_r3_001_the_models_card_names_the_defaults_and_says_what_is_mis
     assert!(with.contains("data-tip="), "the link carries its tip");
 }
 
-/// SPEC-0141 R7: the Extract panel held only the OCR keys; it is gone from the screen, the old
-/// values stay readable and valid, and nothing reads them.
+/// SPEC-0141 R7: the `extract` section held only the OCR keys and is gone: the API refuses it, the
+/// screen has no panel, a YAML file that still has it loads, and a stored row is dropped at the start.
 #[tokio::test]
-async fn e2e_0141_r7_001_the_extract_panel_is_gone_and_the_old_values_stay() {
+async fn e2e_0141_r7_001_the_extract_section_is_gone() {
     let fx = Fx::new().await;
-    let old = json!({"ocr": {"provider": "multimodal", "endpoint": "http://old.example/v1", "model": "vision"}});
-    let (st, out) =
-        fx.rest(ALICE, "PUT", "/api/admin/settings/extract", Some(json!({"value": old}))).await;
-    assert_eq!(st, 200, "{out}");
+    assert!(!crate::settings::server_settings::SECTIONS.contains(&"extract"));
+    let (st, out) = fx
+        .rest(ALICE, "PUT", "/api/admin/settings/extract", Some(json!({"value": {"ocr": {}}})))
+        .await;
+    assert_eq!(st, 400, "{out}");
     let router = crate::settings_screen::router(fx.state.clone());
-    let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
-    assert_eq!(st, 200);
-    assert!(!html.contains("data-section=\"extract\""), "no empty panel");
-    assert!(!html.contains("f.ocr.provider") && !html.contains("multimodal"));
-    let (_, now) = fx.rest(ALICE, "GET", "/api/admin/settings/extract", None).await;
-    assert_eq!(now["value"]["ocr"]["provider"], "multimodal", "the stored value is kept");
-    assert!(!crate::docs::provider_from_config(&fx.state.config.extract.ocr).enabled());
+    let (_, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
+    assert!(!html.contains("data-section=\"extract\"") && !html.contains("f.ocr."));
+}
+
+#[test]
+fn e2e_0141_r7_002_a_yaml_file_that_still_names_extract_ocr_loads() {
+    let c = crate::config::ServerConfig::from_yaml(
+        "extract:\n  ocr:\n    provider: multimodal\n    endpoint: http://x\napi:\n  enabled: true\n",
+    )
+    .expect("an old file still loads");
+    assert!(c.api.enabled);
 }
 
 #[tokio::test]
-async fn e2e_0141_r7_002_a_provider_named_in_the_config_is_still_the_null_one() {
-    let named = crate::config::OcrConfig {
-        provider: "multimodal".into(),
-        endpoint: "http://x".into(),
-        ..Default::default()
+async fn e2e_0141_r7_003_a_stored_extract_row_is_dropped_at_the_start() {
+    let fx = Fx::new().await;
+    let store = fx.state.admin.settings().unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let row = super::server_settings_store::ServerSettingRow {
+        section: "extract".into(),
+        value: r#"{"ocr":{"provider":"multimodal"}}"#.into(),
+        secret_enc: None,
+        updated_at: "2026-12-18T00:00:00Z".into(),
+        updated_by: "system:yaml".into(),
     };
-    assert!(!crate::docs::provider_from_config(&named).enabled());
+    super::store::SettingsStore::put_server_setting(&mut tx, &row, false).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(store.all_server_settings().await.unwrap().iter().any(|r| r.section == "extract"));
+    let config = (*fx.state.config).clone();
+    super::server_settings_boot::apply(config, fx.state.admin.as_ref(), None).await.unwrap();
+    assert!(!store.all_server_settings().await.unwrap().iter().any(|r| r.section == "extract"));
 }

@@ -40,16 +40,6 @@ safety:
 api:
   enabled: true
 
-extract:
-  ocr:
-    provider: none
-    # To enable image understanding, point this at a multimodal endpoint:
-    # provider: multimodal
-    # endpoint: https://api.openai.com/v1/chat/completions
-    # model: gpt-4o-mini
-    # api_key_env: FSA_OCR_KEY
-    # prompt: "Transcribe this document faithfully into Markdown."
-
 # External document to Markdown converter (opt-in), used by the
 # trigger_documentation_service flag on byte uploads and by fs.documentize.
 # PowerPoint, Word, PDF, audio and video only. Off by default.

@@ -26,7 +26,6 @@ pub mod manifest;
 #[cfg(test)]
 pub(crate) mod manifest_e2e;
 pub mod mime;
-pub mod ocr;
 pub(crate) mod pdf_bound;
 pub(crate) mod resolve;
 pub mod service;
@@ -36,6 +35,5 @@ pub(crate) mod zip_check;
 pub use docx::render_markdown_to_docx;
 pub use extract::{ExtractResult, Extractor, companion_md_path, extract_text};
 pub use mime::guess as guess_mime;
-pub use ocr::{NullOcrProvider, OcrProvider, provider_from_config};
 pub use service::{ApiDocService, CliDocService, DOC_SERVICE_EXTS, DocService, redact};
 pub use symbols::{Definition, Reference, find_definitions, find_references, language_for};

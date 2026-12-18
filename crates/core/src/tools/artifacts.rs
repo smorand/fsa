@@ -604,7 +604,6 @@ mod e2e {
             path: path.into(),
             max_chars,
             preview_chars: 4_000,
-            ocr: false,
             refresh: false,
         }
     }

@@ -56,6 +56,15 @@ impl SettingsStore {
         Ok(false)
     }
 
+    /// Drops the stored row of a section the server no longer has; false when there was none.
+    pub(crate) async fn forget_section(&self, section: &str) -> Result<bool> {
+        let n = self
+            .db
+            .execute(&Query::new("DELETE FROM server_setting WHERE section=?1").bind(section))
+            .await?;
+        Ok(n > 0)
+    }
+
     pub(crate) async fn all_server_settings(&self) -> Result<Vec<ServerSettingRow>> {
         let q = Query::new(format!("SELECT {COLS} FROM server_setting ORDER BY section"));
         self.db.query(&q).await?.iter().map(Self::read_server_setting).collect()

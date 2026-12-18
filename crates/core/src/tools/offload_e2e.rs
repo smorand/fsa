@@ -145,7 +145,6 @@ async fn extract(state: Arc<AppState>, person: &str, path: &str) -> Answer {
         path: path.into(),
         max_chars: 200_000,
         preview_chars: 4_000,
-        ocr: false,
         refresh: false,
     };
     parse(server.fs_extract_text(Parameters(args)).await.expect("a tool result"))

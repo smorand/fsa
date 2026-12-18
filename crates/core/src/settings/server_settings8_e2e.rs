@@ -33,17 +33,15 @@ fn patch_of(dotted: &str, v: Value) -> (&'static str, Value) {
     match dotted {
         "git.github_client_secret_env" => ("git", json!({"github_client_secret_env": v})),
         "git.gitlab_client_secret_env" => ("git", json!({"gitlab_client_secret_env": v})),
-        "extract.ocr.api_key_env" => ("extract", json!({"ocr": {"api_key_env": v}})),
         "search.embedding.api_key_env" => ("search", json!({"embedding": {"api_key_env": v}})),
         "search.reranking.api_key_env" => ("search", json!({"reranking": {"api_key_env": v}})),
         other => panic!("{other}"),
     }
 }
 
-const FIVE: [&str; 5] = [
+const FIVE: [&str; 4] = [
     "git.github_client_secret_env",
     "git.gitlab_client_secret_env",
-    "extract.ocr.api_key_env",
     "search.embedding.api_key_env",
     "search.reranking.api_key_env",
 ];
@@ -52,7 +50,6 @@ fn sink(dotted: &str) -> &'static str {
     match dotted {
         "git.github_client_secret_env" => "GITHUB",
         "git.gitlab_client_secret_env" => "GITLAB",
-        "extract.ocr.api_key_env" => "OCR",
         "search.embedding.api_key_env" => "EMBEDDING",
         _ => "RERANKING",
     }
@@ -88,7 +85,7 @@ async fn e2e_0116_050_a_master_name_is_refused_for_each_of_the_five_keys() {
             assert_eq!(refused_name(&fx, dotted, json!(name)).await, reserved(dotted, name));
         }
     }
-    for section in ["git", "extract", "search"] {
+    for section in ["git", "search"] {
         assert_eq!(get(&fx, section).await["source"], "default");
     }
     assert!(lines(&fx.changes().await).is_empty());
@@ -118,17 +115,13 @@ async fn e2e_0116_051_a_name_outside_the_namespace_or_the_form_is_refused() {
     for n in ["a b", ""] {
         assert_eq!(refused_name(&fx, g, json!(n)).await, form(g, n));
     }
-    let o = "extract.ocr.api_key_env";
-    for n in ["lower", ""] {
-        assert_eq!(refused_name(&fx, o, json!(n)).await, form(o, n));
-    }
     let e = "search.embedding.api_key_env";
     assert_eq!(refused_name(&fx, e, json!("a b")).await, form(e, "a b"));
     assert_eq!(refused_name(&fx, e, Value::Null).await, form(e, ""));
     let r = "search.reranking.api_key_env";
     assert_eq!(refused_name(&fx, r, json!("x y")).await, form(r, "x y"));
     assert_eq!(refused_name(&fx, r, Value::Null).await, form(r, ""));
-    for section in ["git", "extract", "search"] {
+    for section in ["git", "search"] {
         assert_eq!(get(&fx, section).await["source"], "default");
     }
     // What is accepted.
@@ -136,7 +129,6 @@ async fn e2e_0116_051_a_name_outside_the_namespace_or_the_form_is_refused() {
         try_name(&fx, d, json!(n)).await.unwrap();
     }
     try_name(&fx, g, Value::Null).await.unwrap();
-    try_name(&fx, o, Value::Null).await.unwrap();
     try_name(&fx, e, json!("")).await.unwrap();
     try_name(&fx, r, json!("")).await.unwrap();
 }
@@ -159,21 +151,15 @@ async fn e2e_0116_065_an_empty_or_null_name_where_none_is_not_allowed_is_refused
     let e = "search.embedding.api_key_env";
     let r = "search.reranking.api_key_env";
     let g = "git.github_client_secret_env";
-    let o = "extract.ocr.api_key_env";
-    for (d, n) in [
-        (e, "FSA_SECRET_EMBEDDING_A"),
-        (r, "FSA_SECRET_RERANKING_A"),
-        (g, "FSA_SECRET_GITHUB_A"),
-        (o, "FSA_SECRET_OCR_A"),
-    ] {
+    for (d, n) in
+        [(e, "FSA_SECRET_EMBEDDING_A"), (r, "FSA_SECRET_RERANKING_A"), (g, "FSA_SECRET_GITHUB_A")]
+    {
         try_name(&fx, d, json!(n)).await.unwrap();
     }
     assert_eq!(refused_name(&fx, e, Value::Null).await, form(e, ""));
     assert_eq!(refused_name(&fx, r, Value::Null).await, form(r, ""));
     assert_eq!(refused_name(&fx, g, json!("")).await, form(g, ""));
-    assert_eq!(refused_name(&fx, o, json!("")).await, form(o, ""));
     assert_eq!(get(&fx, "git").await["value"]["github_client_secret_env"], "FSA_SECRET_GITHUB_A");
-    assert_eq!(get(&fx, "extract").await["value"]["ocr"]["api_key_env"], "FSA_SECRET_OCR_A");
 }
 
 #[tokio::test]
@@ -183,14 +169,10 @@ async fn e2e_0116_072_each_key_accepts_its_own_defaults_only() {
     assert_eq!(refused_name(&fx, d, json!("FSA_OCR_KEY")).await, form(d, "FSA_OCR_KEY"));
     assert_eq!(refused_name(&fx, d, json!("FSA_X")).await, form(d, "FSA_X"));
     assert_eq!(refused_name(&fx, d, json!("fsa_secret_x")).await, form(d, "fsa_secret_x"));
-    let o = "extract.ocr.api_key_env";
-    for n in ["FSA_OCR_KEY", "MCP_FS_OCR_KEY"] {
-        try_name(&fx, o, json!(n)).await.unwrap();
-        assert_eq!(
-            refused_name(&fx, "search.embedding.api_key_env", json!(n)).await,
-            form("search.embedding.api_key_env", n)
-        );
-    }
+    assert_eq!(
+        refused_name(&fx, "search.embedding.api_key_env", json!("FSA_GITHUB_CLIENT_SECRET")).await,
+        form("search.embedding.api_key_env", "FSA_GITHUB_CLIENT_SECRET")
+    );
     let g = "git.github_client_secret_env";
     for n in ["FSA_GITHUB_CLIENT_SECRET", "MCPFS_GITHUB_CLIENT_SECRET"] {
         try_name(&fx, g, json!(n)).await.unwrap();
@@ -201,14 +183,14 @@ async fn e2e_0116_072_each_key_accepts_its_own_defaults_only() {
 #[tokio::test]
 async fn e2e_0116_073_an_ambient_variable_is_refused_a_namespace_name_is_accepted() {
     let fx = Fx::new().await;
-    let o = "extract.ocr.api_key_env";
+    let o = "search.reranking.api_key_env";
     for n in ["DATABASE_URL", "PGPASSWORD", "HOME", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY"] {
         assert_eq!(refused_name(&fx, o, json!(n)).await, form(o, n));
     }
     let g = "git.github_client_secret_env";
     assert_eq!(refused_name(&fx, g, json!("GITHUB_TOKEN")).await, form(g, "GITHUB_TOKEN"));
-    nothing_stored(&fx, "extract").await;
-    try_name(&fx, o, json!("FSA_SECRET_OCR_OPENAI")).await.unwrap();
+    nothing_stored(&fx, "search").await;
+    try_name(&fx, o, json!("FSA_SECRET_RERANKING_OPENAI")).await.unwrap();
 }
 
 #[tokio::test]
@@ -239,9 +221,7 @@ async fn e2e_0116_079_a_name_that_is_not_a_text_is_the_type_refusal_of_its_secti
     assert!(m.starts_with("invalid setting 'git':"), "{m}");
     let m = set(&fx, "search", json!({"embedding": {"api_key_env": true}})).await.unwrap_err();
     assert!(m.starts_with("invalid setting 'search':"), "{m}");
-    let m = set(&fx, "extract", json!({"ocr": {"api_key_env": ["A_KEY"]}})).await.unwrap_err();
-    assert!(m.starts_with("invalid setting 'extract':"), "{m}");
-    for s in ["git", "search", "extract"] {
+    for s in ["git", "search"] {
         assert_eq!(get(&fx, s).await["source"], "default");
     }
 }
@@ -259,14 +239,17 @@ async fn e2e_0116_086_a_name_with_non_ascii_letters_or_digits_is_refused() {
 #[tokio::test]
 async fn e2e_0116_105_a_name_made_for_another_key_is_refused() {
     let fx = Fx::new().await;
-    let o = "extract.ocr.api_key_env";
+    let o = "search.embedding.api_key_env";
     let d = "git.gitlab_client_secret_env";
     assert_eq!(
         refused_name(&fx, o, json!("FSA_SECRET_GITLAB_MAIN")).await,
         form(o, "FSA_SECRET_GITLAB_MAIN")
     );
-    assert_eq!(refused_name(&fx, d, json!("FSA_SECRET_OCR_X")).await, form(d, "FSA_SECRET_OCR_X"));
-    try_name(&fx, o, json!("FSA_SECRET_OCR_X")).await.unwrap();
+    assert_eq!(
+        refused_name(&fx, d, json!("FSA_SECRET_EMBEDDING_X")).await,
+        form(d, "FSA_SECRET_EMBEDDING_X")
+    );
+    try_name(&fx, o, json!("FSA_SECRET_EMBEDDING_X")).await.unwrap();
 }
 
 // ---- stand ins -----------------------------------------------------------------------
@@ -676,15 +659,11 @@ async fn e2e_0116_130_stored_names_in_the_namespace_or_the_defaults_are_used_as_
     let mut g = get_value(&first, "git").await;
     g["gitlab_client_secret_env"] = json!("FSA_SECRET_GITLAB_MAIN");
     put_text(&first, "git", &g.to_string()).await;
-    let mut e = get_value(&first, "extract").await;
-    e["ocr"]["api_key_env"] = json!("FSA_OCR_KEY");
-    put_text(&first, "extract", &e.to_string()).await;
     drop((_r, first));
     logs.lock().unwrap().clear();
     let (_r, state) = boot(boot_config(d.path()), Some(KEY_A)).await.unwrap();
     assert!(!logged(&logs).contains("the stored name is not used"));
     assert_eq!(state.config.git.gitlab_client_secret_env, "FSA_SECRET_GITLAB_MAIN");
-    assert_eq!(state.config.extract.ocr.api_key_env.as_deref(), Some("FSA_OCR_KEY"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -800,8 +779,7 @@ async fn e2e_0116_093_namespace_and_default_names_are_not_warned_about() {
     let path = yaml_with(
         d.path(),
         json!({
-        "git": {"gitlab_client_secret_env": "FSA_SECRET_GITLAB_X"},
-        "extract": {"ocr": {"api_key_env": "FSA_OCR_KEY"}}}),
+        "git": {"gitlab_client_secret_env": "FSA_SECRET_GITLAB_X"}}),
     );
     let _booted = boot(load_yaml(&path), Some(KEY_A)).await.unwrap();
     assert!(!logged(&logs).contains("outside the secret namespace"));

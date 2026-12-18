@@ -22,10 +22,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The sections, in the order lists show them (SPEC-0114, SPEC-0115 added the next three, SPEC-0116 the next two, SPEC-0117 `infra`, SPEC-0136 `backup`, SPEC-0137 `drive`).
-pub const SECTIONS: [&str; 16] = [
+pub const SECTIONS: [&str; 15] = [
     "safety",
     "api",
-    "extract",
     "doc",
     "sqlite",
     "db",
@@ -81,7 +80,6 @@ pub(crate) fn section_json(config: &ServerConfig, section: &str) -> Value {
     let v = match section {
         "safety" => serde_json::to_value(&config.safety),
         "api" => serde_json::to_value(&config.api),
-        "extract" => serde_json::to_value(&config.extract),
         "doc" => serde_json::to_value(&config.doc),
         "sqlite" => serde_json::to_value(&config.sqlite),
         "db" => serde_json::to_value(&config.db),
@@ -114,7 +112,6 @@ pub(crate) fn with_section(
     match section {
         "safety" => next.safety = serde_json::from_value(value).map_err(bad)?,
         "api" => next.api = serde_json::from_value(value).map_err(bad)?,
-        "extract" => next.extract = serde_json::from_value(value).map_err(bad)?,
         "doc" => next.doc = serde_json::from_value(value).map_err(bad)?,
         "sqlite" => next.sqlite = serde_json::from_value(value).map_err(bad)?,
         "db" => next.db = serde_json::from_value(value).map_err(bad)?,

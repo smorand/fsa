@@ -466,7 +466,7 @@ async fn e2e_0089_006_pdf_without_a_text_layer() {
     assert_eq!(v["meta"]["pages"], json!(1), "{v}");
     assert_eq!(
         v["note"],
-        json!("no extractable text layer (scanned PDF?); enable a multimodal OCR provider")
+        json!("no extractable text layer (scanned PDF?); convert it with the document converter")
     );
 }
 
@@ -591,7 +591,6 @@ async fn e2e_0089_024_not_a_member_pdf_bomb() {
                 path: "/docs/bomb.pdf".into(),
                 max_chars: 200_000,
                 preview_chars: 4_000,
-                ocr: true,
                 refresh: false,
             },
         ))
@@ -643,7 +642,6 @@ fn e2e_0089_030_what_the_operator_sees_for_a_pdf_refu() {
             path: "/docs/bomb.pdf".into(),
             max_chars: 200_000,
             preview_chars: 4_000,
-            ocr: true,
             refresh: false,
         };
         crate::logging::capture::clear();

@@ -987,7 +987,6 @@ async fn spec_0020_extract_text_sibling_over_the_limit_is_refused() {
         path: "/wide.csv".into(),
         max_chars: 200_000,
         preview_chars: 4_000,
-        ocr: false,
         refresh,
     };
 

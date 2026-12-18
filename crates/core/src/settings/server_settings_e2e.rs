@@ -91,7 +91,7 @@ async fn e2e_0114_009_unknown_names_and_wrong_types_name_the_section() {
     let m = set(&fx, "nope", json!({})).await.unwrap_err();
     assert_eq!(
         m,
-        "unknown setting section 'nope', expected one of safety, api, extract, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup, drive"
+        "unknown setting section 'nope', expected one of safety, api, doc, sqlite, db, doc_service, search, git, web, context7, server, auth, infra, backup, drive"
     );
     let m = settings(&fx).get("nope").await.unwrap_err().message;
     assert!(m.starts_with("unknown setting section 'nope'"), "{m}");
@@ -134,7 +134,6 @@ async fn e2e_0114_010_list_and_get_shapes() {
         [
             "safety",
             "api",
-            "extract",
             "doc",
             "sqlite",
             "db",
@@ -589,8 +588,7 @@ async fn e2e_0114_005_the_screen_lists_edits_and_records() {
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    // `extract` only held the OCR keys, kept for old files and no longer shown (SPEC-0141).
-    for s in super::server_settings::SECTIONS.iter().filter(|s| **s != "extract") {
+    for s in super::server_settings::SECTIONS.iter() {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert!(html.contains("Secret api.auth_token: set, ends with 3456"), "{html}");

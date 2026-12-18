@@ -151,7 +151,7 @@ JSON body, snake_case, same names and defaults as the tool minus `mount_id`.
 | `search-replace` | `path`, `search_block`, `replace_block`, `fuzzy=false` | `fs.search_replace` |
 | `insert-at-line` | `path`, `line`, `content` | `fs.insert_at_line` |
 | `apply-patch` | `patch_text` | `fs.apply_patch` |
-| `extract-text` | `path`, `max_chars=200000`, `preview_chars=4000`, `ocr=true`, `refresh=false` | `fs.extract_text` |
+| `extract-text` | `path`, `max_chars=200000`, `preview_chars=4000`, `refresh=false` | `fs.extract_text` |
 | `write-docx` | `path`, `markdown`, `title=null`, `overwrite=false` | `fs.write_docx` |
 | `write-bytes` | `path`, `base64`, `overwrite=false`, `create_parents=true`, `trigger_documentation_service=false` | `fs.write_bytes` |
 | `documentize` | `path`, `overwrite=false` | `fs.documentize` |

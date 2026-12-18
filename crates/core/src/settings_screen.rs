@@ -525,10 +525,6 @@ fn page(
     for (i, sec) in sections.iter().enumerate() {
         let name = text(sec, "section");
         let raw_name = sec["section"].as_str().unwrap_or_default();
-        // A section whose every field is kept for old files only has nothing to show.
-        if field_meta::shown_in_section(raw_name).is_empty() {
-            continue;
-        }
         let meta = field_meta::section_meta(raw_name);
         let state = field_meta::section_state(
             raw_name,

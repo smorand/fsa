@@ -626,13 +626,11 @@ async fn e2e_0088_020_content_just_under_the_content_limit() {
     let v = crate::core::fs_ops::extract_document(
         &c,
         &f.state.safety,
-        &f.state.config.extract.ocr,
         OWNER,
         MOUNT,
         "/docs/long.xlsx",
         300_000_000,
         4_000,
-        true,
         false,
     )
     .await
@@ -956,7 +954,6 @@ fn e2e_0088_035_what_the_operator_sees_for_a_refusal() {
             path: "/docs/bomb.docx".into(),
             max_chars: 200_000,
             preview_chars: 4_000,
-            ocr: true,
             refresh: false,
         };
         crate::logging::capture::clear();

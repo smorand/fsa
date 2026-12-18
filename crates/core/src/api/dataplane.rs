@@ -1833,13 +1833,11 @@ async fn extract_text(
         let out = fs_ops::extract_document(
             &r.client,
             r.safety(),
-            &r.state.config.extract.ocr,
             &r.person,
             &r.mount,
             &norm,
             a.int_or("max_chars", 200_000).max(0) as usize,
             a.int_or("preview_chars", 4_000).max(0) as usize,
-            a.bool_or("ocr", true),
             a.bool_or("refresh", false),
         )
         .await?;

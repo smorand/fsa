@@ -2332,11 +2332,6 @@
             "type": "integer",
             "default": 4000
           },
-          "ocr": {
-            "description": "No effect since pictures are read by the document converter; still accepted.",
-            "type": "boolean",
-            "default": true
-          },
           "refresh": {
             "description": "Force re-extraction even if the companion .md is up to date.",
             "type": "boolean",

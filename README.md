@@ -860,9 +860,9 @@ YAML file (`fsa serve --config config.yaml --database-url sqlite:state/admin.db`
 the `Authorization` header and every message of the token check are unchanged. `server.public_base_url` is not changeable
 through the tools (it prefixes export links that carry a credential); the MCP path must be one the router can mount.
 
-The variables that name a secret (`git.github_client_secret_env`, `git.gitlab_client_secret_env`, `extract.ocr.api_key_env`,
+The variables that name a secret (`git.github_client_secret_env`, `git.gitlab_client_secret_env`,
 `search.embedding.api_key_env`, `search.reranking.api_key_env`) accept, through the tools, the default name of the key or
-`FSA_SECRET_<GITHUB|GITLAB|OCR|EMBEDDING|RERANKING>_` followed by capital letters, digits and underscores; the twelve variables
+`FSA_SECRET_<GITHUB|GITLAB|EMBEDDING|RERANKING>_` followed by capital letters, digits and underscores; the twelve variables
 the server itself reads (`FSA_TOKEN_KEY`, `FSA_DATABASE_URL`, the MinIO and DSN variables) are never read as such a secret.
 A YAML file keeps any other name with a warning at the start; a name that a stored section holds outside the namespace is
 not used.

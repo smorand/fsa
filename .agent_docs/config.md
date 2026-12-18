@@ -155,19 +155,9 @@ Path style addressing is always forced on S3 because MinIO requires it.
 |---|---|---|---|
 | `enabled` | bool | `true` | mounts `/api/fs/**` plus `/api/swagger.json` and `/api/docs`. False means MCP only and all three 404 |
 
-## `extract.ocr`
+## Removed: `extract.ocr`
 
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `provider` | string | `none` | `none` (images yield an empty result plus a note) or `multimodal` |
-| `endpoint` | string | `""` | OpenAI compatible `chat/completions` URL |
-| `model` | string | `""` | model name sent to that endpoint |
-| `api_key_env` | string | `FSA_OCR_KEY` | **name of the environment variable** holding the key, never the key itself |
-| `prompt` | string | `Transcribe this document faithfully into Markdown.` | instruction sent with the image |
-
-The prompt and the key are request material only: they are never logged, never
-echoed in an error and never returned to the caller, because tool output flows
-straight into an LLM context.
+The multimodal OCR provider is gone (SPEC-0141): a picture is read by the document converter. A YAML file that still has an `extract:` block loads (the key is ignored) and a stored `extract` row is dropped at the start.
 
 ## `doc_service`
 
@@ -581,7 +571,6 @@ process (a blank value counts as unset; the new name wins when both are set):
 |---|---|
 | `MCP_FS_CONFIG`, `MCP_FS_CONFIG_DIR`, `MCP_FS_CONFIG_NAME` | `FSA_CONFIG`, `FSA_CONFIG_DIR`, `FSA_CONFIG_NAME` |
 | `MCPFS_TOKEN_KEY` | `FSA_TOKEN_KEY` |
-| `MCP_FS_OCR_KEY` (default of `extract.ocr.api_key_env`) | `FSA_OCR_KEY` |
 | `MCPFS_GITHUB_CLIENT_SECRET` (default of `git.github_client_secret_env`) | `FSA_GITHUB_CLIENT_SECRET` |
 | `~/.config/mcp-fs/` | `~/.config/fsa/` |
 
@@ -616,7 +605,7 @@ failure. The keypair is unrelated to this resolution: `fsa keys --dir .keys` wri
 
 ## Server settings in the database (SPEC-0114, 2026-11-26)
 
-Part 1 of BL-0173 (SPEC-0115 added `git`, `web`, `context7`, below). Sections `safety`, `api`, `extract`, `doc`, `sqlite`, `db`, `doc_service`, `search` are rows of the admin table `server_setting(section, value, secret_enc, updated_at, updated_by)`. `value` is the JSON of the section struct (the YAML names), without its secrets; `secret_enc` is one AES 256 GCM blob of a JSON object `{"api.auth_token": "..."}` under `FSA_TOKEN_KEY` (the one secret of these sections is `doc_service.api.auth_token`; the embedding, reranking and OCR keys stay names of environment variables).
+Part 1 of BL-0173 (SPEC-0115 added `git`, `web`, `context7`, below). Sections `safety`, `api`, `doc`, `sqlite`, `db`, `doc_service`, `search` are rows of the admin table `server_setting(section, value, secret_enc, updated_at, updated_by)`. `value` is the JSON of the section struct (the YAML names), without its secrets; `secret_enc` is one AES 256 GCM blob of a JSON object `{"api.auth_token": "..."}` under `FSA_TOKEN_KEY` (the one secret of these sections is `doc_service.api.auth_token`; the embedding, reranking and OCR keys stay names of environment variables).
 
 - Read and write: `settings::ServerSettings` (`list`, `get`, `set`). A set merges the patch over the section, refuses an unknown key (`unknown key 'api.nope' in setting 'doc_service'`) or a wrong type (`invalid setting '<section>': <serde reason>`), builds a candidate `ServerConfig` and runs `ServerConfig::check()` (every check of `validate()` except publishing the git host map), then writes the canonical JSON and one `setting_change` line (`action` `set_setting`, `target_kind` `setting`, `fields` the changed key paths) in one transaction. An empty text clears a secret, an absent key keeps it.
 - Applied at the next start: no consumer reads a changed section live. `restart_required` compares the stored section with the one the running process holds.

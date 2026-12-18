@@ -9,7 +9,8 @@ use crate::tools::nesting_testkit::*;
 use crate::tools::pdf_testkit::{PdfObj, PdfWriter, pages_writer, plain, small};
 use serde_json::Value;
 
-const SCANNED: &str = "no extractable text layer (scanned PDF?); enable a multimodal OCR provider";
+const SCANNED: &str =
+    "no extractable text layer (scanned PDF?); convert it with the document converter";
 const GOOD: &str = "BT /F1 12 Tf 72 700 Td (Quarterly results) Tj ET";
 const CUT: &str = "BT /F1 12 Tf 72 700 Td (Revenue rose) Tj ET BT 72 650 Td (Costs fell by";
 
@@ -190,7 +191,6 @@ async fn mcp_extract(f: &crate::tools::admin::test_support::Fixture, path: &str)
         path: path.into(),
         max_chars: 200_000,
         preview_chars: 4_000,
-        ocr: true,
         refresh: false,
     };
     let r = server.fs_extract_text(Parameters(args)).await.expect("a tool result");
@@ -359,13 +359,11 @@ async fn e2e_0094_019_a_damaged_page_beyond_the_text_asked_for() {
     let v = crate::core::fs_ops::extract_document(
         &c,
         &f.state.safety,
-        &f.state.config.extract.ocr,
         OWNER,
         MOUNT,
         "/docs/report-3p.pdf",
         20,
         4_000,
-        true,
         false,
     )
     .await
@@ -460,13 +458,11 @@ async fn e2e_0094_020_the_note_does_not_depend_on_the_length_asked_for() {
         crate::core::fs_ops::extract_document(
             &c,
             &f.state.safety,
-            &f.state.config.extract.ocr,
             OWNER,
             MOUNT,
             "/docs/report-3p.pdf",
             max_chars,
             4_000,
-            true,
             false,
         )
     };

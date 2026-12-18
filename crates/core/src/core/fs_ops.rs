@@ -1994,13 +1994,11 @@ pub async fn find_references(client: &VolumeClient, root: &str, name: &str) -> R
 pub async fn extract_document(
     client: &VolumeClient,
     safety: &SafetyManager,
-    ocr_config: &crate::config::OcrConfig,
     person: &str,
     mount_id: &str,
     norm: &str,
     max_chars: usize,
     preview_chars: usize,
-    ocr: bool,
     refresh: bool,
 ) -> Result<Value> {
     // A converted document answers from its metadata, no file read (SPEC-0130
@@ -2009,7 +2007,6 @@ pub async fn extract_document(
         client.touch_atime(norm);
         return Ok(crate::docs::extract::doc_payload(norm, None, "md", &text, preview_chars, true));
     }
-    let provider = crate::docs::provider_from_config(ocr_config);
     // A client without the relational store (a test double) keeps no artifacts.
     let store = client.trash.as_deref();
     let rev = match store {
@@ -2018,12 +2015,10 @@ pub async fn extract_document(
     };
     let prepared = crate::docs::extract::prepare_extraction(
         client,
-        provider.as_ref(),
         safety.decode_places(),
         norm,
         max_chars,
         preview_chars,
-        ocr,
         refresh,
     )
     .await?;
@@ -4802,20 +4797,8 @@ mod tests {
         .await
         .unwrap();
 
-        let r = extract_document(
-            &f.v,
-            &f.s,
-            &crate::config::OcrConfig::default(),
-            P,
-            M,
-            "/report.pdf",
-            100_000,
-            1_000,
-            false,
-            false,
-        )
-        .await
-        .unwrap();
+        let r =
+            extract_document(&f.v, &f.s, P, M, "/report.pdf", 100_000, 1_000, false).await.unwrap();
 
         assert_eq!(r["cached"], true, "the stored conversion must answer");
         assert_eq!(r["md_path"], Value::Null, "no file is read nor written");
@@ -5244,19 +5227,7 @@ mod tests {
     }
 
     async fn extract(f: &Fix, path: &str) -> Result<Value> {
-        extract_document(
-            &f.v,
-            &f.s,
-            &crate::config::OcrConfig::default(),
-            P,
-            M,
-            path,
-            100_000,
-            1_000,
-            false,
-            false,
-        )
-        .await
+        extract_document(&f.v, &f.s, P, M, path, 100_000, 1_000, false).await
     }
 
     fn assert_refused(e: &ToolError, verb: &str, path: &str) {

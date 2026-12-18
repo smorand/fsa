@@ -113,13 +113,11 @@ async fn e2e_0141_r2_003_extract_text_reads_the_description_from_the_conversion(
     let out = crate::core::fs_ops::extract_document(
         &c,
         &f.state.safety,
-        &f.state.config.extract.ocr,
         OWNER,
         MOUNT,
         PHOTO,
         10_000,
         1_000,
-        true,
         false,
     )
     .await

@@ -43,16 +43,6 @@ safety:
 api:
   enabled: true
 
-extract:
-  ocr:
-    provider: none
-    # To enable image understanding, point this at a multimodal endpoint:
-    # provider: multimodal
-    # endpoint: https://api.openai.com/v1/chat/completions
-    # model: gpt-4o-mini
-    # api_key_env: FSA_OCR_KEY
-    # prompt: "Transcribe this document faithfully into Markdown."
-
 # Git HTTP smart server (opt-in). When enabled, adds git.* MCP tools and
 # HTTP endpoints at /git/{mount_id}/info/refs etc.
 git:

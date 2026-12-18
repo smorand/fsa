@@ -77,7 +77,7 @@ struct SecretKey {
     empty_ok: bool,
 }
 
-const SECRET_KEYS: [SecretKey; 5] = [
+const SECRET_KEYS: [SecretKey; 4] = [
     SecretKey {
         section: "git",
         pointer: "/github_client_secret_env",
@@ -92,14 +92,6 @@ const SECRET_KEYS: [SecretKey; 5] = [
         dotted: "git.gitlab_client_secret_env",
         sink: "GITLAB",
         null_ok: false,
-        empty_ok: false,
-    },
-    SecretKey {
-        section: "extract",
-        pointer: "/ocr/api_key_env",
-        dotted: "extract.ocr.api_key_env",
-        sink: "OCR",
-        null_ok: true,
         empty_ok: false,
     },
     SecretKey {

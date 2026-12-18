@@ -1477,9 +1477,6 @@ pub struct ExtractTextArgs {
     /// Number of leading characters returned as a preview.
     #[serde(default = "def_preview_chars")]
     pub preview_chars: i64,
-    /// No effect since pictures are read by the document converter; still accepted.
-    #[serde(default = "def_true")]
-    pub ocr: bool,
     /// Force re-extraction even if the companion .md is up to date.
     #[serde(default)]
     pub refresh: bool,
@@ -3214,13 +3211,11 @@ impl McpServer {
             let res = fs_ops::extract_document(
                 &client,
                 &self.state.safety,
-                &self.state.config.extract.ocr,
                 &self.person,
                 &a.mount_id,
                 &path,
                 a.max_chars.max(0) as usize,
                 a.preview_chars.max(0) as usize,
-                a.ocr,
                 a.refresh,
             )
             .await?;

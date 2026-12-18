@@ -489,13 +489,11 @@ pub(crate) async fn extract_text(
     crate::core::fs_ops::extract_document(
         &c,
         &f.state.safety,
-        &f.state.config.extract.ocr,
         person,
         MOUNT,
         path,
         200_000,
         4_000,
-        true,
         refresh,
     )
     .await

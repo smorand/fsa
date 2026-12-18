@@ -2001,7 +2001,6 @@ const SCHEMAS: &[Schema] = &[
             plain("path", "string"),
             counter("max_chars", 200_000),
             counter("preview_chars", 4_000),
-            flag("ocr", true),
             flag("refresh", false),
         ],
     },

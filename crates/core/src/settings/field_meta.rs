@@ -71,13 +71,6 @@ pub const SECTIONS_META: &[SectionMeta] = &[
         testable: false,
     },
     SectionMeta {
-        section: "extract",
-        title: "OCR",
-        icon: "eye",
-        summary: "Configure the vision OCR provider, endpoint, model and prompt used to transcribe scanned images.",
-        testable: true,
-    },
-    SectionMeta {
         section: "doc",
         title: "Pandoc",
         icon: "file-text",
@@ -246,15 +239,6 @@ pub fn section_state(
                 }
             }
         }
-        "extract" => {
-            if s("ocr.provider") == "none" {
-                SectionState::Disabled
-            } else if !s("ocr.endpoint").is_empty() && !s("ocr.model").is_empty() {
-                SectionState::Enabled
-            } else {
-                SectionState::Partial
-            }
-        }
         "safety" => {
             if b("read_guard") && !b("allow_hard_delete") {
                 SectionState::Enabled
@@ -402,47 +386,6 @@ pub const FIELDS: &[FieldSpec] = &[
         kind: FieldKind::Bool,
         unit: None,
         helper: "Mounts /api/fs, Swagger UI and the browser file explorer endpoints. Turning it off breaks browser file browsing and REST clients.",
-    },
-    // ── extract ───────────────────────────────────────────────────────────────
-    FieldSpec {
-        section: "extract",
-        path: "ocr.provider",
-        label: "OCR provider",
-        kind: FieldKind::Choice(&["none", "openai", "ollama", "mistral"]),
-        unit: None,
-        helper: "Vision backend used to transcribe scanned images during text extraction. A wrong provider name fails every OCR request.",
-    },
-    FieldSpec {
-        section: "extract",
-        path: "ocr.endpoint",
-        label: "OCR endpoint URL",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "HTTP base URL of the OCR model endpoint. An unreachable or wrong URL causes image transcription timeouts.",
-    },
-    FieldSpec {
-        section: "extract",
-        path: "ocr.model",
-        label: "OCR model name",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "Model identifier sent to the OCR endpoint. An unknown model name returns provider errors on image extraction.",
-    },
-    FieldSpec {
-        section: "extract",
-        path: "ocr.api_key_env",
-        label: "OCR API key env var",
-        kind: FieldKind::OptText,
-        unit: None,
-        helper: "Optional FSA_SECRET_OCR_* environment variable holding the OCR key. Must never name a server master key variable.",
-    },
-    FieldSpec {
-        section: "extract",
-        path: "ocr.prompt",
-        label: "OCR transcription prompt",
-        kind: FieldKind::Text,
-        unit: None,
-        helper: "Instruction sent with each image to the OCR model. A vague prompt degrades table and text fidelity.",
     },
     // ── doc ───────────────────────────────────────────────────────────────────
     FieldSpec {
@@ -1453,12 +1396,6 @@ const LEGACY: &[(&str, &str)] = &[
     ("search", "reranking.endpoint"),
     ("search", "reranking.model"),
     ("search", "reranking.api_key_env"),
-    // The multimodal OCR provider is gone: the converter reads images (SPEC-0141).
-    ("extract", "ocr.provider"),
-    ("extract", "ocr.endpoint"),
-    ("extract", "ocr.model"),
-    ("extract", "ocr.api_key_env"),
-    ("extract", "ocr.prompt"),
 ];
 
 pub fn is_legacy(spec: &FieldSpec) -> bool {

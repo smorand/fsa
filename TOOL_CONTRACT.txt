@@ -404,7 +404,7 @@ fs.extract_archive
   annotations: destructiveHint=true, readOnlyHint=false, idempotentHint=false, openWorldHint=false
 fs.extract_text
   desc: Extract a document to Markdown and store it as a companion .md next to the source (report.pdf -> report.md), reusing it 
-  params: mount_id:string, path:string, max_chars:integer=200000, preview_chars:integer=4000, ocr:boolean=true, refresh:boolean=false
+  params: mount_id:string, path:string, max_chars:integer=200000, preview_chars:integer=4000, refresh:boolean=false
   required: ['mount_id', 'path']
   annotations: destructiveHint=false, readOnlyHint=false, idempotentHint=true, openWorldHint=true
 fs.find_definition

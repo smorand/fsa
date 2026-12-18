@@ -782,7 +782,6 @@ async fn e2e_0092_018_not_a_member_self_drawing_form() {
         path: "/docs/loop.pdf".into(),
         max_chars: 200_000,
         preview_chars: 4_000,
-        ocr: true,
         refresh: false,
     };
 
@@ -882,7 +881,6 @@ fn e2e_0092_027_operator_trail_of_a_refusal() {
             path: "/docs/loop.pdf".into(),
             max_chars: 200_000,
             preview_chars: 4_000,
-            ocr: true,
             refresh: false,
         };
         crate::logging::capture::clear();

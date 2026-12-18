@@ -13,10 +13,9 @@ use serde_json::{Value, json};
 
 const ALICE: &str = "admin@example.com";
 const BOB: &str = "bob@example.com";
-const FOURTEEN: [&str; 16] = [
+const FOURTEEN: [&str; 15] = [
     "safety",
     "api",
-    "extract",
     "doc",
     "sqlite",
     "db",
@@ -314,7 +313,7 @@ async fn e2e_0117_016_the_screen_lists_fourteen_sections_and_shows_the_secrets_a
     let router = crate::settings_screen::router(fx.state.clone());
     let (st, html) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
     assert_eq!(st, 200, "{html}");
-    for s in FOURTEEN.iter().filter(|s| **s != "extract") {
+    for s in FOURTEEN.iter() {
         assert!(html.contains(&format!("data-section=\"{s}\"")), "{s}");
     }
     assert!(html.contains("Secret blob.secret_key: set, ends with cdef"), "{html}");

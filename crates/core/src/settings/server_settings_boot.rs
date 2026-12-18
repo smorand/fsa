@@ -26,10 +26,9 @@ struct SecretName {
     sink: &'static str,
 }
 
-const SECRET_NAMES: [SecretName; 5] = [
+const SECRET_NAMES: [SecretName; 4] = [
     SecretName { section: "git", dotted: "git.github_client_secret_env", sink: "GITHUB" },
     SecretName { section: "git", dotted: "git.gitlab_client_secret_env", sink: "GITLAB" },
-    SecretName { section: "extract", dotted: "extract.ocr.api_key_env", sink: "OCR" },
     SecretName { section: "search", dotted: "search.embedding.api_key_env", sink: "EMBEDDING" },
     SecretName { section: "search", dotted: "search.reranking.api_key_env", sink: "RERANKING" },
 ];
@@ -40,7 +39,6 @@ impl SecretName {
         match self.dotted {
             "git.github_client_secret_env" => c.git.github_client_secret_env.clone(),
             "git.gitlab_client_secret_env" => Some(c.git.gitlab_client_secret_env.clone()),
-            "extract.ocr.api_key_env" => c.extract.ocr.api_key_env.clone(),
             "search.embedding.api_key_env" => Some(c.search.embedding.api_key_env.clone()),
             _ => Some(c.search.reranking.api_key_env.clone()),
         }
@@ -54,7 +52,6 @@ impl SecretName {
                 c.git.gitlab_client_secret_env =
                     crate::config::GitConfig::default().gitlab_client_secret_env
             }
-            "extract.ocr.api_key_env" => c.extract.ocr.api_key_env = None,
             "search.embedding.api_key_env" => c.search.embedding.api_key_env = String::new(),
             _ => c.search.reranking.api_key_env = String::new(),
         }
@@ -98,6 +95,10 @@ fn yaml_importable(section: &str, config: &ServerConfig) -> anyhow::Result<bool>
     }
 }
 
+/// Sections the server had and no longer has: their stored rows are dropped at the start so they
+/// do not sit in the database for good (`extract`, the OCR keys, SPEC-0141).
+const RETIRED: [&str; 1] = ["extract"];
+
 /// `config` as the stored settings make it. An unreadable secret, a stored
 /// value the sections no longer accept, or a result `validate()` refuses stops
 /// the boot naming the section.
@@ -107,6 +108,9 @@ pub async fn apply(
     key: Option<[u8; 32]>,
 ) -> anyhow::Result<ServerConfig> {
     let Some(store) = admin.settings() else { return Ok(config) };
+    for old in RETIRED {
+        store.forget_section(old).await.map_err(|e| anyhow::anyhow!(e.message))?;
+    }
     let rows = store.all_server_settings().await.map_err(|e| anyhow::anyhow!(e.message))?;
     let mut config = config;
     let mut seeds = Vec::new();

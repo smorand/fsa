@@ -27,11 +27,6 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             .opt_int("max_chars", 200_000, "Maximum characters of Markdown to store.")
             .opt_int("preview_chars", 4_000, "Number of leading characters returned as a preview.")
             .opt_bool(
-                "ocr",
-                true,
-                "No effect since pictures are read by the document converter; still accepted.",
-            )
-            .opt_bool(
                 "refresh",
                 false,
                 "Force re-extraction even if the companion .md is up to date.",
@@ -46,13 +41,11 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
             let out = fs_ops::extract_document(
                 &client,
                 &ctx.state.safety,
-                &ctx.state.config.extract.ocr,
                 &ctx.person,
                 &mount,
                 &path,
                 a.int_or("max_chars", 200_000).max(0) as usize,
                 a.int_or("preview_chars", 4_000).max(0) as usize,
-                a.bool_or("ocr", true),
                 a.bool_or("refresh", false),
             )
             .await?;
@@ -168,7 +161,6 @@ mod tests {
                  "path":{"description":"Absolute POSIX path of the source document.","type":"string"},
                  "max_chars":{"description":"Maximum characters of Markdown to store.","type":"integer","default":200000},
                  "preview_chars":{"description":"Number of leading characters returned as a preview.","type":"integer","default":4000},
-                 "ocr":{"description":"No effect since pictures are read by the document converter; still accepted.","type":"boolean","default":true},
                  "refresh":{"description":"Force re-extraction even if the companion .md is up to date.","type":"boolean","default":false}},
                "required":["mount_id","path"]}"#,
         );

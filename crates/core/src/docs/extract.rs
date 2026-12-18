@@ -22,7 +22,6 @@
 //! instead of the C# `ERR_INVALID_ARGUMENT`. The message text is unchanged, and
 //! the code now says what actually happened.
 
-use crate::docs::ocr::OcrProvider;
 use crate::errors::{Result, ToolError};
 use crate::storage::VolumeClient;
 use crate::tools::archive_single::ReadError;
@@ -32,7 +31,7 @@ use serde_json::{Map, Value, json};
 const TEXT_EXTS: &[&str] = &[".txt", ".md", ".markdown", ".rst", ".log", ".text"];
 /// Extensions wrapped in a fenced code block, tagged with the extension.
 const FENCED_EXTS: &[&str] = &[".json", ".yaml", ".yml", ".xml", ".toml", ".ini", ".env"];
-/// Extensions routed to the OCR provider.
+/// Extensions of the pictures the extractor knows (a picture is read by the converter).
 const IMAGE_EXTS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"];
 /// Audio and video: out of scope.
 const AV_EXTS: &[&str] = &[
@@ -320,22 +319,26 @@ fn builtin_reader(ext: &str) -> Option<Reader> {
     })
 }
 
-/// The extraction engine. Borrows the OCR provider so the composition root owns
-/// it and a single instance serves every request.
+/// The extraction engine of the built in readers.
 pub struct Extractor<'a> {
-    ocr: &'a dyn OcrProvider,
     places: Option<&'a DecodePlaces>,
+}
+
+impl Default for Extractor<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> Extractor<'a> {
     /// An extractor with no ceiling on concurrent decodings (unit tests).
-    pub fn new(ocr: &'a dyn OcrProvider) -> Self {
-        Self { ocr, places: None }
+    pub fn new() -> Self {
+        Self { places: None }
     }
 
     /// The production extractor: decodings wait for a place in `places`.
-    pub fn with_places(ocr: &'a dyn OcrProvider, places: &'a DecodePlaces) -> Self {
-        Self { ocr, places: Some(places) }
+    pub fn with_places(places: &'a DecodePlaces) -> Self {
+        Self { places: Some(places) }
     }
 
     /// Extract `data` named `filename` to Markdown, capped at `max_chars`.
@@ -344,9 +347,8 @@ impl<'a> Extractor<'a> {
         data: &[u8],
         filename: &str,
         max_chars: usize,
-        ocr_enabled: bool,
     ) -> Result<ExtractResult> {
-        self.extract_owned(data.to_vec(), filename, max_chars, ocr_enabled).await
+        self.extract_owned(data.to_vec(), filename, max_chars).await
     }
 
     /// [`Extractor::extract`] for bytes the caller already owns, so a reader
@@ -356,7 +358,6 @@ impl<'a> Extractor<'a> {
         data: Vec<u8>,
         filename: &str,
         max_chars: usize,
-        ocr_enabled: bool,
     ) -> Result<ExtractResult> {
         let ext = extension_of(filename);
         if AV_EXTS.contains(&ext.as_str()) {
@@ -368,7 +369,7 @@ impl<'a> Extractor<'a> {
         let outcome = match builtin_reader(&ext) {
             Some(read) => self.read_apart(read, data, filename).await,
             None => match ext.as_str() {
-                e if IMAGE_EXTS.contains(&e) => self.image(&data, e, ocr_enabled).await,
+                e if IMAGE_EXTS.contains(&e) => Ok(image_result()),
                 e if FENCED_EXTS.contains(&e) => Ok(fenced(&data, e)),
                 e if TEXT_EXTS.contains(&e) || e.is_empty() => {
                     Ok(ExtractResult::of("text", decode(&data)))
@@ -454,30 +455,14 @@ impl<'a> Extractor<'a> {
             Err(_) => Err(ToolError::internal(READER_STOPPED)),
         }
     }
+}
 
-    async fn image(&self, data: &[u8], ext: &str, ocr_enabled: bool) -> Result<ExtractResult> {
-        if ocr_enabled && self.ocr.enabled() {
-            let mime = match ext {
-                ".png" => "image/png",
-                ".gif" => "image/gif",
-                ".bmp" => "image/bmp",
-                ".webp" => "image/webp",
-                ".tif" | ".tiff" => "image/tiff",
-                _ => "image/jpeg",
-            };
-            let text = self.ocr.extract_text(data, mime).await?.trim().to_string();
-            if !text.is_empty() {
-                return Ok(ExtractResult::of("image", text)
-                    .with_note("text recovered via multimodal OCR provider"));
-            }
-        }
-        let note = if self.ocr.enabled() {
-            "image: the OCR provider returned no text"
-        } else {
-            "image: no text read. Convert it with the document converter (fs.documentize) to get its description and text"
-        };
-        Ok(ExtractResult::of("image", String::new()).with_note(note))
-    }
+/// A picture has no text of its own: the document converter describes it and reads its text,
+/// and `fs_ops::extract_document` answers from that conversion when there is one.
+fn image_result() -> ExtractResult {
+    ExtractResult::of("image", String::new()).with_note(
+        "image: no text read. Convert it with the document converter (fs.documentize) to get its description and text",
+    )
 }
 
 // ── orchestration (port of FsOps.ExtractDocument) ─────────────────────────────
@@ -506,28 +491,15 @@ pub fn companion_md_path(path: &str) -> String {
 /// [`prepare_extraction`] instead, so it can charge before the write.
 pub async fn extract_text(
     client: &VolumeClient,
-    ocr: &dyn OcrProvider,
     path: &str,
     max_chars: usize,
     preview_chars: usize,
-    ocr_enabled: bool,
     refresh: bool,
 ) -> Result<Value> {
     // No production caller, so it keeps its seven arguments (the unit tests
     // call it) and a place of its own: one call, no shared ceiling.
     let places = DecodePlaces::new();
-    match prepare_extraction(
-        client,
-        ocr,
-        &places,
-        path,
-        max_chars,
-        preview_chars,
-        ocr_enabled,
-        refresh,
-    )
-    .await?
-    {
+    match prepare_extraction(client, &places, path, max_chars, preview_chars, refresh).await? {
         Prepared::Cached(payload) => Ok(payload),
         Prepared::Fresh(fresh) => {
             fresh.write_sibling(client).await?;
@@ -608,12 +580,10 @@ impl FreshExtraction {
 #[allow(clippy::too_many_arguments)]
 pub async fn prepare_extraction(
     client: &VolumeClient,
-    ocr: &dyn OcrProvider,
     places: &DecodePlaces,
     path: &str,
     max_chars: usize,
     preview_chars: usize,
-    ocr_enabled: bool,
     refresh: bool,
 ) -> Result<Prepared> {
     if !client.is_file(path).await? {
@@ -664,8 +634,8 @@ pub async fn prepare_extraction(
     }
 
     let data = client.read_bytes(path).await?;
-    let extractor = Extractor::with_places(ocr, places);
-    let result = match extractor.extract_owned(data, path, max_chars, ocr_enabled).await {
+    let extractor = Extractor::with_places(places);
+    let result = match extractor.extract_owned(data, path, max_chars).await {
         Ok(r) => r,
         Err(e) if e.code == crate::errors::code::NOT_SUPPORTED => return Err(e),
         Err(e) if e.code == crate::errors::code::INTERNAL_ERROR && e.message == READER_STOPPED => {
@@ -845,7 +815,9 @@ fn pdf(data: &[u8]) -> Result<ExtractResult> {
         if !note.is_empty() {
             note.push(' ');
         }
-        note.push_str("no extractable text layer (scanned PDF?); enable a multimodal OCR provider");
+        note.push_str(
+            "no extractable text layer (scanned PDF?); convert it with the document converter",
+        );
     }
     if !note.is_empty() {
         result = result.with_note(note);
@@ -1839,10 +1811,8 @@ fn fenced(data: &[u8], ext: &str) -> ExtractResult {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::docs::ocr::{NullOcrProvider, OcrProvider};
     use crate::storage::blob::local::LocalBlobStore;
     use crate::storage::meta::RelationalMetaStore;
-    use async_trait::async_trait;
     use std::sync::Arc;
 
     async fn vol() -> (tempfile::TempDir, VolumeClient) {
@@ -1850,19 +1820,6 @@ pub(crate) mod tests {
         let meta = Arc::new(RelationalMetaStore::in_memory("test").await.unwrap());
         let blob = Arc::new(LocalBlobStore::new(d.path(), "fsa-docs-test"));
         (d, VolumeClient::new("test", meta, blob))
-    }
-
-    /// An OCR stub returning a fixed transcription.
-    struct StubOcr(&'static str);
-
-    #[async_trait]
-    impl OcrProvider for StubOcr {
-        fn enabled(&self) -> bool {
-            true
-        }
-        async fn extract_text(&self, _image: &[u8], _mime: &str) -> Result<String> {
-            Ok(self.0.to_string())
-        }
     }
 
     // ── damage_note ──────────────────────────────────────────────────────────
@@ -2031,9 +1988,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn plain_text_extraction_is_verbatim() {
-        let null = NullOcrProvider;
-        let e = Extractor::new(&null);
-        let r = e.extract(b"line one\nline two\n", "/a/notes.txt", 1000, true).await.unwrap();
+        let e = Extractor::new();
+        let r = e.extract(b"line one\nline two\n", "/a/notes.txt", 1000).await.unwrap();
         assert_eq!(r.fmt, "text");
         assert_eq!(r.text, "line one\nline two\n");
         assert!(!r.truncated);
@@ -2042,18 +1998,16 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn unknown_extension_decodes_as_text_with_a_note() {
-        let null = NullOcrProvider;
-        let e = Extractor::new(&null);
-        let r = e.extract(b"payload", "/a/thing.qqq", 1000, true).await.unwrap();
+        let e = Extractor::new();
+        let r = e.extract(b"payload", "/a/thing.qqq", 1000).await.unwrap();
         assert_eq!(r.fmt, "text");
         assert_eq!(r.note, "unknown extension .qqq; decoded as text");
     }
 
     #[tokio::test]
     async fn max_chars_truncates_and_flags() {
-        let null = NullOcrProvider;
-        let e = Extractor::new(&null);
-        let r = e.extract(b"0123456789", "/a/x.txt", 4, true).await.unwrap();
+        let e = Extractor::new();
+        let r = e.extract(b"0123456789", "/a/x.txt", 4).await.unwrap();
         assert_eq!(r.text, "0123");
         assert!(r.truncated);
     }
@@ -2062,10 +2016,9 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn audio_and_video_are_not_supported() {
-        let null = NullOcrProvider;
-        let e = Extractor::new(&null);
+        let e = Extractor::new();
         for name in ["/a/song.mp3", "/a/clip.mp4", "/a/x.mkv", "/a/x.flac"] {
-            let err = e.extract(b"binary", name, 1000, true).await.unwrap_err();
+            let err = e.extract(b"binary", name, 1000).await.unwrap_err();
             assert_eq!(err.code, crate::errors::code::NOT_SUPPORTED, "{name}");
             assert!(
                 err.message.starts_with("audio/video is out of scope for extraction: ."),
@@ -2075,42 +2028,15 @@ pub(crate) mod tests {
         }
     }
 
-    // ── images / OCR ─────────────────────────────────────────────────────────
+    // ── images ─────────────────────────────────────────────────────────
 
     #[tokio::test]
-    async fn image_without_ocr_returns_the_configuration_hint() {
-        let null = NullOcrProvider;
-        let e = Extractor::new(&null);
-        let r = e.extract(b"\x89PNG", "/a/scan.png", 1000, true).await.unwrap();
+    async fn an_image_answers_the_converter_hint() {
+        let e = Extractor::new();
+        let r = e.extract(b"\x89PNG", "/a/scan.png", 1000).await.unwrap();
         assert_eq!(r.fmt, "image");
         assert_eq!(r.text, "");
         assert!(r.note.contains("document converter"), "{}", r.note);
-    }
-
-    #[tokio::test]
-    async fn image_with_ocr_returns_the_transcription() {
-        let stub = StubOcr("  RECOVERED TEXT  ");
-        let e = Extractor::new(&stub);
-        let r = e.extract(b"\x89PNG", "/a/scan.png", 1000, true).await.unwrap();
-        assert_eq!(r.text, "RECOVERED TEXT");
-        assert_eq!(r.note, "text recovered via multimodal OCR provider");
-    }
-
-    #[tokio::test]
-    async fn ocr_can_be_disabled_per_call() {
-        let stub = StubOcr("SHOULD NOT APPEAR");
-        let e = Extractor::new(&stub);
-        let r = e.extract(b"\x89PNG", "/a/scan.png", 1000, false).await.unwrap();
-        assert_eq!(r.text, "");
-        assert_eq!(r.note, "image: the OCR provider returned no text");
-    }
-
-    #[tokio::test]
-    async fn empty_ocr_result_yields_the_provider_note() {
-        let stub = StubOcr("   ");
-        let e = Extractor::new(&stub);
-        let r = e.extract(b"x", "/a/scan.jpg", 1000, true).await.unwrap();
-        assert_eq!(r.note, "image: the OCR provider returned no text");
     }
 
     // ── OOXML ────────────────────────────────────────────────────────────────
@@ -2441,8 +2367,7 @@ pub(crate) mod tests {
     async fn extract_text_on_a_text_file_writes_no_companion() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/notes.txt", "hello world").await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/notes.txt", 1000, 5, true, false).await.unwrap();
+        let out = extract_text(&v, "/notes.txt", 1000, 5, false).await.unwrap();
         assert_eq!(out["path"], json!("/notes.txt"));
         assert_eq!(out["md_path"], Value::Null);
         assert_eq!(out["format"], json!("text"));
@@ -2457,8 +2382,7 @@ pub(crate) mod tests {
     async fn extract_text_on_a_csv_writes_the_companion_md() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/data.csv", "a,b\n1,2\n").await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        let out = extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         assert_eq!(out["md_path"], json!("/data.md"));
         assert_eq!(out["format"], json!("csv"));
         assert_eq!(out["cached"], json!(false));
@@ -2472,12 +2396,11 @@ pub(crate) mod tests {
     async fn companion_md_is_reused_when_up_to_date() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/data.csv", "a,b\n1,2\n").await.unwrap();
-        let null = NullOcrProvider;
-        extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         // hand edit the companion: a cached hit must return the edited content
         v.write_text_atomic("/data.md", "EDITED BY HAND").await.unwrap();
 
-        let out = extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        let out = extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         assert_eq!(out["cached"], json!(true));
         assert_eq!(out["format"], json!("md"), "a cache hit reports the md format");
         assert_eq!(out["preview"], json!("EDITED BY HAND"));
@@ -2491,11 +2414,10 @@ pub(crate) mod tests {
     async fn refresh_forces_re_extraction_over_the_companion() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/data.csv", "a,b\n1,2\n").await.unwrap();
-        let null = NullOcrProvider;
-        extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         v.write_text_atomic("/data.md", "STALE").await.unwrap();
 
-        let out = extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, true).await.unwrap();
+        let out = extract_text(&v, "/data.csv", 100_000, 4_000, true).await.unwrap();
         assert_eq!(out["cached"], json!(false));
         assert_eq!(out["format"], json!("csv"));
         assert_ne!(v.read_text("/data.md").await.unwrap(), "STALE");
@@ -2505,13 +2427,12 @@ pub(crate) mod tests {
     async fn a_stale_companion_is_regenerated() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/data.csv", "a,b\n1,2\n").await.unwrap();
-        let null = NullOcrProvider;
-        extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         // rewriting the source bumps its mtime past the companion
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         v.write_text_atomic("/data.csv", "a,b\n9,9\n").await.unwrap();
 
-        let out = extract_text(&v, &null, "/data.csv", 100_000, 4_000, true, false).await.unwrap();
+        let out = extract_text(&v, "/data.csv", 100_000, 4_000, false).await.unwrap();
         assert_eq!(out["cached"], json!(false));
         assert!(v.read_text("/data.md").await.unwrap().contains("| 9 | 9 |"));
     }
@@ -2521,8 +2442,7 @@ pub(crate) mod tests {
         let (_d, v) = vol().await;
         let long: String = (0..300).map(|i| format!("row{i},value{i}\n")).collect();
         v.write_text_atomic("/big.csv", &long).await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/big.csv", 120, 20, true, false).await.unwrap();
+        let out = extract_text(&v, "/big.csv", 120, 20, false).await.unwrap();
         assert_eq!(out["truncated"], json!(true));
         assert_eq!(out["chars"], json!(120));
         assert_eq!(out["preview"].as_str().unwrap().chars().count(), 20);
@@ -2533,8 +2453,7 @@ pub(crate) mod tests {
     async fn preview_larger_than_the_text_returns_everything() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/s.txt", "short").await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/s.txt", 1000, 10_000, true, false).await.unwrap();
+        let out = extract_text(&v, "/s.txt", 1000, 10_000, false).await.unwrap();
         assert_eq!(out["preview"], json!("short"));
     }
 
@@ -2542,8 +2461,7 @@ pub(crate) mod tests {
     async fn empty_extraction_writes_no_companion_and_reports_null_md_path() {
         let (_d, v) = vol().await;
         v.write_bytes_atomic("/scan.png", b"\x89PNG not a real image").await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/scan.png", 1000, 100, true, false).await.unwrap();
+        let out = extract_text(&v, "/scan.png", 1000, 100, false).await.unwrap();
         assert_eq!(out["md_path"], Value::Null);
         assert_eq!(out["format"], json!("image"));
         assert!(!v.exists("/scan.md").await.unwrap());
@@ -2554,8 +2472,7 @@ pub(crate) mod tests {
     async fn unsupported_format_returns_err_not_supported() {
         let (_d, v) = vol().await;
         v.write_bytes_atomic("/talk.mp3", b"ID3fake").await.unwrap();
-        let null = NullOcrProvider;
-        let err = extract_text(&v, &null, "/talk.mp3", 1000, 100, true, false).await.unwrap_err();
+        let err = extract_text(&v, "/talk.mp3", 1000, 100, false).await.unwrap_err();
         assert_eq!(err.code, crate::errors::code::NOT_SUPPORTED);
         assert_eq!(err.message, "audio/video is out of scope for extraction: .mp3");
     }
@@ -2563,8 +2480,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn missing_source_is_not_found() {
         let (_d, v) = vol().await;
-        let null = NullOcrProvider;
-        let err = extract_text(&v, &null, "/nope.pdf", 1000, 100, true, false).await.unwrap_err();
+        let err = extract_text(&v, "/nope.pdf", 1000, 100, false).await.unwrap_err();
         assert_eq!(err.code, crate::errors::code::NOT_FOUND);
         assert_eq!(err.message, "not a file: /nope.pdf");
     }
@@ -2573,8 +2489,7 @@ pub(crate) mod tests {
     async fn a_directory_is_not_a_file() {
         let (_d, v) = vol().await;
         v.makedirs("/dir", true).await.unwrap();
-        let null = NullOcrProvider;
-        let err = extract_text(&v, &null, "/dir", 1000, 100, true, false).await.unwrap_err();
+        let err = extract_text(&v, "/dir", 1000, 100, false).await.unwrap_err();
         assert_eq!(err.code, crate::errors::code::NOT_FOUND);
     }
 
@@ -2582,8 +2497,7 @@ pub(crate) mod tests {
     async fn broken_docx_reports_could_not_extract() {
         let (_d, v) = vol().await;
         v.write_bytes_atomic("/bad.docx", b"not a zip at all").await.unwrap();
-        let null = NullOcrProvider;
-        let err = extract_text(&v, &null, "/bad.docx", 1000, 100, true, false).await.unwrap_err();
+        let err = extract_text(&v, "/bad.docx", 1000, 100, false).await.unwrap_err();
         assert_eq!(err.code, crate::errors::code::INVALID_ARGUMENT);
         assert!(err.message.starts_with("could not extract /bad.docx: "), "{}", err.message);
     }
@@ -2592,8 +2506,7 @@ pub(crate) mod tests {
     async fn html_source_gets_a_companion_md() {
         let (_d, v) = vol().await;
         v.write_text_atomic("/page.html", "<h1>Title</h1>\n<p>Body</p>").await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/page.html", 1000, 100, true, false).await.unwrap();
+        let out = extract_text(&v, "/page.html", 1000, 100, false).await.unwrap();
         assert_eq!(out["md_path"], json!("/page.md"));
         assert_eq!(v.read_text("/page.md").await.unwrap(), "Title\nBody");
     }
@@ -2602,8 +2515,7 @@ pub(crate) mod tests {
     async fn pdf_end_to_end_writes_the_companion() {
         let (_d, v) = vol().await;
         v.write_bytes_atomic("/doc.pdf", &tiny_pdf()).await.unwrap();
-        let null = NullOcrProvider;
-        let out = extract_text(&v, &null, "/doc.pdf", 100_000, 4_000, true, false).await.unwrap();
+        let out = extract_text(&v, "/doc.pdf", 100_000, 4_000, false).await.unwrap();
         assert_eq!(out["format"], json!("pdf"));
         assert_eq!(out["md_path"], json!("/doc.md"));
         assert!(v.read_text("/doc.md").await.unwrap().contains("Hello PDF"));
