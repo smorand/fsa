@@ -108,10 +108,10 @@ const RETIRED_KEYS: [(&str, &str, &str); 4] = [
 
 fn drop_retired_keys(section: &str, value: &mut Value) {
     for (sec, parent, key) in RETIRED_KEYS {
-        if sec == section {
-            if let Some(o) = value.get_mut(parent).and_then(Value::as_object_mut) {
-                o.remove(key);
-            }
+        if sec == section
+            && let Some(o) = value.get_mut(parent).and_then(Value::as_object_mut)
+        {
+            o.remove(key);
         }
     }
 }
