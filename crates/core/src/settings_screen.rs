@@ -59,12 +59,34 @@ struct GuideState {
     allow_project_creation: bool,
 }
 
+/// What a refused change carried: the typed fields (as the patch they make) or the raw JSON text.
+enum Typed {
+    Form(Value),
+    Patch(String),
+}
+
+/// `patch` laid over `base`, object by object, so a window reopened after a refusal shows what
+/// was typed and the stored value everywhere else.
+fn overlay(base: &Value, patch: &Value) -> Value {
+    match (base, patch) {
+        (Value::Object(b), Value::Object(p)) => {
+            let mut out = b.clone();
+            for (k, v) in p {
+                let merged = out.get(k).map(|old| overlay(old, v)).unwrap_or_else(|| v.clone());
+                out.insert(k.clone(), merged);
+            }
+            Value::Object(out)
+        }
+        (_, p) => p.clone(),
+    }
+}
+
 async fn show(State(s): State<Screen>, headers: HeaderMap) -> Response {
     let (person, _) = match resolve_person(&s.app.identity, &headers) {
         Ok(p) => p,
         Err(e) => return unauthorized(&e),
     };
-    render(&s, &person, StatusCode::OK, None, None).await
+    render(&s, &person, StatusCode::OK, None, None, None).await
 }
 
 async fn set(
@@ -101,6 +123,14 @@ async fn set(
         serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw })
             .map_err(|_| ToolError::invalid_argument("the value must be a JSON object"))
     };
+    // What the person typed comes back in the window when the change is refused.
+    let typed = match (&patch_res, has_typed) {
+        (Ok(value), true) => Typed::Form(value.clone()),
+        // A field that is not even readable (a letter in a number): the window opens again with
+        // the stored values and the reason.
+        (Err(_), true) => Typed::Form(Value::Object(Default::default())),
+        (_, false) => Typed::Patch(fields.get("value").cloned().unwrap_or_default()),
+    };
     let done = match patch_res {
         Ok(value) => settings::set_setting(&s.app, &person, &section, value).await,
         Err(e) => Err(e),
@@ -114,6 +144,7 @@ async fn set(
                 status_of(&e),
                 Some(app_shell::alert(&e.to_string())),
                 Some(&section),
+                Some(&typed),
             )
             .await
         }
@@ -146,6 +177,7 @@ async fn reset(
                 status_of(&e),
                 Some(app_shell::alert(&e.to_string())),
                 Some(&section),
+                None,
             )
             .await
         }
@@ -177,7 +209,7 @@ async fn test_section(
                 app_shell::alert(&res.message)
             };
             let st = if res.ok { StatusCode::OK } else { StatusCode::BAD_GATEWAY };
-            render(&s, &person, st, Some(banner), Some(&section)).await
+            render(&s, &person, st, Some(banner), Some(&section), None).await
         }
         Err(e) => {
             render(
@@ -186,6 +218,7 @@ async fn test_section(
                 status_of(&e),
                 Some(app_shell::alert(&e.to_string())),
                 Some(&section),
+                None,
             )
             .await
         }
@@ -212,7 +245,7 @@ async fn back_up_now(
         Ok(_) => (StatusCode::SEE_OTHER, [(header::LOCATION, "/app/settings")]).into_response(),
         Err(e) => {
             let banner = Some(app_shell::alert(&e.to_string()));
-            render(&s, &person, status_of(&e), banner, Some("backup")).await
+            render(&s, &person, status_of(&e), banner, Some("backup"), None).await
         }
     }
 }
@@ -233,10 +266,25 @@ fn render_backup(csrf: &str, runs: &Value) -> String {
             text(run, "error"),
         ));
     }
+    let trigger = app_shell::modal_trigger(
+        "backup-run",
+        "Back up now",
+        "btn sm",
+        "Start a backup in the background with the settings in use",
+    );
+    let modal = app_shell::modal_box(
+        "backup-run",
+        "Back up now",
+        &format!(
+            "<form method=\"post\" action=\"/app/settings/backup/run\">{csrf}\
+             <p class=\"muted\">Start a backup in the background with the settings in use. It sends the database and the files to the backup store.</p>\
+             <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+             <button type=\"submit\" class=\"btn primary\" data-tip=\"Start the backup now\">Back up now</button></div></form>"
+        ),
+    );
     format!(
         "<div class=\"card\"><div class=\"card-h\"><h2>Last backups</h2></div><div class=\"card-b col\">\
-         <form class=\"row\" method=\"post\" action=\"/app/settings/backup/run\">{csrf}\
-         <button type=\"submit\" class=\"btn sm\" data-tip=\"Start a backup in the background with the settings in use\">Back up now</button></form></div>\
+         {trigger}{modal}</div>\
          <div class=\"table-wrap\"><table><thead><tr><th>Start</th><th>End</th><th>Trigger</th><th>State</th><th>Size in bytes</th><th>Table rows</th><th>Files sent</th><th>Error</th></tr></thead>\
          <tbody>\n{rows}</tbody></table></div></div>\n"
     )
@@ -323,6 +371,7 @@ async fn render(
     status: StatusCode,
     banner: Option<String>,
     active_section: Option<&str>,
+    typed: Option<&Typed>,
 ) -> Response {
     let app = &s.app;
     let read = async {
@@ -346,7 +395,10 @@ async fn render(
         Ok((sections, changes, guide)) => {
             let token = s.csrf.issue(person);
             let viewer = Viewer::load(app, person).await;
-            html(status, page(&viewer, &token, banner, active_section, &sections, &changes, &guide))
+            html(
+                status,
+                page(&viewer, &token, banner, active_section, typed, &sections, &changes, &guide),
+            )
         }
         Err(e) => refused_page(app, person, &e).await,
     }
@@ -354,6 +406,52 @@ async fn render(
 
 fn text(v: &Value, key: &str) -> String {
     escape_html(v[key].as_str().unwrap_or_default())
+}
+
+/// One line of the read only view of a section: the label and the value as stored.
+fn summary_row(
+    spec: &FieldSpec,
+    sec_value: &Value,
+    secrets: Option<&serde_json::Map<String, Value>>,
+) -> String {
+    let cur = field_meta::get_path(sec_value, spec.path);
+    let shown = match spec.kind {
+        FieldKind::Secret => secrets
+            .and_then(|m| m.get(spec.path))
+            .filter(|s| s["has_value"].as_bool() == Some(true))
+            .map(|s| format!("set, ends with {}", s["last4"].as_str().unwrap_or("")))
+            .unwrap_or_else(|| "not set".to_string()),
+        FieldKind::Bool => {
+            if cur.and_then(Value::as_bool) == Some(true) { "Enabled" } else { "Disabled" }
+                .to_string()
+        }
+        FieldKind::PemList => {
+            format!("{} key(s)", cur.and_then(Value::as_array).map_or(0, Vec::len))
+        }
+        FieldKind::FreeMap => {
+            format!("{} entr(ies)", cur.and_then(Value::as_object).map_or(0, |m| m.len()))
+        }
+        _ => fmt_default(cur),
+    };
+    let unit = spec.unit.map(|u| format!(" {u}")).unwrap_or_default();
+    format!(
+        "<tr><th scope=\"row\">{}</th><td>{}{}</td></tr>",
+        escape_html(spec.label),
+        escape_html(&shown),
+        escape_html(&unit),
+    )
+}
+
+/// The refusal shown inside the window that was in use, nothing in the other one.
+fn retry_alert(retry: bool, typed: Option<&Typed>, banner: &Option<String>, patch: bool) -> String {
+    let this =
+        matches!((typed, patch), (Some(Typed::Patch(_)), true) | (Some(Typed::Form(_)), false));
+    if retry && this { banner.clone().unwrap_or_default() } else { String::new() }
+}
+
+/// The same window, already open: the overlay that `app.js` opens on a click, opened at load.
+fn open_now(modal: String) -> String {
+    modal.replacen("class=\"overlay\"", "class=\"overlay open\"", 1)
 }
 
 fn fmt_default(v: Option<&Value>) -> String {
@@ -508,11 +606,13 @@ fn render_guide(g: &GuideState) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn page(
     viewer: &Viewer,
     token: &str,
     banner: Option<String>,
     active_section: Option<&str>,
+    typed: Option<&Typed>,
     sections: &[Value],
     changes: &[Value],
     guide: &GuideState,
@@ -555,9 +655,17 @@ fn page(
         ));
         let defaults = section_json(&default_cfg, raw_name);
         let secrets_map = sec["secrets"].as_object();
+        // After a refusal the window of that section opens again with what was typed.
+        let retry = is_active && active_section.is_some_and(|a| !a.is_empty());
+        let shown_value = match (retry, typed) {
+            (true, Some(Typed::Form(patch))) => overlay(&sec["value"], patch),
+            _ => sec["value"].clone(),
+        };
         let mut fields_html = String::new();
+        let mut summary_rows = String::new();
         for spec in field_meta::shown_in_section(raw_name) {
-            fields_html.push_str(&render_field(spec, &sec["value"], secrets_map, &defaults));
+            fields_html.push_str(&render_field(spec, &shown_value, secrets_map, &defaults));
+            summary_rows.push_str(&summary_row(spec, &sec["value"], secrets_map));
         }
         let test_form = if meta.testable {
             format!(
@@ -573,30 +681,76 @@ fn page(
             "search" => render_models_card(guide.defaults.as_ref()),
             _ => String::new(),
         };
+        let edit_id = format!("edit-{raw_name}");
+        let patch_id = format!("patch-{raw_name}");
+        let raw_patch = match (retry, typed) {
+            (true, Some(Typed::Patch(raw))) if !raw.is_empty() => raw.clone(),
+            _ => "{}".to_string(),
+        };
+        let edit_modal = app_shell::modal_box(
+            &edit_id,
+            &format!("Edit {}", meta.title),
+            &format!(
+                "{alert}<form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
+                 <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
+                 {fields_html}\
+                 <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Save this section; it takes effect at the next start\">Save {title}</button></div></form>",
+                alert = retry_alert(retry, typed, &banner, false),
+                title = escape_html(meta.title),
+            ),
+        );
+        let patch_modal = app_shell::modal_box(
+            &patch_id,
+            &format!("JSON patch of {}", meta.title),
+            &format!(
+                "{alert}<form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
+                 <input type=\"hidden\" name=\"section\" value=\"{name}\">\
+                 <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"6\">{}</textarea></div>\
+                 <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
+                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Apply this JSON patch to the section; it takes effect at the next start\">Apply JSON patch</button></div></form>",
+                escape_html(&raw_patch),
+                alert = retry_alert(retry, typed, &banner, true),
+            ),
+        );
+        // The window that was in use stays open, so the refusal is read where it was typed.
+        let (edit_modal, patch_modal) = match (retry, typed) {
+            (true, Some(Typed::Form(_))) => (open_now(edit_modal), patch_modal),
+            (true, Some(Typed::Patch(_))) => (edit_modal, open_now(patch_modal)),
+            _ => (edit_modal, patch_modal),
+        };
+        let reset = app_shell::confirm(
+            &format!("reset-{raw_name}"),
+            "Reset to default",
+            &format!("Reset {}?", meta.title),
+            "The stored values of this section are dropped and the defaults apply again at the next start.",
+            "/app/settings/reset",
+            &format!("{csrf}<input type=\"hidden\" name=\"section\" value=\"{name}\">"),
+        );
         let panel = format!(
             "<section class=\"panel{active}\" id=\"s-{name}\" data-section=\"{name}\">\n\
              <div class=\"card\"><div class=\"card-h row\"><h2>{}</h2>{restart_badge}</div>\
              <div class=\"card-b col\">\n\
              <p class=\"muted\">{}</p>\n\
              <p class=\"muted\">Source: {} ({restart_text})</p>\n\
-             {test_form}\
-             <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
-             <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
-             {fields_html}\
-             <div class=\"row\"><button type=\"submit\" class=\"btn primary\" data-tip=\"Save this section; it takes effect at the next start\">Save {}</button></div></form>\n\
-             <form class=\"row\" method=\"post\" action=\"/app/settings/reset\">{csrf}\
-             <input type=\"hidden\" name=\"section\" value=\"{name}\">\
-             <button type=\"submit\" class=\"btn sm\" data-tip=\"Drop the stored values of this section and go back to the defaults\">Reset {name} to default</button></form>\n\
-             <details><summary>Advanced JSON patch</summary>\
-             <form class=\"col\" method=\"post\" action=\"/app/settings/set\">{csrf}\
-             <input type=\"hidden\" name=\"section\" value=\"{name}\">\
-             <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"4\" cols=\"60\">{{}}</textarea></div>\
-             <div><button type=\"submit\" class=\"btn sm\" data-tip=\"Apply this JSON patch to the section; it takes effect at the next start\">Apply JSON patch</button></div></form></details>\n\
-             </div></div>{extra}</section>\n",
+             <div class=\"table-wrap\"><table><tbody>{summary_rows}</tbody></table></div>\n\
+             <div class=\"row\">{edit_trigger}{patch_trigger}{test_form}{reset}</div>\n\
+             </div></div>{extra}{edit_modal}{patch_modal}</section>\n",
             escape_html(meta.title),
             escape_html(meta.summary),
             text(sec, "source"),
-            escape_html(meta.title),
+            edit_trigger = app_shell::modal_trigger(
+                &edit_id,
+                "Edit",
+                "btn primary sm",
+                "Change the values of this section; it takes effect at the next start"
+            ),
+            patch_trigger = app_shell::modal_trigger(
+                &patch_id,
+                "JSON patch",
+                "btn sm ghost",
+                "Apply a partial JSON value to this section, for fields the form does not show"
+            ),
         );
         panels.push_str(&panel);
     }

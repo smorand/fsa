@@ -43,6 +43,7 @@ SCREENS = [
     ("models", "/app/models"),
     ("converters", "/app/converters"),
     ("settings", "/app/settings"),
+    ("drive", "/app/drive"),
     ("users", "/app/users"),
     ("deleted-projects", "/app/deleted-projects"),
     ("change-logs", "/app/change-logs"),

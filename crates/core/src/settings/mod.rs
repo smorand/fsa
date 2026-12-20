@@ -47,6 +47,8 @@ pub(crate) mod infra_testkit;
 #[cfg(test)]
 mod key_fixtures;
 #[cfg(test)]
+mod modals_e2e;
+#[cfg(test)]
 mod profile_e2e;
 #[cfg(all(test, feature = "postgres"))]
 mod profile_pg_e2e;

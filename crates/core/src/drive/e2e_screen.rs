@@ -247,3 +247,110 @@ async fn e2e_0137_r6_007_the_person_menu_lists_drive_only_when_enabled() {
         assert_eq!(html.contains("href=\"/app/drive\""), enabled, "enabled={enabled}");
     }
 }
+
+// ---- SPEC-0142: the actions open in windows -----------------------------------------------
+
+/// The page of the owner and the token its forms carry.
+async fn drive_page(dk: &Dk) -> (String, String) {
+    let (st, html, _) = call(dk, OWNER, Via::Cookie, "GET", "/app/drive", &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    let token = csrf_of(&html);
+    (html, token)
+}
+
+/// Whether the form posting to `action` sits inside the window `id`.
+fn in_window(html: &str, id: &str, action: &str) -> bool {
+    match (html.find(&format!("id=\"{id}\"")), html.find(&format!("action=\"{action}\""))) {
+        (Some(w), Some(f)) => w < f,
+        _ => false,
+    }
+}
+
+#[tokio::test]
+async fn e2e_0142_d_001_linking_and_disconnecting_open_in_windows() {
+    let dk = Dk::new().await;
+    dk.connect(OWNER).await;
+    let (html, _) = drive_page(&dk).await;
+    assert!(html.contains("data-open=\"drive-link-proj\""));
+    assert!(in_window(&html, "drive-link-proj", "/app/drive/link"));
+    assert!(html.contains("data-open=\"drive-disconnect\""));
+    assert!(in_window(&html, "drive-disconnect", "/app/drive/disconnect"));
+    assert!(html.matches("data-close").count() >= 2, "each window can be cancelled");
+    let before_windows = &html[..html.find("class=\"overlay").unwrap()];
+    assert!(!before_windows.contains("action=\"/app/drive/link\""));
+    assert!(!before_windows.contains("action=\"/app/drive/disconnect\""));
+    assert!(!html.contains("class=\"overlay open\""), "no window is open on a plain visit");
+}
+
+#[tokio::test]
+async fn e2e_0142_d_002_a_linked_folder_syncs_in_one_click_and_unlinks_after_asking() {
+    let dk = Dk::new().await;
+    dk.connect(OWNER).await;
+    let (_, token) = drive_page(&dk).await;
+    let owned =
+        [("csrf_token", token.as_str()), ("project_id", "proj"), ("folder", "root-folder-id")];
+    let (st, _, _) =
+        call(&dk, OWNER, Via::Cookie, "POST", "/app/drive/link", &[], form(&owned)).await;
+    assert_eq!(st, StatusCode::SEE_OTHER);
+    let (html, _) = drive_page(&dk).await;
+    // The last window opened before the Sync form is complete (it has its button row): the form
+    // is not inside it.
+    let sync = html.find("action=\"/app/drive/sync\"").expect("Sync now");
+    let last_window = html[..sync].rfind("class=\"overlay").unwrap();
+    assert!(html[last_window..sync].contains("modal-f"), "Sync now stays direct");
+    assert!(html.contains("data-open=\"drive-unlink-proj\""));
+    assert!(in_window(&html, "drive-unlink-proj", "/app/drive/unlink"));
+    let unlink = html.find("action=\"/app/drive/unlink\"").unwrap();
+    assert!(html[..unlink].rfind("id=\"drive-unlink-proj\"").is_some(), "only inside its window");
+}
+
+#[tokio::test]
+async fn e2e_0142_d_003_a_refused_link_reopens_its_window_with_what_was_typed() {
+    let dk = Dk::new().await;
+    dk.connect(OWNER).await;
+    let (_, token) = drive_page(&dk).await;
+    let fields = [
+        ("csrf_token", token.as_str()),
+        ("project_id", "proj"),
+        ("folder", "https://example.com/not-a-drive-folder"),
+        ("target_dir", "/typed"),
+    ];
+    let (st, html, _) =
+        call(&dk, OWNER, Via::Cookie, "POST", "/app/drive/link", &[], form(&fields)).await;
+    assert!(st.is_client_error(), "{st}");
+    assert!(html.contains("class=\"overlay open\" id=\"drive-link-proj\""), "{html}");
+    assert!(html.contains("value=\"https://example.com/not-a-drive-folder\""));
+    assert!(html.contains("value=\"/typed\""));
+    assert!(html.contains("class=\"alert danger\""), "the reason is in the window");
+    assert!(dk.store().link("proj").await.unwrap().is_none(), "nothing was linked");
+}
+
+#[tokio::test]
+async fn e2e_0142_d_004_a_disconnect_post_still_needs_its_token_and_changes_nothing_without_it() {
+    let dk = Dk::new().await;
+    dk.connect(OWNER).await;
+    let fields = [("csrf_token", "forged")];
+    let (st, _, _) =
+        call(&dk, OWNER, Via::Cookie, "POST", "/app/drive/disconnect", &[], form(&fields)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(dk.store().account(OWNER).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn e2e_0142_d_005_the_windows_carry_tips_and_no_title_or_inline_code() {
+    let dk = Dk::new().await;
+    dk.connect(OWNER).await;
+    let (html, _) = drive_page(&dk).await;
+    assert!(!html.contains(" title=\""));
+    assert!(!html.contains("onclick") && !html.contains("<script>") && !html.contains("<style"));
+    assert!(html.contains("data-tip=\"Choose the Drive folder this project copies from\""));
+}
+
+#[tokio::test]
+async fn e2e_0142_d_006_without_a_connection_there_is_no_link_window() {
+    let dk = Dk::new().await;
+    let (st, html, _) = call(&dk, OWNER, Via::Cookie, "GET", "/app/drive", &[], None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!html.contains("drive-link-proj") && !html.contains("drive-disconnect"));
+    assert!(html.contains("Connect your Google account to link a folder."));
+}
