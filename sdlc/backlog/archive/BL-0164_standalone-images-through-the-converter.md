@@ -4,6 +4,7 @@ Title: Standalone images follow the same path as documents (converter, metadata,
 Nature: FEAT
 Source: owner request of 2026-12-14, after asking why `extract.ocr` exists next to the document converter
 Created: 2026-12-14
+Status: done, SPEC-0141, v0.51.0 and v0.51.1
 Decision: owner validated this entry; doco is not modified from this repository
 ---
 
