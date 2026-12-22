@@ -675,7 +675,7 @@ pub async fn write_bytes_documented(
         // The check runs after the source write on purpose: a malformed
         // upload is still stored, only its conversion is refused.
         Some(service) => {
-            let converted = match ensure_well_formed(norm, data) {
+            let converted = match ensure_well_formed_ref(norm, data).await {
                 Ok(()) => {
                     write_companion(client, safety, service, person, mount_id, norm, data).await
                 }
@@ -727,7 +727,7 @@ pub async fn documentize(
     let data = client.read_bytes(norm).await?;
     ensure_input_size(service, norm, data.len())?;
     service.preflight()?;
-    ensure_well_formed(norm, &data)?;
+    let data = ensure_well_formed(norm, data).await?;
     client.touch_atime(norm);
 
     let done = write_companion(client, safety, service, person, mount_id, norm, &data).await?;
@@ -810,7 +810,7 @@ pub(crate) async fn rebuild_companion(
     let data = client.read_bytes(norm).await?;
     ensure_input_size(service, norm, data.len())?;
     service.preflight()?;
-    ensure_well_formed(norm, &data)?;
+    let data = ensure_well_formed(norm, data).await?;
     let landed = write_companion_guarded(
         client,
         safety,
@@ -891,13 +891,23 @@ pub(crate) async fn stored_text(client: &VolumeClient, path: &str) -> Option<Str
 /// the converter sees it (SPEC-0041 FR-NEW-005). Keyed on the seven OOXML
 /// extensions, never on `doc_service.extensions`, so an operator widening the
 /// list cannot widen what slips through.
-fn ensure_well_formed(norm: &str, data: &[u8]) -> Result<()> {
-    match crate::docs::zip_check::ooxml_header_inconsistency(norm, data) {
-        Some(reason) => Err(ToolError::invalid_argument(format!(
+async fn ensure_well_formed(norm: &str, data: Vec<u8>) -> Result<Vec<u8>> {
+    match crate::docs::zip_check::check_apart(norm, data).await? {
+        (Some(reason), _) => Err(ToolError::invalid_argument(format!(
             "could not convert {norm}: not a valid OOXML package: {reason}"
         ))),
-        None => Ok(()),
+        (None, data) => Ok(data),
     }
+}
+
+/// [`ensure_well_formed`] for bytes the caller keeps: only an OOXML name pays for a copy, because
+/// the check runs on another thread and needs bytes it owns.
+async fn ensure_well_formed_ref(norm: &str, data: &[u8]) -> Result<()> {
+    let lower = norm.to_ascii_lowercase();
+    if !crate::docs::zip_check::OOXML_EXTS.iter().any(|ext| lower.ends_with(ext)) {
+        return Ok(());
+    }
+    ensure_well_formed(norm, data.to_vec()).await.map(|_| ())
 }
 
 /// The service, provided it is configured and accepts this path.
@@ -1939,6 +1949,7 @@ mod hashing {
 /// `{path, name, kind, line}`.
 pub async fn find_definitions(
     client: &VolumeClient,
+    places: &crate::docs::extract::DecodePlaces,
     root: &str,
     name: &str,
     kind: Option<&str>,
@@ -1951,16 +1962,31 @@ pub async fn find_definitions(
             continue;
         }
         let source = client.read_text(&path).await?;
-        for d in crate::docs::find_definitions(&path, &source, name, kind) {
+        // The parse runs behind a place of the ceiling, never on the request thread (BL-0155).
+        let (job_path, name, kind) = (path.clone(), name.to_string(), kind.map(str::to_string));
+        let found = places
+            .run(&path, SYMBOLS_STOPPED, move || {
+                crate::docs::find_definitions(&job_path, &source, &name, kind.as_deref())
+            })
+            .await?;
+        for d in found {
             out.push(json!({"path": d.path, "name": d.name, "kind": d.kind, "line": d.line}));
         }
     }
     Ok(json!({"definitions": out}))
 }
 
+/// The one answer when a symbol search stops before it ends.
+const SYMBOLS_STOPPED: &str = "the symbol search stopped unexpectedly";
+
 /// Identifier references across a subtree. Key: `references`, entries
 /// `{path, line, kind}`. The name is the query, so it is not echoed per hit.
-pub async fn find_references(client: &VolumeClient, root: &str, name: &str) -> Result<Value> {
+pub async fn find_references(
+    client: &VolumeClient,
+    places: &crate::docs::extract::DecodePlaces,
+    root: &str,
+    name: &str,
+) -> Result<Value> {
     if name.is_empty() {
         return Err(ToolError::invalid_argument("name is required"));
     }
@@ -1970,7 +1996,13 @@ pub async fn find_references(client: &VolumeClient, root: &str, name: &str) -> R
             continue;
         }
         let source = client.read_text(&path).await?;
-        for m in crate::docs::find_references(&path, &source, name) {
+        let (job_path, name) = (path.clone(), name.to_string());
+        let found = places
+            .run(&path, SYMBOLS_STOPPED, move || {
+                crate::docs::find_references(&job_path, &source, &name)
+            })
+            .await?;
+        for m in found {
             out.push(json!({"path": m.path, "line": m.line, "kind": m.kind}));
         }
     }
@@ -2095,7 +2127,14 @@ pub async fn write_docx(
     if exists {
         safety.ensure_read_before_write(person, mount_id, norm)?;
     }
-    let data = crate::docs::render_markdown_to_docx(markdown, title)?;
+    // Rendered behind a place of the ceiling, after every refusal that needs no CPU (BL-0155).
+    let (md, title) = (markdown.to_string(), title.map(str::to_string));
+    let data = safety
+        .decode_places()
+        .run(norm, "the Word rendering stopped unexpectedly", move || {
+            crate::docs::render_markdown_to_docx(&md, title.as_deref())
+        })
+        .await??;
     // Admitted before the parent is made, so a refusal creates nothing.
     let _admission =
         quota::admit_file(client, safety, person, mount_id, norm, data.len() as i64).await?;

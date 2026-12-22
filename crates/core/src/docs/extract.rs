@@ -216,6 +216,36 @@ impl DecodePlaces {
         semaphore.acquire_owned().await.map_err(|_| ToolError::internal("decoding places closed"))
     }
 
+    /// Run `job` on the blocking pool behind one place, so CPU heavy work that is not a document
+    /// reader (symbol search, Markdown to Word, the OOXML header check) follows the same fair
+    /// ceiling as the readers (BL-0155). `label` names the job for the test probe; `stopped` is the
+    /// one answer when the job panics or the runtime shuts down (the place is already free then).
+    pub(crate) async fn run<T, F>(&self, label: &str, stopped: &'static str, job: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let permit = self.acquire().await?;
+        #[cfg(test)]
+        let probe = (self.probe.clone(), label.to_string());
+        #[cfg(test)]
+        let fault = self.probe.lock().is_ok_and(|p| p.faults.contains(label));
+        #[cfg(not(test))]
+        let _ = label;
+        let joined = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            #[cfg(test)]
+            let _run = Running::start(probe.0, &probe.1);
+            #[cfg(test)]
+            if fault {
+                panic!("test fault: the job stops");
+            }
+            job()
+        })
+        .await;
+        joined.map_err(|_| ToolError::internal(stopped))
+    }
+
     /// The most decodings that ran at once.
     #[cfg(test)]
     pub(crate) fn most_at_once(&self) -> usize {
@@ -606,7 +636,7 @@ pub async fn prepare_extraction(
         // again, costing one blob read per cached OOXML call.
         if crate::docs::zip_check::OOXML_EXTS.contains(&ext.as_str()) {
             let data = client.read_bytes(path).await?;
-            if let Some(reason) = crate::docs::zip_check::ooxml_header_inconsistency(path, &data) {
+            if let Some(reason) = crate::docs::zip_check::check_apart(path, data).await?.0 {
                 return Err(ToolError::invalid_argument(format!(
                     "could not extract {path}: not a valid OOXML package: {reason}"
                 )));

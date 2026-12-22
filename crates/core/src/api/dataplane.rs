@@ -1527,7 +1527,14 @@ async fn find_definition(
     let q = Q(q);
     guarded_json(state, headers, mount, |r| async move {
         let root = r.norm(q.str_or("root", "/"))?;
-        fs_ops::find_definitions(&r.client, &root, q.req_str("name")?, q.opt("kind")).await
+        fs_ops::find_definitions(
+            &r.client,
+            r.state.safety.decode_places(),
+            &root,
+            q.req_str("name")?,
+            q.opt("kind"),
+        )
+        .await
     })
     .await
 }
@@ -1541,7 +1548,13 @@ async fn find_references(
     let q = Q(q);
     guarded_json(state, headers, mount, |r| async move {
         let root = r.norm(q.str_or("root", "/"))?;
-        fs_ops::find_references(&r.client, &root, q.req_str("name")?).await
+        fs_ops::find_references(
+            &r.client,
+            r.state.safety.decode_places(),
+            &root,
+            q.req_str("name")?,
+        )
+        .await
     })
     .await
 }

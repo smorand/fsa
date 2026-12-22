@@ -1125,3 +1125,214 @@ const RECORDED: [(&str, Option<&str>); 8] = [
         None,
     ),
 ];
+
+// ---- BL-0155: symbol search, Markdown to Word and the OOXML check follow the same ceiling -----
+
+mod bl0155 {
+    use super::*;
+    use crate::mcp::server::{FindDefinitionArgs, FindReferencesArgs, WriteDocxArgs};
+    use tokio::sync::OwnedSemaphorePermit;
+
+    async fn seed_sources(s: &Served) {
+        s.seed("/src/a.py", b"def hello():\n    return 1\n\nhello()\n").await;
+        s.seed("/src/b.rs", b"fn hello() {}\nfn main() { hello(); }\n").await;
+        s.seed("/src/c.txt", b"hello hello\n").await;
+    }
+
+    /// Take every place of the ceiling: whatever asks for one now has to wait.
+    async fn hold_all(s: &Served) -> Vec<OwnedSemaphorePermit> {
+        let places = s.state.safety.decode_places();
+        let n = tokio::runtime::Handle::current().metrics().num_workers().max(1);
+        let mut held = Vec::new();
+        for _ in 0..n {
+            held.push(places.acquire().await.unwrap());
+        }
+        held
+    }
+
+    async fn definitions(state: Arc<AppState>, person: &str) -> Answer {
+        let server = McpServer::new(state, person.to_string());
+        let args = FindDefinitionArgs {
+            mount_id: PROJECT.into(),
+            name: "hello".into(),
+            root: "/src".into(),
+            kind: None,
+        };
+        parse(server.fs_find_definition(Parameters(args)).await.expect("a tool result"))
+    }
+
+    async fn references(state: Arc<AppState>, person: &str) -> Answer {
+        let server = McpServer::new(state, person.to_string());
+        let args = FindReferencesArgs {
+            mount_id: PROJECT.into(),
+            name: "hello".into(),
+            root: "/src".into(),
+        };
+        parse(server.fs_find_references(Parameters(args)).await.expect("a tool result"))
+    }
+
+    async fn docx(state: Arc<AppState>, person: &str, path: &str, overwrite: bool) -> Answer {
+        let server = McpServer::new(state, person.to_string());
+        let args = WriteDocxArgs {
+            mount_id: PROJECT.into(),
+            path: path.into(),
+            markdown: "# Title\n\nbody\n".into(),
+            title: None,
+            overwrite,
+        };
+        parse(server.fs_write_docx(Parameters(args)).await.expect("a tool result"))
+    }
+
+    /// The answers of before the move, kept as literals.
+    fn expected_definitions() -> Value {
+        json!({"definitions": [
+            {"path": "/src/a.py", "name": "hello", "kind": "function_definition", "line": 1},
+            {"path": "/src/b.rs", "name": "hello", "kind": "function_item", "line": 1},
+        ]})
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_001_the_symbol_answers_are_what_they_were() {
+        let s = served().await;
+        seed_sources(&s).await;
+        assert_eq!(definitions(s.state.clone(), MIA).await.unwrap(), expected_definitions());
+        let refs = references(s.state.clone(), MIA).await.unwrap();
+        let hits = refs["references"].as_array().unwrap();
+        assert!(hits.iter().any(|h| h["path"] == "/src/a.py") && hits.len() >= 3, "{refs}");
+        assert!(hits.iter().all(|h| h["path"] != "/src/c.txt"), "no grammar, no hit");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_002_each_parsed_file_took_a_place_and_a_file_without_a_grammar_none() {
+        let s = served().await;
+        seed_sources(&s).await;
+        definitions(s.state.clone(), MIA).await.unwrap();
+        let started = s.state.safety.decode_places().started();
+        assert!(started.contains(&"/src/a.py".to_string()), "{started:?}");
+        assert!(started.contains(&"/src/b.rs".to_string()), "{started:?}");
+        assert!(!started.contains(&"/src/c.txt".to_string()), "{started:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_003_a_full_ceiling_makes_the_search_wait_then_answer_the_same() {
+        let s = served().await;
+        seed_sources(&s).await;
+        let held = hold_all(&s).await;
+        let task = tokio::spawn(definitions(s.state.clone(), MIA));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!task.is_finished(), "the search ran without a place");
+        drop(held);
+        assert_eq!(task.await.unwrap().unwrap(), expected_definitions());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_004_a_full_ceiling_makes_the_word_rendering_wait_and_writes_nothing_meanwhile()
+     {
+        let s = served().await;
+        let held = hold_all(&s).await;
+        let task = tokio::spawn(docx(s.state.clone(), MIA, "/docs/n.docx", false));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(!task.is_finished(), "rendered without a place");
+        assert!(s.read("/docs/n.docx").await.is_none(), "nothing is written while it waits");
+        drop(held);
+        let out = task.await.unwrap().unwrap();
+        assert_eq!(out["path"], "/docs/n.docx");
+        assert!(s.read("/docs/n.docx").await.is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_005_the_refusals_that_need_no_cpu_come_before_any_place() {
+        let s = served().await;
+        s.seed("/docs/old.docx", b"x").await;
+        let held = hold_all(&s).await;
+        let wrong = tokio::time::timeout(
+            Duration::from_secs(3),
+            docx(s.state.clone(), MIA, "/docs/not-word.txt", false),
+        )
+        .await
+        .expect("answered with every place taken");
+        assert!(wrong.unwrap_err().contains("path must end with .docx"));
+        let clobber = tokio::time::timeout(
+            Duration::from_secs(3),
+            docx(s.state.clone(), MIA, "/docs/old.docx", false),
+        )
+        .await
+        .expect("answered with every place taken");
+        assert!(clobber.unwrap_err().contains("exists"));
+        drop(held);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_006_the_header_check_answers_with_every_place_taken_and_as_before() {
+        let s = served().await;
+        let good = office_zip(&[("word/document.xml", b"x")]);
+        let crafted = crate::docs::zip_check::craft::rename_local(
+            &good,
+            "word/document.xml",
+            "word/other.xml",
+        );
+        let direct = crate::docs::zip_check::ooxml_header_inconsistency("/d/a.docx", &crafted);
+        assert!(direct.is_some(), "the crafted package is malformed");
+        // A cached extraction must still answer while the ceiling is full (SPEC-0091).
+        let held = hold_all(&s).await;
+        let (reason, back) = tokio::time::timeout(
+            Duration::from_secs(3),
+            crate::docs::zip_check::check_apart("/d/a.docx", crafted.clone()),
+        )
+        .await
+        .expect("no place needed")
+        .unwrap();
+        assert_eq!(reason, direct, "the same reason as before the move");
+        assert_eq!(back, crafted, "the bytes come back untouched");
+        let plain = crate::docs::zip_check::check_apart("/d/a.txt", crafted.clone()).await;
+        assert_eq!(plain.unwrap().0, None, "a name that is not OOXML is never checked");
+        drop(held);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_007_a_job_that_stops_answers_one_internal_error_and_frees_its_place() {
+        let s = served().await;
+        seed_sources(&s).await;
+        let places = s.state.safety.decode_places();
+        places.inject_fault("/src/a.py");
+        let stopped = definitions(s.state.clone(), MIA).await.unwrap_err();
+        assert!(stopped.contains("the symbol search stopped unexpectedly"), "{stopped}");
+        places.clear_faults();
+        assert_eq!(definitions(s.state.clone(), MIA).await.unwrap(), expected_definitions());
+        assert_eq!(places.running(), 0, "no place is left held");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e2e_0155_008_a_non_member_is_refused_without_taking_a_place() {
+        let s = served().await;
+        seed_sources(&s).await;
+        let held = hold_all(&s).await;
+        let refused =
+            tokio::time::timeout(Duration::from_secs(3), definitions(s.state.clone(), EVE))
+                .await
+                .expect("answered with every place taken");
+        assert!(refused.is_err());
+        drop(held);
+    }
+
+    #[ignore = "timing sensitive: test.sh runs it serially with --ignored"]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn e2e_0155_009_the_health_check_answers_while_a_large_tree_is_searched() {
+        let s = served().await;
+        for i in 0..200 {
+            s.seed(
+                &format!("/src/m{i}.py"),
+                format!("def hello{i}():\n    return {i}\n").as_bytes(),
+            )
+            .await;
+        }
+        let task = tokio::spawn(references(s.state.clone(), MIA));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let t = Instant::now();
+        let req = Request::builder().uri("/health").body(Body::empty()).unwrap();
+        let res = s.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        task.await.unwrap().unwrap();
+    }
+}

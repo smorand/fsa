@@ -590,13 +590,17 @@ fn deep_py(n: usize) -> String {
 async fn definitions(f: &Fixture, name: &str) -> Value {
     f.state.authorize(MOUNT, OWNER).await.expect("the owner is a member");
     let c = f.state.stores.client(MOUNT).await.expect("atlas volume");
-    crate::core::fs_ops::find_definitions(&c, "/src", name, None).await.expect("an answer")
+    crate::core::fs_ops::find_definitions(&c, f.state.safety.decode_places(), "/src", name, None)
+        .await
+        .expect("an answer")
 }
 
 async fn references(f: &Fixture, name: &str) -> Value {
     f.state.authorize(MOUNT, OWNER).await.expect("the owner is a member");
     let c = f.state.stores.client(MOUNT).await.expect("atlas volume");
-    crate::core::fs_ops::find_references(&c, "/src", name).await.expect("an answer")
+    crate::core::fs_ops::find_references(&c, f.state.safety.decode_places(), "/src", name)
+        .await
+        .expect("an answer")
 }
 
 async fn seed_src(f: &Fixture, path: &str, source: &str) {

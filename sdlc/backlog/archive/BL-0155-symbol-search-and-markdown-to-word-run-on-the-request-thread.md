@@ -4,6 +4,7 @@ Title: Symbol search and Markdown to Word rendering still run on the request thr
 Nature: DEBT
 Source: SPEC-0091 follow-up, validated by the owner on 2026-11-12
 Created: 2026-11-12
+Status: done, v0.54.1
 ---
 
 ## What

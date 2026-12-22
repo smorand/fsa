@@ -83,8 +83,14 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
         handler(|ctx, a| async move {
             let (_mount, client) = volume(&ctx, &a).await?;
             let root = norm_or(&ctx, &a, "root", "/")?;
-            fs_ops::find_definitions(&client, &root, &a.str("name")?, a.opt_str("kind").as_deref())
-                .await
+            fs_ops::find_definitions(
+                &client,
+                ctx.state.safety.decode_places(),
+                &root,
+                &a.str("name")?,
+                a.opt_str("kind").as_deref(),
+            )
+            .await
         }),
     );
 
@@ -99,7 +105,13 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
         handler(|ctx, a| async move {
             let (_mount, client) = volume(&ctx, &a).await?;
             let root = norm_or(&ctx, &a, "root", "/")?;
-            fs_ops::find_references(&client, &root, &a.str("name")?).await
+            fs_ops::find_references(
+                &client,
+                ctx.state.safety.decode_places(),
+                &root,
+                &a.str("name")?,
+            )
+            .await
         }),
     );
 }

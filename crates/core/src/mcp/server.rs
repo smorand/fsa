@@ -2646,7 +2646,14 @@ impl McpServer {
         let out = async {
             let client = self.volume(&a.mount_id).await?;
             let root = self.norm(&a.root)?;
-            fs_ops::find_definitions(&client, &root, &a.name, a.kind.as_deref()).await
+            fs_ops::find_definitions(
+                &client,
+                self.state.safety.decode_places(),
+                &root,
+                &a.name,
+                a.kind.as_deref(),
+            )
+            .await
         }
         .await;
         to_call_result("fs.find_definition", out)
@@ -2663,7 +2670,8 @@ impl McpServer {
         let out = async {
             let client = self.volume(&a.mount_id).await?;
             let _root = self.norm(&a.root)?;
-            fs_ops::find_references(&client, &_root, &a.name).await
+            fs_ops::find_references(&client, self.state.safety.decode_places(), &_root, &a.name)
+                .await
         }
         .await;
         to_call_result("fs.find_references", out)

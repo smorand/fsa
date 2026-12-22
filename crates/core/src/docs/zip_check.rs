@@ -37,6 +37,30 @@ pub(crate) fn ooxml_header_inconsistency(path: &str, data: &[u8]) -> Option<Stri
     header_inconsistency(&mut archive)
 }
 
+/// [`ooxml_header_inconsistency`] on the blocking pool (BL-0155): the check walks the directory
+/// of the archive, so it must not hold a request thread. It takes NO place of the ceiling: it is
+/// light, and a cached extraction must still answer while every place is busy (SPEC-0091
+/// e2e_0091_018). The bytes go in and come back, so a caller that still needs them pays no copy.
+pub(crate) async fn check_apart(
+    path: &str,
+    data: Vec<u8>,
+) -> crate::errors::Result<(Option<String>, Vec<u8>)> {
+    let lower = path.to_ascii_lowercase();
+    if !OOXML_EXTS.iter().any(|ext| lower.ends_with(ext)) {
+        return Ok((None, data));
+    }
+    let owned = path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let reason = ooxml_header_inconsistency(&owned, &data);
+        (reason, data)
+    })
+    .await
+    .map_err(|_| crate::errors::ToolError::internal(CHECK_STOPPED))
+}
+
+/// The one answer when the header check stops before it ends.
+pub(crate) const CHECK_STOPPED: &str = "the package check stopped unexpectedly";
+
 /// Byte patchers turning a well formed `zip::ZipWriter` output into the
 /// malformed archives the SPEC-0041 tests need (DEC-007). Only plain 32 bit
 /// archives are handled: zip64 records never appear in the test fixtures.

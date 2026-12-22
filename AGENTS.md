@@ -189,7 +189,7 @@ features on `fsa-core`. The paths below are all under `crates/core/src/` unless 
   `could not extract <path>: the document reader stopped unexpectedly`; the held figure hooks are carried
   back to the caller thread, SPEC-0091; the Office readers go through `OfficeBudget`: part limit 104857600 decoded
   bytes, call limit 268435456 declared bytes, content limit 268435456 bytes, SPEC-0088),
-  `docx.rs`, `symbols.rs` (tree-sitter + lexical fallback; the scan walks the syntax tree with an explicit
+  `docx.rs`, `symbols.rs` (tree-sitter + lexical fallback, each file parsed behind a place of the ceiling through `DecodePlaces::run`, BL-0155; the scan walks the syntax tree with an explicit
   stack, so a source of any nesting is searched, SPEC-0092),
   `mime.rs`, `service.rs` (the external
   document to Markdown converter, cli or api, off by default; its answer is capped by
