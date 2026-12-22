@@ -57,6 +57,8 @@ pub mod search;
 mod selection_e2e;
 pub mod settings;
 pub mod settings_screen;
+pub mod sharepoint;
+pub mod sharepoint_screen;
 pub mod state;
 pub mod storage;
 pub mod storage_screen;

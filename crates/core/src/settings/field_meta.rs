@@ -161,6 +161,13 @@ pub const SECTIONS_META: &[SectionMeta] = &[
         summary: "Link a Google Drive folder to a project, read only: OAuth client, schedule and size limit.",
         testable: false,
     },
+    SectionMeta {
+        section: "sharepoint",
+        title: "Microsoft SharePoint",
+        icon: "cloud",
+        summary: "Link a SharePoint folder to a project, read only: application (client id, secret, tenant) and size limit.",
+        testable: false,
+    },
 ];
 
 pub fn section_meta(section: &str) -> SectionMeta {
@@ -193,8 +200,13 @@ pub fn section_state(
             .unwrap_or(false)
     };
     match section {
-        "api" | "doc" | "sqlite" | "db" | "web" | "context7" | "backup" | "drive" => {
-            if b("enabled") { SectionState::Enabled } else { SectionState::Disabled }
+        "api" | "doc" | "sqlite" | "db" | "web" | "context7" | "backup" | "drive"
+        | "sharepoint" => {
+            if b("enabled") {
+                SectionState::Enabled
+            } else {
+                SectionState::Disabled
+            }
         }
         "doc_service" => {
             if !b("enabled") {
@@ -1344,6 +1356,46 @@ pub const FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         section: "drive",
+        path: "max_file_mb",
+        label: "Largest file copied",
+        kind: FieldKind::Int,
+        unit: Some("MB"),
+        helper: "Files above this size are skipped and listed in the sync summary, 1 to 2048. Large files use memory and project quota.",
+    },
+    FieldSpec {
+        section: "sharepoint",
+        path: "enabled",
+        label: "Enable SharePoint",
+        kind: FieldKind::Bool,
+        unit: None,
+        helper: "Shows the connect button and allows linked SharePoint folders. It needs a client id and a client secret, otherwise the change is refused.",
+    },
+    FieldSpec {
+        section: "sharepoint",
+        path: "client_id",
+        label: "Application (client) id",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "Application id from the Microsoft Entra admin center (App registrations). Add the redirect URL shown on the SharePoint screen, ending in /app/sharepoint/callback, and the delegated permissions Files.Read.All, Sites.Read.All, User.Read and offline_access.",
+    },
+    FieldSpec {
+        section: "sharepoint",
+        path: "client_secret",
+        label: "Client secret",
+        kind: FieldKind::Secret,
+        unit: None,
+        helper: "Write only secret of the application, encrypted under the key file. Leave blank to keep the existing secret.",
+    },
+    FieldSpec {
+        section: "sharepoint",
+        path: "tenant",
+        label: "Tenant",
+        kind: FieldKind::Text,
+        unit: None,
+        helper: "Directory (tenant) id or domain the application is registered in. Empty means common: any work or school account. A wrong tenant makes every sign in fail.",
+    },
+    FieldSpec {
+        section: "sharepoint",
         path: "max_file_mb",
         label: "Largest file copied",
         kind: FieldKind::Int,

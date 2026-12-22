@@ -384,6 +384,8 @@ The trash folder (`safety.trash_dir`, `/.mcp_trash`) is reserved: `SafetyManager
 
 Google Drive linked folder (SPEC-0137): `drive/`, `drive_screen.rs`, settings section `drive`, screen `/app/drive`, routes `/api/drive`, read only one way copy with refresh token encrypted under the key file; tests `cargo test -p fsa-core --lib -- e2e_0137_`. Details in `.agent_docs/config.md`, "Google Drive", and `.agent_docs/api.md`.
 
+Microsoft SharePoint linked folder (SPEC-0144, part 1): `sharepoint/`, `sharepoint_screen.rs`, settings section `sharepoint`, screen `/app/sharepoint`, read only one way copy through Microsoft Graph; tests `cargo test -p fsa-core --lib -- e2e_0144_`. Details in `.agent_docs/config.md`, "Microsoft SharePoint". Schedule and MCP tools are BL-0165.
+
 Storage backend registry (SPEC-0138): `storage/backends/`, `tools/backends.rs`, `storage_screen.rs`; a project resolves to its store through `storage::backends::legacy::blob_store`, never through `build_blob_store` directly; `infra.blob` is only the seed of the `default` backend. Tests `cargo test -p fsa-core --lib -- e2e_0138_`. Details in `.agent_docs/config.md`, "Storage backends".
 
 ## Documentation index

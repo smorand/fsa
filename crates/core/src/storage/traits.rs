@@ -336,6 +336,10 @@ pub trait AdminBackend: Send + Sync {
     fn drive(&self) -> Option<crate::drive::store::DriveStore> {
         None
     }
+    /// The SharePoint accounts, links and copies (SPEC-0144). `None` for a store without them.
+    fn sharepoint(&self) -> Option<crate::sharepoint::store::SharepointStore> {
+        None
+    }
     /// Whether the database already holds an encrypted value (SPEC-0119 FR-NEW-007): a
     /// key file that is missing must not be replaced by a new key then. A store with no
     /// settings rows holds none.

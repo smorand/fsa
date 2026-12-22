@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS "drive_link" ("project_id" TEXT NOT NULL, "folder_id"
 
 CREATE TABLE IF NOT EXISTS "drive_file" ("project_id" TEXT NOT NULL, "drive_id" TEXT NOT NULL, "path" TEXT NOT NULL, "version" TEXT NOT NULL, "absent" INTEGER NOT NULL, PRIMARY KEY ("project_id", "drive_id"))
 
+CREATE TABLE IF NOT EXISTS "sharepoint_account" ("person" TEXT NOT NULL, "email" TEXT NOT NULL, "secret_enc" BLOB NOT NULL, "connected_at" TEXT NOT NULL, PRIMARY KEY ("person"))
+
+CREATE TABLE IF NOT EXISTS "sharepoint_link" ("project_id" TEXT NOT NULL, "folder_id" TEXT NOT NULL, "folder_name" TEXT NOT NULL, "target_dir" TEXT NOT NULL, "owner" TEXT NOT NULL, "state" TEXT NOT NULL, "last_at" TEXT, "last_status" TEXT, "last_summary" TEXT, "last_error" TEXT, PRIMARY KEY ("project_id"))
+
+CREATE TABLE IF NOT EXISTS "sharepoint_file" ("project_id" TEXT NOT NULL, "item_id" TEXT NOT NULL, "path" TEXT NOT NULL, "version" TEXT NOT NULL, "absent" INTEGER NOT NULL, PRIMARY KEY ("project_id", "item_id"))
+
 CREATE TABLE IF NOT EXISTS "personal_access_token" ("token_id" TEXT NOT NULL, "email_key" TEXT NOT NULL, "owner_email" TEXT NOT NULL, "name" TEXT NOT NULL, "prefix" TEXT NOT NULL, "token_salt" TEXT NOT NULL, "token_hash" TEXT NOT NULL, "created_at" INTEGER NOT NULL, "expires_at" INTEGER NOT NULL, "last_used_at" INTEGER, "revoked_at" INTEGER, PRIMARY KEY ("token_id"))
 
 CREATE INDEX IF NOT EXISTS "idx_pat_prefix" ON "personal_access_token" ("prefix")

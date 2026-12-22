@@ -4,6 +4,7 @@ Title: SharePoint linked folder and SharePoint storage backend
 Nature: FEAT
 Source: owner request of 2026-12-13, during the Google Drive work (SPEC-0137)
 Created: 2026-12-13
+Status: part 1 (the sync half) done in v0.55.0, SPEC-0144; schedule and tools are BL-0165; the storage backend half remains here
 Decision: owner asked for this entry; do the same as Google Drive, in the same shape
 ---
 

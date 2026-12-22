@@ -88,6 +88,8 @@ mod server_settings9_pg_e2e;
 mod server_settings_e2e;
 #[cfg(all(test, feature = "postgres"))]
 mod server_settings_pg_e2e;
+#[cfg(test)]
+mod sharepoint_e2e;
 #[cfg(all(test, feature = "rag"))]
 pub(crate) mod vectors_e2e;
 

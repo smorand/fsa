@@ -38,6 +38,8 @@ pub enum Screen {
     Users,
     /// The Google Drive screen (SPEC-0137), opened from the person menu.
     Drive,
+    /// The SharePoint screen (SPEC-0144), opened from the person menu.
+    Sharepoint,
     /// The storage backends screen (SPEC-0138), platform admin.
     Storage,
 }
@@ -70,6 +72,7 @@ impl Screen {
             Screen::AccessTokens => "/app/access-tokens",
             Screen::Users => "/app/users",
             Screen::Drive => "/app/drive",
+            Screen::Sharepoint => "/app/sharepoint",
             Screen::Storage => "/app/storage",
         }
     }
@@ -99,6 +102,7 @@ impl Screen {
             Screen::AccessTokens => "Access tokens",
             Screen::Users => "Users",
             Screen::Drive => "Google Drive",
+            Screen::Sharepoint => "SharePoint",
             Screen::Storage => "Storage",
         }
     }
@@ -118,6 +122,7 @@ impl Screen {
             Screen::AccessTokens => "key",
             Screen::Users => "users",
             Screen::Drive => "cloud",
+            Screen::Sharepoint => "cloud",
             Screen::Storage => "cloud",
         }
     }
@@ -131,6 +136,7 @@ pub struct Viewer {
     is_admin: bool,
     git: bool,
     drive: bool,
+    sharepoint: bool,
     member: bool,
     /// The one token of the sign out button, set only when the person has a local account
     /// (SPEC-0120 FR-MOD-003).
@@ -152,6 +158,7 @@ impl Viewer {
             is_admin: state.is_admin(person),
             git: state.config.git.enabled,
             drive: state.config.drive.enabled,
+            sharepoint: state.config.sharepoint.enabled,
             member,
             sign_out: local.then(|| state.identity.local().logout_token(person)),
         }
@@ -259,6 +266,13 @@ fn person_menu(v: &Viewer) -> String {
         items.push_str(&format!(
             "<a href=\"/app/drive\" role=\"menuitem\" {}>{}<span>Google Drive</span></a>",
             data_tip("Connect your Google account and link Drive folders to your projects"),
+            icon("cloud")
+        ));
+    }
+    if v.sharepoint {
+        items.push_str(&format!(
+            "<a href=\"/app/sharepoint\" role=\"menuitem\" {}>{}<span>SharePoint</span></a>",
+            data_tip("Connect your Microsoft account and link SharePoint folders to your projects"),
             icon("cloud")
         ));
     }

@@ -1332,6 +1332,66 @@ impl DriveConfig {
     }
 }
 
+/// Microsoft SharePoint linked folder (SPEC-0144), off by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharepointConfig {
+    pub enabled: bool,
+    pub client_id: String,
+    pub client_secret: Secret,
+    /// The directory (tenant) the application is registered in; empty means `common`.
+    pub tenant: String,
+    pub max_file_mb: i64,
+    /// Test only: base URL of the stand in for Microsoft; empty means the real endpoints.
+    #[serde(skip)]
+    pub test_base: String,
+}
+impl Default for SharepointConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: Secret::default(),
+            tenant: String::new(),
+            max_file_mb: 100,
+            test_base: String::new(),
+        }
+    }
+}
+impl SharepointConfig {
+    /// The tenant of the sign in addresses.
+    pub fn tenant_or_default(&self) -> String {
+        let t = self.tenant.trim();
+        if t.is_empty() { "common".to_string() } else { t.to_string() }
+    }
+
+    /// No message ever carries a value, since the secret is one.
+    pub fn check(&self) -> Result<()> {
+        let refuse = |m: &str| Err(ToolError::invalid_argument(m.to_string()));
+        if !(1..=2048).contains(&self.max_file_mb) {
+            return refuse("invalid sharepoint.max_file_mb: must be between 1 and 2048");
+        }
+        let tenant = self.tenant.trim();
+        if !tenant.is_empty()
+            && !tenant.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+        {
+            return refuse("invalid sharepoint.tenant: a directory id or a domain name");
+        }
+        if self.enabled && self.client_id.trim().is_empty() {
+            return refuse("invalid sharepoint.client_id: required when sharepoint is enabled");
+        }
+        if self.enabled && self.client_secret.is_empty() {
+            return refuse("invalid sharepoint.client_secret: required when sharepoint is enabled");
+        }
+        Ok(())
+    }
+
+    /// Keeps the test only field of the running process when a settings change replaces the section.
+    pub(crate) fn keep_test_seams_of(&mut self, running: &SharepointConfig) {
+        self.test_base = running.test_base.clone();
+    }
+}
+
 /// Scheduled backup to an S3 compatible store (SPEC-0136), off by default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1410,6 +1470,7 @@ pub struct ServerConfig {
     pub search: SearchConfig,
     pub backup: BackupConfig,
     pub drive: DriveConfig,
+    pub sharepoint: SharepointConfig,
     /// True when this configuration was read from a YAML file: only then are the
     /// settings sections with no stored row imported (SPEC-0114 DEC-005).
     #[serde(skip)]
@@ -1448,6 +1509,9 @@ impl fmt::Debug for ServerConfig {
         }
         if self.drive != DriveConfig::default() {
             out.field("drive", &self.drive);
+        }
+        if self.sharepoint != SharepointConfig::default() {
+            out.field("sharepoint", &self.sharepoint);
         }
         out.finish()
     }
@@ -1603,6 +1667,7 @@ impl ServerConfig {
         validate_doc_service(&self.doc_service)?;
         self.backup.check()?;
         self.drive.check()?;
+        self.sharepoint.check()?;
         validate_search(&self.search)?;
         validate_google(&self.auth.google)?;
         crate::git::remote::check_hosts(&self.git)?;

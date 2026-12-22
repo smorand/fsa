@@ -44,6 +44,7 @@ SCREENS = [
     ("converters", "/app/converters"),
     ("settings", "/app/settings"),
     ("drive", "/app/drive"),
+    ("sharepoint", "/app/sharepoint"),
     ("users", "/app/users"),
     ("deleted-projects", "/app/deleted-projects"),
     ("change-logs", "/app/change-logs"),

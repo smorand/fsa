@@ -298,6 +298,7 @@ pub(crate) async fn build_with_install(
         .merge(crate::app_shell::assets::router())
         .merge(crate::deleted_projects_screen::router(state.clone()))
         .merge(crate::drive_screen::router(state.clone()))
+        .merge(crate::sharepoint_screen::router(state.clone()))
         .merge(crate::storage_screen::router(state.clone()))
         .merge(crate::models_screen::router(state.clone()))
         .merge(crate::settings_screen::router(state.clone()))

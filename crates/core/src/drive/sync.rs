@@ -75,7 +75,7 @@ struct Item {
 }
 
 /// Inserts `-<id prefix>` before the extension.
-fn disambiguate(rel: &str, id: &str) -> String {
+pub(crate) fn disambiguate(rel: &str, id: &str) -> String {
     let tag: String = id.chars().take(8).collect();
     match rel.rsplit_once('.') {
         Some((stem, ext)) if !stem.ends_with('/') && !stem.is_empty() => {
@@ -142,7 +142,7 @@ async fn walk(
     Ok((items, complete))
 }
 
-fn note(summary: &mut Summary, text: String) {
+pub(crate) fn note(summary: &mut Summary, text: String) {
     if summary.errors.len() < MAX_ERRORS {
         summary.errors.push(text);
     }
@@ -154,19 +154,25 @@ pub(crate) fn join(target: &str, rel: &str) -> String {
 
 /// Copies one file. Returns the size written.
 #[allow(clippy::too_many_arguments)]
-async fn copy_one(state: &AppState, project: &str, dest: &str, data: &[u8]) -> Result<()> {
+pub(crate) async fn copy_one(
+    state: &AppState,
+    person: &str,
+    project: &str,
+    dest: &str,
+    data: &[u8],
+) -> Result<()> {
     let client = state.stores.client(project).await?;
     let doc = state.doc_service_for(project).await?;
     let documentation =
         doc.as_deref().is_some_and(|d| fs_ops::ensure_documentable(Some(d), dest).is_ok());
     if client.exists(dest).await? {
-        state.safety.record_read(PERSON, project, dest);
+        state.safety.record_read(person, project, dest);
     }
     let result = fs_ops::write_bytes_documented(
         &client,
         &state.safety,
         doc.as_deref(),
-        PERSON,
+        person,
         project,
         dest,
         data,
@@ -175,7 +181,7 @@ async fn copy_one(state: &AppState, project: &str, dest: &str, data: &[u8]) -> R
         documentation,
     )
     .await;
-    state.safety.refund_write(PERSON, project, data.len() as i64);
+    state.safety.refund_write(person, project, data.len() as i64);
     let result = result?;
     if let Ok(text) = std::str::from_utf8(data) {
         crate::search::indexer::after_write(state, project, dest, text).await;
@@ -280,7 +286,7 @@ pub(crate) async fn run(state: &AppState, link: &Link) -> Result<Outcome> {
                 continue;
             }
         };
-        match copy_one(state, project, &dest, &data).await {
+        match copy_one(state, PERSON, project, &dest, &data).await {
             Ok(()) => {
                 store.put_file(project, &item.entry.id, &dest, &version).await?;
                 if previous.is_some() { summary.updated += 1 } else { summary.added += 1 }
