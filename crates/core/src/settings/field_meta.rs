@@ -1362,6 +1362,46 @@ const LEGACY: &[(&str, &str)] = &[
     ("search", "embedding.dimensions"),
 ];
 
+/// A field that only matters for some values of a choice of its section: `(section, path
+/// prefix, the choice, the values that show it)`. The window shows it only then.
+const WHEN: &[(&str, &str, &str, &[&str])] = &[
+    ("doc_service", "cli.", "mode", &["cli"]),
+    ("doc_service", "api.", "mode", &["api"]),
+    ("infra", "meta.dir", "meta.backend", &["sqlite"]),
+    ("infra", "meta.dsn", "meta.backend", &["postgres"]),
+    ("infra", "meta.schema", "meta.backend", &["postgres"]),
+    ("infra", "meta.pool.", "meta.backend", &["postgres"]),
+    ("infra", "git.dsn", "git.backend", &["postgres"]),
+    ("infra", "git.schema", "git.backend", &["postgres"]),
+    ("infra", "git.pool.", "git.backend", &["postgres"]),
+    ("infra", "oauth.dsn", "oauth.backend", &["postgres"]),
+    ("infra", "oauth.schema", "oauth.backend", &["postgres"]),
+    ("infra", "oauth.pool.", "oauth.backend", &["postgres"]),
+    ("infra", "blob.dir", "blob.backend", &["local"]),
+    ("infra", "blob.endpoint", "blob.backend", &["s3", "minio"]),
+    ("infra", "blob.access_key", "blob.backend", &["s3", "minio"]),
+    ("infra", "blob.secret_key", "blob.backend", &["s3", "minio"]),
+    ("infra", "blob.bucket_prefix", "blob.backend", &["s3", "minio"]),
+    ("infra", "blob.region", "blob.backend", &["s3", "minio"]),
+];
+
+/// The choice that decides whether `spec` is shown, and the values that show it.
+pub fn visible_when(spec: &FieldSpec) -> Option<(&'static str, &'static [&'static str])> {
+    WHEN.iter()
+        .find(|(s, prefix, _, _)| *s == spec.section && spec.path.starts_with(prefix))
+        .map(|(_, _, choice, values)| (*choice, *values))
+}
+
+/// Whether `spec` matters for the choice stored in `value` (a field with no condition always does).
+pub fn applies(spec: &FieldSpec, value: &Value) -> bool {
+    match visible_when(spec) {
+        Some((choice, values)) => {
+            get_path(value, choice).and_then(Value::as_str).is_some_and(|c| values.contains(&c))
+        }
+        None => true,
+    }
+}
+
 pub fn is_legacy(spec: &FieldSpec) -> bool {
     LEGACY.iter().any(|(s, p)| *s == spec.section && *p == spec.path)
 }
@@ -1583,4 +1623,36 @@ pub(crate) fn collect_leaf_paths(section: &str, v: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     walk(section, "", v, &mut out);
     out
+}
+
+#[cfg(test)]
+mod when_tests {
+    use super::*;
+
+    /// Every condition names a real field of its section and a real choice of that section.
+    #[test]
+    fn e2e_0143_w_001_every_condition_points_at_a_real_choice_and_real_values() {
+        for (section, prefix, choice, values) in WHEN {
+            assert!(
+                FIELDS.iter().any(|f| f.section == *section && f.path.starts_with(prefix)),
+                "{section} {prefix}: no such field"
+            );
+            let selector = FIELDS
+                .iter()
+                .find(|f| f.section == *section && f.path == *choice)
+                .unwrap_or_else(|| panic!("{section}: no choice {choice}"));
+            let FieldKind::Choice(options) = selector.kind else {
+                panic!("{section}.{choice} is not a choice")
+            };
+            for v in *values {
+                assert!(options.contains(v), "{section}.{choice} has no value {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn e2e_0143_w_002_a_field_with_no_condition_always_applies() {
+        let spec = FIELDS.iter().find(|f| f.section == "doc_service" && f.path == "mode").unwrap();
+        assert!(applies(spec, &serde_json::json!({})));
+    }
 }

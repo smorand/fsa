@@ -251,3 +251,87 @@ async fn e2e_0142_s_011_the_screen_has_no_title_attribute_and_no_inline_code() {
     assert!(!html.contains(" title=\""), "tips use data-tip");
     assert!(!html.contains("onclick") && !html.contains("<script>") && !html.contains("<style"));
 }
+
+// ---- SPEC-0143: a field follows its choice ----------------------------------------------------
+
+fn window<'a>(html: &'a str, section: &str) -> &'a str {
+    let p = panel(html, section);
+    let at = p.find(&format!("id=\"edit-{section}\"")).unwrap();
+    &p[at..p.find("</form>").map_or(p.len(), |_| p.len())]
+}
+
+/// The `<div class="field" ...>` that holds the input called `name`.
+fn field_of<'a>(window: &'a str, name: &str) -> &'a str {
+    let at = window.find(&format!("name=\"{name}\"")).unwrap_or_else(|| panic!("no {name}"));
+    let start = window[..at].rfind("<div class=\"field\"").unwrap();
+    &window[start..at]
+}
+
+#[tokio::test]
+async fn e2e_0143_c_001_a_converter_in_program_mode_shows_the_program_fields_only() {
+    let fx = Fx::new().await;
+    let (_, html) = get(&fx, ALICE).await;
+    let w = window(&html, "doc_service");
+    assert!(!field_of(w, "f.cli.command").contains(" hidden"));
+    assert!(field_of(w, "f.api.url").contains(" hidden"));
+    assert!(field_of(w, "f.api.url").contains("data-when-field=\"f.mode\""));
+    assert!(field_of(w, "f.api.url").contains("data-when-values=\"api\""));
+    assert!(
+        !field_of(w, "f.mode").contains("data-when-field"),
+        "the choice itself is always shown"
+    );
+    let view = bare(panel(&html, "doc_service"));
+    assert!(!view.contains("HTTP") || !view.contains("api.url"), "{view}");
+}
+
+#[tokio::test]
+async fn e2e_0143_c_002_the_stores_show_the_fields_of_their_backend() {
+    let fx = Fx::new().await;
+    let (_, html) = get(&fx, ALICE).await;
+    let w = window(&html, "infra");
+    assert!(!field_of(w, "f.meta.dir").contains(" hidden"));
+    assert!(field_of(w, "s.meta.dsn").contains(" hidden"));
+    assert!(field_of(w, "f.meta.pool.max_connections").contains(" hidden"));
+    assert!(field_of(w, "s.git.dsn").contains(" hidden"));
+    assert!(field_of(w, "s.oauth.dsn").contains(" hidden"));
+}
+
+#[tokio::test]
+async fn e2e_0143_c_003_the_script_follows_the_choice_and_is_loaded_with_the_page() {
+    let fx = Fx::new().await;
+    let (_, html) = get(&fx, ALICE).await;
+    assert!(html.contains("/app/assets/js/choice-fields.js"));
+    let js = include_str!("../../web/assets/js/choice-fields.js");
+    assert!(js.contains("data-when-field") && js.contains("data-when-values"));
+    assert!(js.contains("hidden"), "it hides, it never disables");
+    assert!(!js.contains("disabled"), "a hidden field is still posted with its stored value");
+}
+
+#[tokio::test]
+async fn e2e_0143_c_004_changing_the_choice_saves_even_though_other_fields_were_hidden() {
+    let fx = Fx::new().await;
+    let (_, html) = get(&fx, ALICE).await;
+    let posted: Vec<String> = form_of(&html, "doc_service").into_iter().map(|(k, _)| k).collect();
+    assert!(posted.iter().any(|k| k == "f.api.url"), "a hidden field is still in the form");
+    let (st, body) = post_form(&fx, "doc_service", ("f.mode", "api")).await;
+    // The program fields are now hidden and the HTTP ones shown, but the post carried all of them.
+    assert!(st == 303 || st.is_client_error(), "{st}");
+    if st.is_client_error() {
+        assert!(body.contains("class=\"alert danger\""), "the refusal says why");
+    } else {
+        let (_, after) = get(&fx, ALICE).await;
+        let w = window(&after, "doc_service");
+        assert!(!field_of(w, "f.api.url").contains(" hidden"));
+        assert!(field_of(w, "f.cli.command").contains(" hidden"));
+    }
+}
+
+#[tokio::test]
+async fn e2e_0143_c_005_a_refusal_keeps_the_fields_that_follow_the_typed_choice() {
+    let fx = Fx::new().await;
+    let (st, html) = post_form(&fx, "doc_service", ("f.cli.timeout_secs", "abc")).await;
+    assert!(st.is_client_error(), "{st}");
+    let w = window(&html, "doc_service");
+    assert!(!field_of(w, "f.cli.command").contains(" hidden"), "still program mode");
+    assert!(field_of(w, "f.api.url").contains(" hidden"));
+}

@@ -579,8 +579,24 @@ fn render_field(
             )
         }
     };
+    // A field that matters for one value of a choice follows that choice (choice-fields.js).
+    let (when, hidden) = match field_meta::visible_when(spec) {
+        Some((choice, values)) => {
+            let current = field_meta::get_path(sec_value, choice).and_then(Value::as_str);
+            let shown = current.is_some_and(|c| values.contains(&c));
+            (
+                format!(
+                    " data-when-field=\"f.{}\" data-when-values=\"{}\"",
+                    escape_html(choice),
+                    escape_html(&values.join(","))
+                ),
+                if shown { "" } else { " hidden" },
+            )
+        }
+        None => (String::new(), ""),
+    };
     format!(
-        "<div class=\"field\">{label_html}{control}<span class=\"muted\">Default: {}</span></div>\n",
+        "<div class=\"field\"{when}{hidden}>{label_html}{control}<span class=\"muted\">Default: {}</span></div>\n",
         escape_html(&def_text),
     )
 }
@@ -665,7 +681,9 @@ fn page(
         let mut summary_rows = String::new();
         for spec in field_meta::shown_in_section(raw_name) {
             fields_html.push_str(&render_field(spec, &shown_value, secrets_map, &defaults));
-            summary_rows.push_str(&summary_row(spec, &sec["value"], secrets_map));
+            if field_meta::applies(spec, &sec["value"]) {
+                summary_rows.push_str(&summary_row(spec, &sec["value"], secrets_map));
+            }
         }
         let test_form = if meta.testable {
             format!(
@@ -776,7 +794,8 @@ fn page(
         "<section class=\"panel\" id=\"s-changes\"><div class=\"card\"><div class=\"card-h\"><h2>Latest changes</h2></div><div class=\"table-wrap\"><table>\n<tbody>\n{rows}</tbody>\n</table></div></div></section>\n"
     ));
     let body = format!(
-        "{}<div class=\"vtabs\"><div class=\"tabs\" data-tabs=\"st\">{tabs}</div><div id=\"st\">{panels}</div></div>\n",
+        "{}<div class=\"vtabs\"><div class=\"tabs\" data-tabs=\"st\">{tabs}</div><div id=\"st\">{panels}</div></div>\n\
+         <script src=\"/app/assets/js/choice-fields.js\" defer></script>\n",
         render_guide(guide),
     );
     app_shell::page(viewer, Page { screen: Nav::Settings, title: "Settings", body, alert: banner })
