@@ -1163,3 +1163,6 @@ A third backend kind, `gdrive`, keeps the blobs of its projects in a Google Driv
 ### Pictures on their own (SPEC-0141)
 
 A `.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp` or `.tif` file is converted by the document converter like a Word or PDF file (doco 0.28.0 or later; it needs an image OCR or caption role). Write it with `trigger_documentation_service` or run `fs.documentize` on it: its description and the text read inside it are stored with it (see `fs.list_images`, `fs.extract_text`), it is found by keyword search through that text, and it is vectorized with the image embedding model when one applies (the project profile, else the server default in Models). Copying or moving it carries its metadata without calling the converter again. A picture already in a project is not reconverted by itself. `extract.ocr` (the old multimodal reader) is ignored; the start says so if it is set.
+
+### Mobile apps: mint a token after a Google sign in
+Set `auth.google.extra_client_ids` to the Android OAuth client id, then the app calls `POST /api/access-tokens` with its Google ID token as `Authorization: Bearer` and `{"name":"phone","days":365}`. The answer holds the token once. Revoke it in `/app/access-tokens`.

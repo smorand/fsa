@@ -180,11 +180,13 @@ async fn callback(
             Ok(t) => t,
             Err(r) => return refuse(app, "", &r),
         };
-    let identity =
-        match google.verify_id_token(cfg, &id_token, Some(&taken.nonce), local.now()).await {
-            Ok(i) => i,
-            Err(r) => return refuse(app, "", &r),
-        };
+    let identity = match google
+        .verify_id_token(cfg, &id_token, Some(&taken.nonce), local.now(), false)
+        .await
+    {
+        Ok(i) => i,
+        Err(r) => return refuse(app, "", &r),
+    };
     if !oidc::allowed(cfg, &identity.email) {
         return refuse(app, &identity.email, &Refusal::DomainNotAllowed);
     }

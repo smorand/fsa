@@ -45,6 +45,7 @@ use std::sync::Arc;
 pub const REST_ROUTES: &[(&str, &str)] = &[
     // bytes plane
     ("GET", "roots"),
+    ("POST", "access-tokens"),
     ("GET", "list"),
     ("POST", "mkdir"),
     ("POST", "delete"),
@@ -164,6 +165,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         // bytes plane
         .route("/api/fs/roots", get(roots))
+        .route("/api/access-tokens", post(mint_token))
         .route("/api/fs/diff", get(diff))
         .route("/api/fs/{mount_id}/list", get(list))
         .route("/api/fs/{mount_id}/mkdir", post(mkdir))
@@ -415,6 +417,55 @@ async fn roots(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
                 projects.iter().map(|p| json!({"mount_id": p.id, "owner": p.owner})).collect();
             Json(json!({"person": person, "roots": roots})).into_response()
         }
+    }
+}
+
+/// `POST /api/access-tokens` (SPEC-0145): a native app signed in with a Google ID token
+/// mints its own personal access token. Only a Google bearer may call it, so a token cannot
+/// reproduce itself. Same engine as the browser screen.
+async fn mint_token(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let person = match person_of(&state, &headers) {
+        Ok(p) => p,
+        Err(e) => return unauthorized(&e),
+    };
+    let kind =
+        headers.get(crate::accounts::layer::LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok());
+    if kind != Some("google") {
+        return error_response(&ToolError::forbidden(
+            "a personal access token is created with a Google sign in only",
+        ));
+    }
+    let made = async {
+        let a = body_args(&body)?;
+        let name = a.str("name")?;
+        let days = a.opt_i64("days")?;
+        let acc = crate::accounts::engine::Accounts::for_state(&state)
+            .ok_or_else(|| ToolError::not_found("accounts are not available"))?;
+        let created = acc.create_pat(&person, &name, days, None).await?;
+        state.safety.record_activity(
+            &person,
+            "access_token.create",
+            &format!("name {}, expires {}", created.view.name, created.view.expires_at),
+        );
+        Ok::<_, ToolError>(created)
+    }
+    .await;
+    match made {
+        Err(e) => error_response(&e),
+        Ok(c) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "token_id": c.view.token_id,
+                "token": c.token,
+                "prefix": c.view.prefix,
+                "expires_at": c.view.expires_at,
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -3131,7 +3182,7 @@ mod tests {
         // SPEC-0020 US-0015 added the admin quota read, 47 since SPEC-0045
         // US-0059 added diff, 48 since SPEC-0047 added disk-usage, 49 since SPEC-0049 added folder-usage.
         // 79 since SPEC-0127 added conversion-status, 80 with recalculate, 81 with selection-info.
-        assert_eq!(REST_ROUTES.len(), 81);
+        assert_eq!(REST_ROUTES.len(), 82);
         assert!(REST_ROUTES.contains(&("GET", "selection-info")));
         assert!(REST_ROUTES.contains(&("GET", "conversion-status")));
         assert!(REST_ROUTES.contains(&("GET", "folder-usage")));

@@ -1349,3 +1349,189 @@ async fn e2e_0135_061_settings_never_return_or_store_the_secret_in_clear() {
     assert_eq!(out["secrets"]["google.client_secret"]["last4"], "8e7d");
     assert!(out["value"]["google"].get("client_secret").is_none());
 }
+
+// ── SPEC-0145: a mobile app mints its own personal access token ─────────────────────────
+
+const ANDROID: &str = "android-1.apps.googleusercontent.com";
+
+fn android_bearer(email: &str) -> String {
+    let mut c = claims(email, None);
+    c["aud"] = json!(ANDROID);
+    format!("Bearer {}", mint(KID, &pairs().0, &c))
+}
+
+const JSON_CT: (&str, &str) = ("Content-Type", "application/json");
+
+async fn mint_pat(kit: &Kit, auth: &str, body: &str) -> Answer {
+    kit.call(
+        axum::http::Method::POST,
+        "/api/access-tokens",
+        &[("Authorization", auth), JSON_CT],
+        body,
+    )
+    .await
+}
+
+fn with_android(c: &mut crate::config::ServerConfig) {
+    c.auth.google.extra_client_ids = vec![ANDROID.into()];
+}
+
+async fn access_activity(kit: &Kit) -> Vec<(String, String)> {
+    kit.state.safety.flush_activity().await;
+    let q = crate::storage::rel::Query::new(
+        "SELECT person, detail FROM activity_log WHERE op = 'access_token.create' ORDER BY at, id",
+    );
+    kit.accounts()
+        .store
+        .db
+        .query(&q)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| (r.text(0).unwrap(), r.text(1).unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn e2e_0191_001_created_shown_once_and_usable() {
+    let (kit, _f) = stand_with(with_android).await;
+    kit.state.admin.create_project("pa", "ann@gmail.com").await.unwrap();
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"phone","days":30}"#).await;
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.body);
+    let v: Value = serde_json::from_str(&a.body).unwrap();
+    let token = v["token"].as_str().unwrap().to_string();
+    assert!(token.starts_with("fsa_pat_"));
+    assert!(v["token_id"].is_string() && v["prefix"].is_string() && v["expires_at"].is_i64());
+    let r = kit.get("/api/fs/roots", &[("Authorization", &format!("Bearer {token}"))]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("pa"));
+    // The listing shows the prefix, never the token.
+    let listed = format!("{:?}", kit.accounts().list_pats(None).await.unwrap());
+    assert!(!listed.contains(&token));
+    // Revoked, then refused.
+    let id = v["token_id"].as_str().unwrap();
+    kit.accounts().revoke_pat(id, None).await.unwrap();
+    let r = kit.get("/api/fs/roots", &[("Authorization", &format!("Bearer {token}"))]).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn e2e_0191_002_a_pat_cannot_mint_a_pat() {
+    let (kit, _f) = stand_with(with_android).await;
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"one"}"#).await;
+    let token =
+        serde_json::from_str::<Value>(&a.body).unwrap()["token"].as_str().unwrap().to_string();
+    let b = mint_pat(&kit, &format!("Bearer {token}"), r#"{"name":"two"}"#).await;
+    assert_eq!(b.status, StatusCode::FORBIDDEN, "{}", b.body);
+    assert_eq!(kit.accounts().list_pats(None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn e2e_0191_003_refusals_create_nothing() {
+    let (kit, _f) = stand_with(with_android).await;
+    let none = mint_pat(&kit, "", r#"{"name":"x"}"#).await;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+    let mut c = claims("ann@gmail.com", None);
+    c["aud"] = json!("someone-else");
+    let foreign = format!("Bearer {}", mint(KID, &pairs().0, &c));
+    assert_eq!(mint_pat(&kit, &foreign, r#"{"name":"x"}"#).await.status, StatusCode::UNAUTHORIZED);
+    let dom = android_bearer("ann@corp.example");
+    assert_eq!(mint_pat(&kit, &dom, r#"{"name":"x"}"#).await.status, StatusCode::UNAUTHORIZED);
+    assert!(kit.accounts().list_pats(None).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn e2e_0191_004_google_off_is_401() {
+    let (kit, _f) = stand_with(|c| {
+        with_android(c);
+        c.auth.google.enabled = false;
+    })
+    .await;
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"x"}"#).await;
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn e2e_0191_005_disabled_account_refused() {
+    let (kit, _f) = stand_with(with_android).await;
+    let first = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"a"}"#).await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    kit.accounts().set_disabled("ann@gmail.com", true).await.unwrap();
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"b"}"#).await;
+    assert!(a.status == StatusCode::UNAUTHORIZED || a.status == StatusCode::FORBIDDEN);
+    assert_eq!(kit.accounts().list_pats(None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn e2e_0191_006_duplicate_name_is_409_and_bad_input_400() {
+    let (kit, _f) = stand_with(with_android).await;
+    let h = android_bearer("ann@gmail.com");
+    assert_eq!(mint_pat(&kit, &h, r#"{"name":"p"}"#).await.status, StatusCode::CREATED);
+    assert_eq!(mint_pat(&kit, &h, r#"{"name":"p"}"#).await.status, StatusCode::CONFLICT);
+    for body in [
+        "",
+        "not json",
+        r#"{"name":""}"#,
+        r#"{"name":"x","days":"soon"}"#,
+        r#"{"name":"x","days":0}"#,
+        r#"{"name":"x","days":9999}"#,
+    ] {
+        assert_eq!(mint_pat(&kit, &h, body).await.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(kit.accounts().list_pats(None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn e2e_0191_007_concurrent_same_name_gives_one_token() {
+    let (kit, _f) = stand_with(with_android).await;
+    let h = android_bearer("ann@gmail.com");
+    let (a, b) = tokio::join!(
+        mint_pat(&kit, &h, r#"{"name":"race"}"#),
+        mint_pat(&kit, &h, r#"{"name":"race"}"#)
+    );
+    let mut s = [a.status.as_u16(), b.status.as_u16()];
+    s.sort();
+    assert_eq!(s, [201, 409]);
+    assert_eq!(kit.accounts().list_pats(None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn e2e_0191_008_activity_line_without_the_secret() {
+    let (kit, _f) = stand_with(with_android).await;
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"phone"}"#).await;
+    let token =
+        serde_json::from_str::<Value>(&a.body).unwrap()["token"].as_str().unwrap().to_string();
+    let log = access_activity(&kit).await;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].0, "ann@gmail.com");
+    assert!(log[0].1.contains("phone") && !log[0].1.contains(&token));
+}
+
+#[tokio::test]
+async fn e2e_0191_010_android_audience_is_bearer_only() {
+    let (kit, _f) = stand_with(with_android).await;
+    let cfg = kit.state.config.auth.google.clone();
+    let raw = android_bearer("ann@gmail.com").trim_start_matches("Bearer ").to_string();
+    let g = kit.state.identity.local().google();
+    assert!(g.verify_id_token(&cfg, &raw, None, now(), true).await.is_ok());
+    assert!(g.verify_id_token(&cfg, &raw, None, now(), false).await.is_err());
+}
+
+#[tokio::test]
+async fn e2e_0191_011_empty_list_refuses_a_foreign_audience() {
+    let (kit, _f) = stand().await;
+    let a = mint_pat(&kit, &android_bearer("ann@gmail.com"), r#"{"name":"x"}"#).await;
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn e2e_0191_012_invalid_extra_client_ids_are_refused() {
+    for bad in ["", " ", "a b"] {
+        let mut c = crate::config::ServerConfig::default();
+        c.auth.google.extra_client_ids = vec![bad.into()];
+        assert!(c.check().is_err(), "{bad:?}");
+    }
+    let mut c = crate::config::ServerConfig::default();
+    c.auth.google.extra_client_ids = vec![ANDROID.into()];
+    assert!(c.check().is_ok());
+}

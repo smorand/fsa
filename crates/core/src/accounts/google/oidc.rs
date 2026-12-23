@@ -198,6 +198,7 @@ impl GoogleAuth {
         token: &str,
         nonce: Option<&str>,
         now: i64,
+        bearer: bool,
     ) -> Result<Identity, Refusal> {
         let header = jsonwebtoken::decode_header(token).map_err(|_| Refusal::Malformed)?;
         // Only RS256: `none` and the HMAC family are never accepted whatever the key set holds.
@@ -208,7 +209,12 @@ impl GoogleAuth {
         let key = self.key_for(&kid, now).await?;
         let mut v = Validation::new(Algorithm::RS256);
         v.set_issuer(&ISSUERS);
-        v.set_audience(&[cfg.client_id.trim()]);
+        // SPEC-0145: the extra client ids count for an API bearer only, never the browser sign in.
+        let mut audiences = vec![cfg.client_id.trim()];
+        if bearer {
+            audiences.extend(cfg.extra_client_ids.iter().map(|c| c.trim()));
+        }
+        v.set_audience(&audiences);
         // The time claims are judged below on the server clock, so tests can move it.
         v.validate_exp = false;
         v.validate_nbf = false;

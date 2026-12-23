@@ -685,3 +685,6 @@ Tables `storage_backend` (id, name, kind local or s3, config json without secret
 
 ## MCP route and the Host header (2026-12-16)
 `rmcp` refuses any `Host` it does not know ("Forbidden: Host header is not allowed"). `app::mcp_allowed_hosts` gives it the loopback names plus the host (and host:port) of `server.public_base_url`, so a server behind its public address answers MCP calls; set `server.public_base_url` or MCP over the public name is refused. Test: `e2e_0140_`.
+
+### `auth.google.extra_client_ids` (SPEC-0145)
+List of text, default empty. OAuth client ids (for example an Android app) accepted as the audience of a Google ID token sent as API bearer only; the browser sign in keeps `client_id` and its nonce. An empty entry or one with a space is refused by `ServerConfig::check()`. Applies at the next start.

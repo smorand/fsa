@@ -1003,6 +1003,14 @@ pub const FIELDS: &[FieldSpec] = &[
     },
     FieldSpec {
         section: "auth",
+        path: "google.extra_client_ids",
+        label: "Extra Google client ids (API bearer)",
+        kind: FieldKind::TextList,
+        unit: None,
+        helper: "OAuth client ids (one per line, for example an Android app) whose Google ID tokens are accepted as an API bearer token only, never for the browser sign in.",
+    },
+    FieldSpec {
+        section: "auth",
         path: "jwt.public_key_path",
         label: "JWT public key file path",
         kind: FieldKind::Text,

@@ -739,6 +739,15 @@ const OPERATIONS: &[Op] = &[
         params: NO_PARAMS,
         body: "",
     },
+    // SPEC-0145: a mobile app mints its token after a Google sign in.
+    Op {
+        method: "POST",
+        sub: "access-tokens",
+        path: "/api/access-tokens",
+        tool: "",
+        params: NO_PARAMS,
+        body: "MintTokenBody",
+    },
     Op {
         method: "GET",
         sub: "roots",
@@ -1698,6 +1707,12 @@ const fn counter(name: &'static str, default: i64) -> Prop {
 }
 
 const SCHEMAS: &[Schema] = &[
+    Schema {
+        name: "MintTokenBody",
+        tool: "",
+        required: &["name"],
+        props: &[plain("name", "string"), plain("days", "integer")],
+    },
     Schema {
         name: "CreateProviderBody",
         tool: "admin.create_provider",

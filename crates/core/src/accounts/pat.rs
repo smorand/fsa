@@ -349,6 +349,9 @@ impl Accounts {
         {
             return Err(ToolError::forbidden("Account is disabled."));
         }
+        // SPEC-0145: the name check and the insert are one step, or two parallel calls both pass.
+        static CREATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one_at_a_time = CREATE.lock().await;
         if self.store.active_pat_name_exists(&key, &clean_name).await? {
             return Err(ToolError::no_clobber("An active token with this name already exists."));
         }

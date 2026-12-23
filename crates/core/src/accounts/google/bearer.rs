@@ -16,7 +16,7 @@ pub(crate) async fn resolve(state: &AppState, accounts: &Accounts, token: &str) 
     }
     let google = state.identity.local().google();
     let now = state.identity.local().now();
-    let identity = match google.verify_id_token(cfg, token, None, now).await {
+    let identity = match google.verify_id_token(cfg, token, None, now, true).await {
         Ok(i) => i,
         Err(r) => {
             tracing::info!(reason = %r.reason(), "a Google bearer token was refused");
