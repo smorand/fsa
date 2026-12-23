@@ -12,9 +12,9 @@ use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-pub(crate) const GOOD_CODE: &str = "good-code";
 pub(crate) const REFRESH: &str = "rt-secret-refresh-token-1234";
-pub(crate) const CLIENT_SECRET: &str = "fake-client-secret-abcd";
+pub(crate) const DEVICE_CODE: &str = "dev-code-1";
+pub(crate) const USER_CODE: &str = "ABCD-EFGH";
 pub(crate) const DRIVE: &str = "b!drive1";
 
 #[derive(Clone)]
@@ -36,6 +36,15 @@ pub(crate) struct M {
     pub mail_missing: bool,
     pub revoked: HashSet<String>,
     pub no_refresh: bool,
+    /// The next this many polls of the device code answer `authorization_pending`.
+    pub pending_polls: u32,
+    /// The person refuses the sign in.
+    pub denied: bool,
+    /// The device code request itself is refused (a tenant that blocks the client).
+    pub device_refused: bool,
+    pub device_expires_in: u64,
+    pub no_id_token: bool,
+    pub client_ids: Vec<String>,
     pub page_size: usize,
     /// The next this many Graph calls answer `fail_status`.
     pub fail_next: u32,
@@ -111,17 +120,41 @@ async fn token(State((s, _)): State<S>, Form(f): Form<HashMap<String, String>>) 
     if let Some(scope) = f.get("scope") {
         m.scopes.push(scope.clone());
     }
-    if f.get("client_secret").map(String::as_str) != Some(CLIENT_SECRET) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid_client"})))
-            .into_response();
+    if let Some(id) = f.get("client_id") {
+        m.client_ids.push(id.clone());
     }
     let bad = || (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
     match f.get("grant_type").map(String::as_str) {
-        Some("authorization_code") if f.get("code").map(String::as_str) == Some(GOOD_CODE) => {
+        Some("urn:ietf:params:oauth:grant-type:device_code") => {
+            if f.get("device_code").map(String::as_str) != Some(DEVICE_CODE) {
+                return bad();
+            }
+            if m.denied {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "authorization_declined",
+                                "error_description": "The user declined.\r\nTrace id: x"})),
+                )
+                    .into_response();
+            }
+            if m.pending_polls > 0 {
+                m.pending_polls -= 1;
+                return (StatusCode::BAD_REQUEST, Json(json!({"error": "authorization_pending"})))
+                    .into_response();
+            }
             m.valid.insert("at-first".into());
             let mut v = json!({"access_token": "at-first", "expires_in": 3600});
             if !m.no_refresh {
                 v["refresh_token"] = json!(REFRESH);
+            }
+            if !m.no_id_token {
+                let claims = json!({"preferred_username": m.email});
+                let b64 = |b: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b);
+                v["id_token"] = json!(format!(
+                    "{}.{}.sig",
+                    b64(b"{\"alg\":\"none\"}"),
+                    b64(claims.to_string().as_bytes())
+                ));
             }
             Json(v).into_response()
         }
@@ -137,6 +170,29 @@ async fn token(State((s, _)): State<S>, Form(f): Form<HashMap<String, String>>) 
         }
         _ => bad(),
     }
+}
+
+async fn devicecode(State((s, _)): State<S>, Form(f): Form<HashMap<String, String>>) -> Response {
+    let mut m = s.lock().unwrap();
+    m.calls.push("devicecode".into());
+    if let Some(id) = f.get("client_id") {
+        m.client_ids.push(id.clone());
+    }
+    if let Some(scope) = f.get("scope") {
+        m.scopes.push(scope.clone());
+    }
+    if m.device_refused {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "unauthorized_client",
+                        "error_description": "AADSTS7000112: application is disabled.\r\nTrace id: x"})),
+        )
+            .into_response();
+    }
+    Json(json!({"device_code": DEVICE_CODE, "user_code": USER_CODE,
+                "verification_uri": "https://microsoft.com/devicelogin",
+                "expires_in": m.device_expires_in, "interval": 0}))
+    .into_response()
 }
 
 async fn me(State((s, _)): State<S>, headers: HeaderMap) -> Response {
@@ -258,6 +314,12 @@ impl FakeMicrosoft {
             mail_missing: false,
             revoked: HashSet::new(),
             no_refresh: false,
+            pending_polls: 0,
+            denied: false,
+            device_refused: false,
+            device_expires_in: 900,
+            no_id_token: false,
+            client_ids: Vec::new(),
             page_size: 0,
             fail_next: 0,
             fail_status: 503,
@@ -271,6 +333,7 @@ impl FakeMicrosoft {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let app = axum::Router::new()
+            .route("/{tenant}/oauth2/v2.0/devicecode", post(devicecode))
             .route("/{tenant}/oauth2/v2.0/token", post(token))
             .route("/v1.0/me", get(me))
             .route("/v1.0/shares/{share}/driveItem", get(share))

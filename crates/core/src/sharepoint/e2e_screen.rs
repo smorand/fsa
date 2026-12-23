@@ -85,7 +85,9 @@ async fn e2e_0144_r5_002_a_visitor_who_is_not_connected_is_offered_the_connectio
     let sk = Sk::new().await;
     let (st, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(html.contains("/app/sharepoint/connect") && html.contains("Connect SharePoint"));
+    assert!(
+        html.contains("action=\"/app/sharepoint/connect\"") && html.contains("Connect SharePoint")
+    );
     assert!(html.contains("Connect your Microsoft account to link a folder."));
     assert!(!html.contains("sharepoint-link-proj"));
 }
@@ -97,6 +99,7 @@ async fn e2e_0144_r5_003_linking_and_disconnecting_open_in_windows_and_the_rest_
     let (html, _) = page(&sk).await;
     assert!(html.contains("Connected as <strong>alice@example.com</strong>"));
     assert!(html.contains("<td>proj</td>") && !html.contains("<td>other</td>"));
+    assert!(!html.contains("Redirect URL"), "no redirect address with the device code flow");
     assert!(in_window(&html, "sharepoint-link-proj", "/app/sharepoint/link"));
     assert!(in_window(&html, "sharepoint-disconnect", "/app/sharepoint/disconnect"));
     assert!(!html.contains("class=\"overlay open\""), "nothing open on a plain visit");
@@ -106,32 +109,57 @@ async fn e2e_0144_r5_003_linking_and_disconnecting_open_in_windows_and_the_rest_
 }
 
 #[tokio::test]
-async fn e2e_0144_r5_004_the_connect_route_sends_the_person_to_microsoft_and_back_connects() {
+async fn e2e_0144_r5_004_connecting_shows_the_code_to_type_then_the_account() {
     let sk = Sk::new().await;
+    sk.ms.m.lock().unwrap().pending_polls = 1_000_000;
+    let (_, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
+    let token = csrf_of(&html);
+    let fields = [("csrf_token", token.as_str())];
     let (st, _, loc) =
-        call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint/connect", &[], None).await;
-    assert_eq!(st, StatusCode::SEE_OTHER);
-    let loc = loc.unwrap();
-    assert!(loc.starts_with(&sk.ms.base), "{loc}");
-    assert!(
-        loc.contains("redirect_uri=http%3A%2F%2Flocalhost%3A5002%2Fapp%2Fsharepoint%2Fcallback"),
-        "{loc}"
-    );
-    let uri = format!("/app/sharepoint/callback?code=good-code&state={}", Sk::state_of(&loc));
-    let (st, _, loc) = call(&sk, OWNER, Via::Cookie, "GET", &uri, &[], None).await;
+        call(&sk, OWNER, Via::Cookie, "POST", "/app/sharepoint/connect", &[], form(&fields)).await;
     assert_eq!((st, loc.as_deref()), (StatusCode::SEE_OTHER, Some("/app/sharepoint")));
-    assert!(sk.store().account(OWNER).await.unwrap().is_some());
-    let denied = call(
-        &sk,
-        OWNER,
-        Via::Cookie,
-        "GET",
-        "/app/sharepoint/callback?error=access_denied",
-        &[],
-        None,
-    )
-    .await;
-    assert_ne!(denied.0, StatusCode::SEE_OTHER);
+    let (_, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
+    assert!(html.contains("ABCD-EFGH"), "the code to type");
+    assert!(html.contains("https://microsoft.com/devicelogin"));
+    assert!(html.contains("check again"));
+    assert!(!html.contains("/app/sharepoint/callback") && !html.contains("client_secret"));
+    sk.ms.m.lock().unwrap().pending_polls = 0;
+    sk.wait_for_account(OWNER).await;
+    let (_, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
+    assert!(html.contains("Connected as <strong>alice@example.com</strong>"));
+    assert!(!html.contains("ABCD-EFGH"), "the code is gone once used");
+}
+
+#[tokio::test]
+async fn e2e_0144_r5_009_a_refused_sign_in_is_shown_with_the_button_again() {
+    let sk = Sk::new().await;
+    sk.ms.m.lock().unwrap().denied = true;
+    let (_, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
+    let token = csrf_of(&html);
+    let fields = [("csrf_token", token.as_str())];
+    call(&sk, OWNER, Via::Cookie, "POST", "/app/sharepoint/connect", &[], form(&fields)).await;
+    for _ in 0..100 {
+        let (_, html, _) = call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint", &[], None).await;
+        if html.contains("authorization_declined") {
+            assert!(html.contains("class=\"alert danger\"") && html.contains("Connect SharePoint"));
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the refusal never showed");
+}
+
+#[tokio::test]
+async fn e2e_0144_r5_010_the_connect_route_is_a_post_with_its_token_only() {
+    let sk = Sk::new().await;
+    let (st, _, _) =
+        call(&sk, OWNER, Via::Cookie, "GET", "/app/sharepoint/connect", &[], None).await;
+    assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED);
+    let forged = [("csrf_token", "forged")];
+    let (st, _, _) =
+        call(&sk, OWNER, Via::Cookie, "POST", "/app/sharepoint/connect", &[], form(&forged)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(sk.ms.count("devicecode"), 0);
 }
 
 #[tokio::test]

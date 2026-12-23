@@ -1337,9 +1337,10 @@ impl DriveConfig {
 #[serde(default)]
 pub struct SharepointConfig {
     pub enabled: bool,
+    /// A public client (no secret): empty means the Microsoft Office client, as `mcp-sharepoint`
+    /// and `outlook-tool` use it with the device code flow.
     pub client_id: String,
-    pub client_secret: Secret,
-    /// The directory (tenant) the application is registered in; empty means `common`.
+    /// The directory (tenant) that signs the person in; empty means `common`.
     pub tenant: String,
     pub max_file_mb: i64,
     /// Test only: base URL of the stand in for Microsoft; empty means the real endpoints.
@@ -1351,14 +1352,22 @@ impl Default for SharepointConfig {
         Self {
             enabled: false,
             client_id: String::new(),
-            client_secret: Secret::default(),
             tenant: String::new(),
             max_file_mb: 100,
             test_base: String::new(),
         }
     }
 }
+/// The public Microsoft Office client: multi tenant, first party, no secret.
+pub const OFFICE_CLIENT_ID: &str = "d3590ed6-52b3-4102-aeff-aad2292ab01c";
+
 impl SharepointConfig {
+    /// The client of the device code flow.
+    pub fn client_id_or_default(&self) -> String {
+        let id = self.client_id.trim();
+        if id.is_empty() { OFFICE_CLIENT_ID.to_string() } else { id.to_string() }
+    }
+
     /// The tenant of the sign in addresses.
     pub fn tenant_or_default(&self) -> String {
         let t = self.tenant.trim();
@@ -1377,11 +1386,11 @@ impl SharepointConfig {
         {
             return refuse("invalid sharepoint.tenant: a directory id or a domain name");
         }
-        if self.enabled && self.client_id.trim().is_empty() {
-            return refuse("invalid sharepoint.client_id: required when sharepoint is enabled");
-        }
-        if self.enabled && self.client_secret.is_empty() {
-            return refuse("invalid sharepoint.client_secret: required when sharepoint is enabled");
+        let id = self.client_id.trim();
+        if !id.is_empty() && !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return refuse(
+                "invalid sharepoint.client_id: an application id, letters, digits and dashes",
+            );
         }
         Ok(())
     }

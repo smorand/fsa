@@ -1,8 +1,8 @@
 //! What the screen and the routes do with SharePoint: connect, link, sync. The schedule and the
 //! tools come with part 2 of SPEC-0144.
 
-use super::graph::{self, Failure, Microsoft};
-use super::store::{Account, Link, SharepointStore};
+use super::graph::{self, Failure, Microsoft, Poll};
+use super::store::{Link, SharepointStore};
 use super::sync;
 use crate::drive::sync::Outcome;
 use crate::errors::{Result, ToolError};
@@ -11,14 +11,34 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// How long the person has to come back from Microsoft.
-const STATE_LIFETIME: std::time::Duration = std::time::Duration::from_secs(600);
-const MAX_STATES: usize = 1000;
 pub(crate) const DEFAULT_TARGET: &str = "/sharepoint";
 
-/// `state` to (person, started).
-type Pending = (String, Instant);
-static STATES: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
+/// What a person who started a connection sees until it ends.
+#[derive(Clone, Debug)]
+pub(crate) enum Connection {
+    /// Open `verification_uri`, type `user_code`; the code lives `seconds_left` more seconds.
+    Waiting { user_code: String, verification_uri: String, seconds_left: u64 },
+    /// Why the last try ended without an account.
+    Failed(String),
+}
+
+struct Pending {
+    /// Tells a poller that a newer start replaced it.
+    id: String,
+    user_code: String,
+    verification_uri: String,
+    deadline: Instant,
+    failed: Option<String>,
+}
+
+/// Keyed by the server (its admin database, so two servers in one process never meet, and a
+/// freed address is never mistaken for an old one) and the person.
+type Key = (String, String);
+static PENDING: Mutex<Option<HashMap<Key, Pending>>> = Mutex::new(None);
+
+fn key(state: &AppState, person: &str) -> Key {
+    (state.config.infra.admin.path.clone(), person.to_string())
+}
 static BUSY: Mutex<Option<HashSet<(usize, String)>>> = Mutex::new(None);
 
 pub(crate) fn store(state: &AppState) -> Result<SharepointStore> {
@@ -40,55 +60,122 @@ fn fail(f: Failure) -> ToolError {
     }
 }
 
-/// The URL to send the person to, after remembering a one use `state` for her.
-pub(crate) fn begin_connect(state: &AppState, person: &str, redirect_uri: &str) -> Result<String> {
-    ensure_enabled(state)?;
-    let graph = Microsoft::new(&state.config.sharepoint).map_err(fail)?;
-    let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-    let mut guard = STATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let map = guard.get_or_insert_default();
-    map.retain(|_, (_, at)| at.elapsed() < STATE_LIFETIME);
-    if map.len() >= MAX_STATES {
-        return Err(ToolError::invalid_argument("too many Microsoft connections in progress"));
+/// How the connection of `person` stands, `None` when she started none (or it succeeded).
+pub(crate) fn connection(state: &AppState, person: &str) -> Option<Connection> {
+    let guard = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let p = guard.as_ref()?.get(&key(state, person))?;
+    if let Some(why) = &p.failed {
+        return Some(Connection::Failed(why.clone()));
     }
-    map.insert(token.clone(), (person.to_string(), Instant::now()));
-    Ok(graph.authorize_url(redirect_uri, &token))
+    let left = p.deadline.saturating_duration_since(Instant::now()).as_secs();
+    if left == 0 {
+        return Some(Connection::Failed("the code expired before it was used".into()));
+    }
+    Some(Connection::Waiting {
+        user_code: p.user_code.clone(),
+        verification_uri: p.verification_uri.clone(),
+        seconds_left: left,
+    })
 }
 
-/// Redeems a `state`, once and in time, and says whose it was: the browser must be the person
-/// the state was made for.
-fn take_state(token: &str, session: &str) -> Option<String> {
-    let mut guard = STATES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (who, at) = guard.get_or_insert_default().remove(token)?;
-    (who == session && at.elapsed() < STATE_LIFETIME).then_some(who)
+fn set_pending(key: Key, p: Option<Pending>) {
+    let mut guard = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let map = guard.get_or_insert_default();
+    match p {
+        Some(p) => {
+            map.insert(key, p);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
 }
 
-/// The return from Microsoft: checks the state, trades the code, stores the token.
-pub(crate) async fn finish_connect(
-    state: &AppState,
-    session: &str,
-    code_: &str,
-    st: &str,
-    redirect_uri: &str,
-) -> Result<Account> {
+/// Whether the connection `id` of `person` is still the current one.
+fn current(key: &Key, id: &str) -> bool {
+    let guard = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.as_ref().and_then(|m| m.get(key)).is_some_and(|p| p.id == id)
+}
+
+fn end_with(key: &Key, id: &str, failure: Option<String>) {
+    if !current(key, id) {
+        return;
+    }
+    match failure {
+        Some(why) => {
+            let mut guard = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(p) = guard.as_mut().and_then(|m| m.get_mut(key)) {
+                p.failed = Some(why);
+            }
+        }
+        None => set_pending(key.clone(), None),
+    }
+}
+
+/// Starts a sign in: Microsoft gives a code, the person types it on its page, and a background
+/// task waits for her. A new start replaces the one she had.
+pub(crate) async fn begin_connect(state: &Arc<AppState>, person: &str) -> Result<Connection> {
     ensure_enabled(state)?;
-    let person = take_state(st, session).ok_or_else(|| {
-        ToolError::forbidden("the Microsoft connection expired or was not started here")
-    })?;
-    let person = person.as_str();
     let graph = Microsoft::new(&state.config.sharepoint).map_err(fail)?;
-    let tokens = graph.exchange(code_, redirect_uri).await.map_err(fail)?;
-    let refresh = tokens.refresh.ok_or_else(|| {
-        ToolError::invalid_argument(
-            "Microsoft gave no refresh token; check that the application allows offline_access and connect again",
-        )
-    })?;
-    let email = graph.email(&tokens.access).await.map_err(fail)?;
-    let store = store(state)?;
-    store.save_account(person, &email, &refresh).await?;
-    store.reactivate_links(person).await?;
-    state.safety.record_activity(person, "sharepoint.connect", &email);
-    store.account(person).await?.ok_or_else(|| ToolError::internal("the account was not saved"))
+    let code = graph.start_device_code().await.map_err(fail)?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let k = key(state, person);
+    set_pending(
+        k.clone(),
+        Some(Pending {
+            id: id.clone(),
+            user_code: code.user_code.clone(),
+            verification_uri: code.verification_uri.clone(),
+            deadline: Instant::now() + std::time::Duration::from_secs(code.expires_in),
+            failed: None,
+        }),
+    );
+    let (st, who, k2) = (state.clone(), person.to_string(), k);
+    tokio::spawn(async move {
+        let outcome = wait_for_sign_in(&st, &graph, &who, &k2, &id, &code).await;
+        end_with(&k2, &id, outcome.err());
+    });
+    connection(state, person).ok_or_else(|| ToolError::internal("the sign in was not recorded"))
+}
+
+/// Polls until the person signed in, refused, or the code expired; stores the account on success.
+async fn wait_for_sign_in(
+    state: &AppState,
+    graph: &Microsoft,
+    person: &str,
+    k: &Key,
+    id: &str,
+    code: &graph::DeviceCode,
+) -> std::result::Result<(), String> {
+    let deadline = Instant::now() + std::time::Duration::from_secs(code.expires_in);
+    let mut interval = code.interval;
+    while Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+        if !current(k, id) {
+            return Ok(());
+        }
+        match graph.poll_device_code(&code.device_code).await {
+            Poll::Pending => {}
+            Poll::SlowDown => interval += 5,
+            Poll::Failed(why) => return Err(why),
+            Poll::Done(tokens) => {
+                let refresh = tokens.refresh.ok_or_else(|| {
+                    "Microsoft gave no refresh token; the sign in must allow offline_access"
+                        .to_string()
+                })?;
+                let email = match tokens.id_token.as_deref().and_then(Microsoft::address_in) {
+                    Some(a) => a,
+                    None => graph.email(&tokens.access).await.map_err(|f| f.text())?,
+                };
+                let store = store(state).map_err(|e| e.message)?;
+                store.save_account(person, &email, &refresh).await.map_err(|e| e.message)?;
+                store.reactivate_links(person).await.map_err(|e| e.message)?;
+                state.safety.record_activity(person, "sharepoint.connect", &email);
+                return Ok(());
+            }
+        }
+    }
+    Err("the code expired before it was used".into())
 }
 
 pub(crate) async fn disconnect(state: &AppState, person: &str) -> Result<bool> {

@@ -3,13 +3,13 @@
 //! convention of the other screens (the single use `csrf_token` of the forms).
 
 use crate::app_shell::{self, Page, Screen, Viewer};
-use crate::errors::{Result, ToolError};
+use crate::errors::Result;
 use crate::sharepoint::service;
 use crate::state::AppState;
 use crate::token_screen::{CsrfStore, check_csrf, escape_html, resolve_person};
 use axum::Router;
-use axum::extract::{Form, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde::Deserialize;
@@ -26,8 +26,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     let s = S { app: state, csrf: Arc::new(CsrfStore::default()) };
     Router::new()
         .route("/app/sharepoint", get(show))
-        .route("/app/sharepoint/connect", get(connect))
-        .route("/app/sharepoint/callback", get(callback))
+        .route("/app/sharepoint/connect", post(form_connect))
         .route("/app/sharepoint/disconnect", post(form_disconnect))
         .route("/app/sharepoint/link", post(form_link))
         .route("/app/sharepoint/sync", post(form_sync))
@@ -35,27 +34,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(s)
 }
 
-/// `<public_base_url>/app/sharepoint/callback`, or the request host when it names this machine.
-fn redirect_uri(app: &AppState, headers: &HeaderMap) -> Option<String> {
-    let base = app.config.server.public_base_url.trim().trim_end_matches('/');
-    if !base.is_empty() {
-        return Some(format!("{base}/app/sharepoint/callback"));
-    }
-    let host = headers.get(header::HOST)?.to_str().ok()?.trim().to_ascii_lowercase();
-    let name = host.rsplit_once(':').map_or(host.as_str(), |(n, _)| n);
-    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
-        .then(|| format!("http://{host}/app/sharepoint/callback"))
-}
-
-/// A cookie request with a JSON body must come from this site.
 use crate::drive_screen::{json_error, see_other};
 
 /// The facts the page shows.
-pub(crate) async fn status(
-    app: &AppState,
-    person: &str,
-    redirect: Option<String>,
-) -> Result<Value> {
+pub(crate) async fn status(app: &AppState, person: &str) -> Result<Value> {
     let store = service::store(app)?;
     let account = store.account(person).await?;
     let mut links = Vec::new();
@@ -78,7 +60,14 @@ pub(crate) async fn status(
         "enabled": app.config.sharepoint.enabled,
         "connected": account.is_some(),
         "email": account.map(|a| a.email),
-        "redirect_uri": redirect,
+        "connection": match service::connection(app, person) {
+            Some(service::Connection::Waiting { user_code, verification_uri, seconds_left }) => {
+                json!({"state": "waiting", "user_code": user_code,
+                       "verification_uri": verification_uri, "seconds_left": seconds_left})
+            }
+            Some(service::Connection::Failed(why)) => json!({"state": "failed", "error": why}),
+            None => Value::Null,
+        },
         "projects": links,
     }))
 }
@@ -88,7 +77,7 @@ async fn show(State(s): State<S>, headers: HeaderMap) -> Response {
         Ok(p) => p,
         Err(e) => return json_error(&e),
     };
-    match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
+    match status(&s.app, &person).await {
         Ok(v) => {
             let csrf = s.csrf.issue(&person);
             let viewer = Viewer::load(&s.app, &person).await;
@@ -98,50 +87,13 @@ async fn show(State(s): State<S>, headers: HeaderMap) -> Response {
     }
 }
 
-async fn connect(State(s): State<S>, headers: HeaderMap) -> Response {
-    let (person, _) = match resolve_person(&s.app.identity, &headers) {
+async fn form_connect(State(s): State<S>, headers: HeaderMap, Form(f): Form<Form1>) -> Response {
+    let person = match guard(&s, &headers, f.csrf_token.as_deref()) {
         Ok(p) => p,
-        Err(e) => return json_error(&e),
+        Err(r) => return r,
     };
-    let Some(uri) = redirect_uri(&s.app, &headers) else {
-        let e = ToolError::invalid_argument(
-            "set server.public_base_url so Microsoft knows where to return",
-        );
-        return app_shell::refuse(&s.app, &person, &headers, Screen::Sharepoint, &e).await;
-    };
-    match service::begin_connect(&s.app, &person, &uri) {
-        Ok(url) => see_other(&url),
-        Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Sharepoint, &e).await,
-    }
-}
-
-#[derive(Deserialize)]
-struct Back {
-    #[serde(default)]
-    code: String,
-    #[serde(default)]
-    state: String,
-    #[serde(default)]
-    error: String,
-}
-
-async fn callback(State(s): State<S>, headers: HeaderMap, Query(q): Query<Back>) -> Response {
-    let person = match resolve_person(&s.app.identity, &headers) {
-        Ok((p, _)) => p,
-        Err(e) => return json_error(&e),
-    };
-    let result = if !q.error.is_empty() {
-        Err(ToolError::invalid_argument("Microsoft did not grant access to SharePoint"))
-    } else {
-        match redirect_uri(&s.app, &headers) {
-            Some(uri) => {
-                service::finish_connect(&s.app, &person, &q.code, &q.state, &uri).await.map(|_| ())
-            }
-            None => Err(ToolError::invalid_argument("unknown redirect address")),
-        }
-    };
-    match result {
-        Ok(()) => see_other("/app/sharepoint"),
+    match service::begin_connect(&s.app, &person).await {
+        Ok(_) => see_other("/app/sharepoint"),
         Err(e) => app_shell::refuse(&s.app, &person, &headers, Screen::Sharepoint, &e).await,
     }
 }
@@ -192,7 +144,7 @@ async fn form_link(State(s): State<S>, headers: HeaderMap, Form(f): Form<Form1>)
     match service::link(&s.app, &person, &f.project_id, &f.folder, &f.target_dir).await {
         Ok(_) => see_other("/app/sharepoint"),
         // A refused link reopens its window with what was typed and the reason.
-        Err(e) => match status(&s.app, &person, redirect_uri(&s.app, &headers)).await {
+        Err(e) => match status(&s.app, &person).await {
             Ok(v) => {
                 let csrf = s.csrf.issue(&person);
                 let viewer = Viewer::load(&s.app, &person).await;
@@ -314,9 +266,7 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, retry: Option<&LinkRetry>) -> 
                 )
             )
         } else {
-            "<p>Not connected. Connect your Microsoft account so fsa can read the SharePoint folders you link. fsa never writes to SharePoint.</p>\
-             <a class=\"btn\" href=\"/app/sharepoint/connect\" data-tip=\"Sign in to Microsoft and allow read only access to your SharePoint\">Connect SharePoint</a>"
-                .to_string()
+            connect_panel(&v["connection"], &csrf)
         };
         body.push_str(&format!("<div class=\"card\"><h3>Microsoft account</h3>{account}</div>"));
         let mut rows = String::new();
@@ -383,16 +333,46 @@ fn render(viewer: &Viewer, v: &Value, csrf: &str, retry: Option<&LinkRetry>) -> 
             "<div class=\"card\"><h3>Linked folders</h3>\
              <p class=\"small\">One way copy from SharePoint to the project. A file changed in SharePoint replaces its copy, so edits made to a copy inside the project are lost. A file that leaves SharePoint stays in the project. Microsoft Docs, Sheets and Slides arrive as docx, xlsx and pptx.</p>{table}</div>"
         ));
-        if let Some(uri) = v["redirect_uri"].as_str().filter(|_| viewer.is_admin()) {
-            body.push_str(&format!(
-                "<div class=\"card\"><h3>For the administrator</h3><p class=\"small\">Redirect URL to register in the Microsoft Cloud OAuth client: <code>{}</code></p></div>",
-                escape_html(uri)
-            ));
-        }
         body
     };
     app_shell::page(
         viewer,
         Page { screen: Screen::Sharepoint, title: "SharePoint", body, alert: None },
     )
+}
+
+/// The not connected card: the button, or the code to type while a sign in waits, or why the last
+/// one ended.
+fn connect_panel(connection: &Value, csrf: &str) -> String {
+    let button = format!(
+        "<form method=\"post\" action=\"/app/sharepoint/connect\"><input type=\"hidden\" name=\"csrf_token\" value=\"{csrf}\">\
+         <button class=\"btn\" type=\"submit\" data-tip=\"Get a code to type on the Microsoft sign in page; fsa asks for read only access to your files\">Connect SharePoint</button></form>"
+    );
+    match connection["state"].as_str() {
+        Some("waiting") => {
+            let uri = connection["verification_uri"].as_str().unwrap_or_default();
+            let link = if uri.starts_with("https://") {
+                format!(
+                    "<a href=\"{0}\" target=\"_blank\" rel=\"noopener\">{0}</a>",
+                    escape_html(uri)
+                )
+            } else {
+                escape_html(uri)
+            };
+            format!(
+                "<p>Open {link} and type this code, then sign in with your Microsoft account:</p>\
+                 <p><strong class=\"mono\">{}</strong></p>\
+                 <p class=\"small\">The code works for {} more seconds. When you have signed in, <a href=\"/app/sharepoint\">check again</a>.</p>",
+                escape_html(connection["user_code"].as_str().unwrap_or_default()),
+                connection["seconds_left"],
+            )
+        }
+        Some("failed") => format!(
+            "<p>Not connected.</p><div class=\"alert danger\" role=\"alert\"><div>{}</div></div>{button}",
+            escape_html(connection["error"].as_str().unwrap_or_default())
+        ),
+        _ => format!(
+            "<p>Not connected. Connect your Microsoft account so fsa can read the SharePoint folders you link. fsa never writes to SharePoint.</p>{button}"
+        ),
+    }
 }

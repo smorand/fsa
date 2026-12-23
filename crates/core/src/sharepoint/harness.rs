@@ -1,15 +1,14 @@
 //! A platform with project `proj` owned by `owner@example.com`, SharePoint enabled against the fake
 //! Microsoft.
 
-use super::fake::{CLIENT_SECRET, FakeMicrosoft, GOOD_CODE};
+use super::fake::FakeMicrosoft;
 use super::service;
-use crate::config::{Secret, ServerConfig};
+use crate::config::ServerConfig;
 use crate::state::AppState;
 use std::sync::Arc;
 
 pub(crate) const KEY: [u8; 32] = [9u8; 32];
 pub(super) const OWNER: &str = "owner@example.com";
-pub(super) const REDIRECT: &str = "http://localhost:5002/app/sharepoint/callback";
 pub(super) const FOLDER_URL: &str =
     "https://contoso.sharepoint.com/sites/team/Shared%20Documents/Team";
 
@@ -38,8 +37,6 @@ impl Sk {
         config.infra.blob.dir = root.join("blobs").display().to_string();
         config.auth.admins = vec!["admin@example.com".into()];
         config.sharepoint.enabled = true;
-        config.sharepoint.client_id = "client-id-1".into();
-        config.sharepoint.client_secret = Secret::new(CLIENT_SECRET);
         config.sharepoint.test_base = ms.base.clone();
         let (key_path, public) = crate::keys::write_keypair(root.join("keys")).unwrap();
         config.auth.jwt.public_key_path = public.display().to_string();
@@ -69,20 +66,20 @@ impl Sk {
         Self { dir, ms, state, key_path, router }
     }
 
-    /// The `state` value of the URL a connect sends the person to.
-    pub(crate) fn state_of(url: &str) -> String {
-        url::Url::parse(url)
-            .unwrap()
-            .query_pairs()
-            .find(|(k, _)| k == "state")
-            .map(|(_, v)| v.to_string())
-            .unwrap()
+    /// Starts a sign in and waits for the background task to store the account.
+    pub async fn connect(&self, person: &str) {
+        service::begin_connect(&self.state, person).await.unwrap();
+        self.wait_for_account(person).await;
     }
 
-    pub async fn connect(&self, person: &str) {
-        let url = service::begin_connect(&self.state, person, REDIRECT).unwrap();
-        let st = Self::state_of(&url);
-        service::finish_connect(&self.state, person, GOOD_CODE, &st, REDIRECT).await.unwrap();
+    pub async fn wait_for_account(&self, person: &str) {
+        for _ in 0..200 {
+            if self.store().account(person).await.unwrap().is_some() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("the account of {person} was never stored");
     }
 
     /// Connected, and `proj` linked to the team folder under `/sharepoint`.

@@ -165,7 +165,7 @@ pub const SECTIONS_META: &[SectionMeta] = &[
         section: "sharepoint",
         title: "Microsoft SharePoint",
         icon: "cloud",
-        summary: "Link a SharePoint folder to a project, read only: application (client id, secret, tenant) and size limit.",
+        summary: "Link a SharePoint folder to a project, read only: public client, tenant and size limit.",
         testable: false,
     },
 ];
@@ -1368,7 +1368,7 @@ pub const FIELDS: &[FieldSpec] = &[
         label: "Enable SharePoint",
         kind: FieldKind::Bool,
         unit: None,
-        helper: "Shows the connect button and allows linked SharePoint folders. It needs a client id and a client secret, otherwise the change is refused.",
+        helper: "Shows the connect button and allows linked SharePoint folders.",
     },
     FieldSpec {
         section: "sharepoint",
@@ -1376,15 +1376,7 @@ pub const FIELDS: &[FieldSpec] = &[
         label: "Application (client) id",
         kind: FieldKind::Text,
         unit: None,
-        helper: "Application id from the Microsoft Entra admin center (App registrations). Add the redirect URL shown on the SharePoint screen, ending in /app/sharepoint/callback, and the delegated permissions Files.Read.All, Sites.Read.All, User.Read and offline_access.",
-    },
-    FieldSpec {
-        section: "sharepoint",
-        path: "client_secret",
-        label: "Client secret",
-        kind: FieldKind::Secret,
-        unit: None,
-        helper: "Write only secret of the application, encrypted under the key file. Leave blank to keep the existing secret.",
+        helper: "A public client, no secret. Empty uses the Microsoft Office client (d3590ed6-52b3-4102-aeff-aad2292ab01c), the one mcp-sharepoint and outlook-tool use: people sign in with a code on microsoft.com/devicelogin. A locked down tenant may refuse it; then register your own public client with Allow public client flows.",
     },
     FieldSpec {
         section: "sharepoint",
@@ -1392,7 +1384,7 @@ pub const FIELDS: &[FieldSpec] = &[
         label: "Tenant",
         kind: FieldKind::Text,
         unit: None,
-        helper: "Directory (tenant) id or domain the application is registered in. Empty means common: any work or school account. A wrong tenant makes every sign in fail.",
+        helper: "Directory (tenant) id or domain that signs people in. Empty means common: any work or school account. A wrong tenant makes every sign in fail.",
     },
     FieldSpec {
         section: "sharepoint",

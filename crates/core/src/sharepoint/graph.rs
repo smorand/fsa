@@ -5,13 +5,14 @@
 
 use crate::config::SharepointConfig;
 use base64::Engine;
-use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// What the person is asked to allow: read the files and sites she can read, stay signed in, and
-/// give her address.
-pub(crate) const SCOPE: &str = "offline_access Files.Read.All Sites.Read.All User.Read";
+/// What the person is asked to allow: read the files she can read and stay signed in. The same
+/// request as `mcp-sharepoint`, read only.
+pub(crate) const SCOPE: &str =
+    "https://graph.microsoft.com/Files.Read.All offline_access openid profile";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const ATTEMPTS: u32 = 3;
 const BACKOFF_MS: u64 = 200;
 /// Largest JSON answer read.
@@ -85,11 +86,34 @@ impl Entry {
 pub(crate) struct Tokens {
     pub access: String,
     pub refresh: Option<String>,
+    /// The sign in claims, when Microsoft sent them.
+    pub id_token: Option<String>,
+}
+
+/// What the person must do: open `verification_uri` and type `user_code`.
+#[derive(Debug, Clone)]
+pub(crate) struct DeviceCode {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+/// One look at the token endpoint while the person signs in.
+pub(crate) enum Poll {
+    /// Not yet: ask again after the interval.
+    Pending,
+    /// Ask less often: the interval grows.
+    SlowDown,
+    Done(Tokens),
+    /// The person refused, the code expired or the tenant blocked the client.
+    Failed(String),
 }
 
 /// The Microsoft addresses, or the stand in of a test.
 pub(crate) struct Endpoints {
-    pub auth: String,
+    pub device: String,
     pub token: String,
     pub api: String,
 }
@@ -99,14 +123,16 @@ impl Endpoints {
         let tenant = cfg.tenant_or_default();
         if cfg.test_base.is_empty() {
             Self {
-                auth: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"),
+                device: format!(
+                    "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode"
+                ),
                 token: format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"),
                 api: "https://graph.microsoft.com/v1.0".into(),
             }
         } else {
             let b = cfg.test_base.trim_end_matches('/');
             Self {
-                auth: format!("{b}/{tenant}/oauth2/v2.0/authorize"),
+                device: format!("{b}/{tenant}/oauth2/v2.0/devicecode"),
                 token: format!("{b}/{tenant}/oauth2/v2.0/token"),
                 api: format!("{b}/v1.0"),
             }
@@ -117,8 +143,7 @@ impl Endpoints {
 pub(crate) struct Microsoft {
     http: reqwest::Client,
     client_id: String,
-    client_secret: String,
-    auth: String,
+    device: String,
     token: String,
     api: String,
 }
@@ -134,33 +159,79 @@ pub(crate) fn unpack(folder: &str) -> Option<(&str, &str)> {
 
 impl Microsoft {
     pub(crate) fn new(cfg: &SharepointConfig) -> Result<Self, Failure> {
-        let Endpoints { auth, token, api } = Endpoints::of(cfg);
+        let Endpoints { device, token, api } = Endpoints::of(cfg);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| Failure::Other(format!("cannot build the Microsoft client: {e}")))?;
-        Ok(Self {
-            http,
-            client_id: cfg.client_id.trim().to_string(),
-            client_secret: cfg.client_secret.expose().to_string(),
-            auth,
-            token,
-            api,
-        })
+        Ok(Self { http, client_id: cfg.client_id_or_default(), device, token, api })
     }
 
-    pub(crate) fn authorize_url(&self, redirect_uri: &str, state: &str) -> String {
-        let mut url = url::Url::parse(&self.auth).expect("a constant or loopback URL");
-        url.query_pairs_mut()
-            .append_pair("client_id", &self.client_id)
-            .append_pair("redirect_uri", redirect_uri)
-            .append_pair("response_type", "code")
-            .append_pair("response_mode", "query")
-            .append_pair("scope", SCOPE)
-            .append_pair("prompt", "select_account")
-            .append_pair("state", state);
-        url.to_string()
+    /// Asks Microsoft for a code the person types on its own page.
+    pub(crate) async fn start_device_code(&self) -> Result<DeviceCode, Failure> {
+        let form = [("client_id", self.client_id.as_str()), ("scope", SCOPE)];
+        let r = self.send(|| self.http.post(&self.device).form(&form)).await?;
+        let status = r.status();
+        let body = Self::read(r, MAX_JSON).await?;
+        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let text = |k: &str| v[k].as_str().map(str::to_string);
+        match (text("device_code"), text("user_code")) {
+            (Some(device_code), Some(user_code)) if status.is_success() => Ok(DeviceCode {
+                device_code,
+                user_code,
+                verification_uri: text("verification_uri")
+                    .or_else(|| text("verification_url"))
+                    .unwrap_or_else(|| "https://microsoft.com/devicelogin".into()),
+                expires_in: v["expires_in"].as_u64().unwrap_or(900),
+                interval: v["interval"].as_u64().unwrap_or(5),
+            }),
+            _ => Err(Failure::Other(format!(
+                "Microsoft refused the sign in request: {}",
+                v["error_description"]
+                    .as_str()
+                    .and_then(|d| d.lines().next())
+                    .unwrap_or("no reason given")
+            ))),
+        }
+    }
+
+    /// One look at the token endpoint for `device_code`.
+    pub(crate) async fn poll_device_code(&self, device_code: &str) -> Poll {
+        let form = [
+            ("grant_type", DEVICE_GRANT),
+            ("client_id", self.client_id.as_str()),
+            ("device_code", device_code),
+        ];
+        let r = match self.send(|| self.http.post(&self.token).form(&form)).await {
+            Ok(r) => r,
+            Err(f) => return Poll::Failed(f.text()),
+        };
+        let body = match Self::read(r, MAX_JSON).await {
+            Ok(b) => b,
+            Err(f) => return Poll::Failed(f.text()),
+        };
+        let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        match v["error"].as_str() {
+            Some("authorization_pending") => return Poll::Pending,
+            Some("slow_down") => return Poll::SlowDown,
+            Some(other) => {
+                let why = v["error_description"].as_str().and_then(|d| d.lines().next());
+                return Poll::Failed(format!(
+                    "Microsoft stopped the sign in ({other}){}",
+                    why.map(|w| format!(": {w}")).unwrap_or_default()
+                ));
+            }
+            None => {}
+        }
+        match v["access_token"].as_str() {
+            Some(access) => Poll::Done(Tokens {
+                access: access.to_string(),
+                refresh: v["refresh_token"].as_str().map(str::to_string),
+                id_token: v["id_token"].as_str().map(str::to_string),
+            }),
+            None => Poll::Failed("Microsoft gave no access token".into()),
+        }
     }
 
     /// Sends a request, retrying a rate limit or a server error with a growing pause.
@@ -217,33 +288,11 @@ impl Microsoft {
         }
     }
 
-    pub(crate) async fn exchange(&self, code: &str, redirect_uri: &str) -> Result<Tokens, Failure> {
-        let form = [
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("redirect_uri", redirect_uri),
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-            ("scope", SCOPE),
-        ];
-        let v = Self::json(self.send(|| self.http.post(&self.token).form(&form)).await?).await?;
-        #[derive(Deserialize)]
-        struct T {
-            access_token: Option<String>,
-            refresh_token: Option<String>,
-        }
-        let t: T =
-            serde_json::from_value(v).map_err(|_| Failure::Other("unreadable answer".into()))?;
-        let access = t.access_token.ok_or_else(|| Failure::Other("no access token".into()))?;
-        Ok(Tokens { access, refresh: t.refresh_token })
-    }
-
     pub(crate) async fn refresh(&self, refresh_token: &str) -> Result<String, Failure> {
         let form = [
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
             ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
             ("scope", SCOPE),
         ];
         let v = Self::json(self.send(|| self.http.post(&self.token).form(&form)).await?).await?;
@@ -253,7 +302,20 @@ impl Microsoft {
             .ok_or_else(|| Failure::Other("no access token".into()))
     }
 
-    /// The address of the person: her mail, else her user name.
+    /// The sign in name in an `id_token` Microsoft just sent over TLS: it is read, not trusted for
+    /// anything but showing who connected.
+    pub(crate) fn address_in(id_token: &str) -> Option<String> {
+        let payload = id_token.split('.').nth(1)?;
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?;
+        let v: Value = serde_json::from_slice(&raw).ok()?;
+        ["email", "preferred_username", "upn"]
+            .iter()
+            .find_map(|k| v[*k].as_str())
+            .filter(|a| a.contains('@'))
+            .map(|a| a.to_ascii_lowercase())
+    }
+
+    /// The address of the person: her mail, else her user name (needs `User.Read`).
     pub(crate) async fn email(&self, access: &str) -> Result<String, Failure> {
         let url = format!("{}/me", self.api);
         let r = self

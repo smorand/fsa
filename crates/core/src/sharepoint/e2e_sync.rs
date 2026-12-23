@@ -206,7 +206,7 @@ async fn e2e_0144_r4_015_the_secret_and_the_token_are_in_no_summary_or_error() {
     let out = sync(&sk).await;
     let link = sk.store().link("proj").await.unwrap().unwrap();
     let all = format!("{out:?} {:?} {:?}", link.last_error, link.last_summary);
-    for secret in [REFRESH, super::fake::CLIENT_SECRET, "at-first"] {
+    for secret in [REFRESH, "at-first", "at-refreshed"] {
         assert!(!all.contains(secret), "{secret} leaked");
     }
 }

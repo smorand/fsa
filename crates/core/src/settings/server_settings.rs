@@ -50,7 +50,7 @@ pub(crate) fn secret_paths(section: &str) -> &'static [&'static str] {
         "auth" => &["google.client_secret"],
         "infra" => &["blob.access_key", "blob.secret_key", "meta.dsn", "git.dsn", "oauth.dsn"],
         "backup" => &["access_key", "secret_key"],
-        "drive" | "sharepoint" => &["client_secret"],
+        "drive" => &["client_secret"],
         _ => &[],
     }
 }
