@@ -29,7 +29,7 @@ pub mod registry;
 pub mod secrets;
 pub mod server_settings;
 pub mod server_settings_boot;
-mod server_settings_store;
+pub(crate) mod server_settings_store;
 pub mod store;
 
 #[cfg(test)]

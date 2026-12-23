@@ -578,7 +578,8 @@ impl ServerSettings {
                 let mut defaults = section_json(&ServerConfig::default(), section);
                 split_secrets(section, &mut defaults);
                 fill_missing(&mut filled, &defaults);
-                restart = filled != running || secrets_differ;
+                // The SharePoint settings are read from the stored row at each use: no restart.
+                restart = section != "sharepoint" && (filled != running || secrets_differ);
                 value = stored;
                 source = "database";
                 at = json!(r.updated_at);

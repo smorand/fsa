@@ -45,12 +45,10 @@ pub(crate) fn store(state: &AppState) -> Result<SharepointStore> {
     state.admin.sharepoint().ok_or_else(|| ToolError::not_supported("SharePoint is not supported"))
 }
 
-pub(crate) fn ensure_enabled(state: &AppState) -> Result<()> {
-    if state.config.sharepoint.enabled {
-        Ok(())
-    } else {
-        Err(ToolError::not_supported("SharePoint is not enabled"))
-    }
+/// The settings in force, or `ERR_NOT_SUPPORTED` when SharePoint is off.
+pub(crate) async fn ensure_enabled(state: &AppState) -> Result<crate::config::SharepointConfig> {
+    let cfg = state.sharepoint_config().await;
+    if cfg.enabled { Ok(cfg) } else { Err(ToolError::not_supported("SharePoint is not enabled")) }
 }
 
 fn fail(f: Failure) -> ToolError {
@@ -115,8 +113,8 @@ fn end_with(key: &Key, id: &str, failure: Option<String>) {
 /// Starts a sign in: Microsoft gives a code, the person types it on its page, and a background
 /// task waits for her. A new start replaces the one she had.
 pub(crate) async fn begin_connect(state: &Arc<AppState>, person: &str) -> Result<Connection> {
-    ensure_enabled(state)?;
-    let graph = Microsoft::new(&state.config.sharepoint).map_err(fail)?;
+    let cfg = ensure_enabled(state).await?;
+    let graph = Microsoft::new(&cfg).map_err(fail)?;
     let code = graph.start_device_code().await.map_err(fail)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let k = key(state, person);
@@ -179,7 +177,7 @@ async fn wait_for_sign_in(
 }
 
 pub(crate) async fn disconnect(state: &AppState, person: &str) -> Result<bool> {
-    ensure_enabled(state)?;
+    ensure_enabled(state).await?;
     let removed = store(state)?.delete_account(person).await?;
     if removed {
         state.safety.record_activity(person, "sharepoint.disconnect", "");
@@ -196,7 +194,7 @@ pub(crate) async fn link(
     address: &str,
     target: &str,
 ) -> Result<Link> {
-    ensure_enabled(state)?;
+    let cfg = ensure_enabled(state).await?;
     state.admin.require_owner(project, person).await?;
     let address = graph::sharepoint_address(address).ok_or_else(|| {
         ToolError::invalid_argument(
@@ -213,7 +211,7 @@ pub(crate) async fn link(
         .refresh_token(person)
         .await?
         .ok_or_else(|| ToolError::invalid_argument("connect your Microsoft account first"))?;
-    let graph = Microsoft::new(&state.config.sharepoint).map_err(fail)?;
+    let graph = Microsoft::new(&cfg).map_err(fail)?;
     let access = graph.refresh(token.expose()).await.map_err(fail)?;
     let (folder_id, entry) = graph.resolve(&access, &address).await.map_err(fail)?;
     if !entry.is_folder {
@@ -241,7 +239,7 @@ pub(crate) async fn link(
 }
 
 pub(crate) async fn unlink(state: &AppState, person: &str, project: &str) -> Result<bool> {
-    ensure_enabled(state)?;
+    ensure_enabled(state).await?;
     state.admin.require_owner(project, person).await?;
     let gone = store(state)?.delete_link(project).await?;
     if gone {
@@ -290,7 +288,7 @@ async fn linked(state: &AppState, project: &str) -> Result<Link> {
 /// A sync, awaited. A failure is a recorded outcome, not an error.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn sync_now(state: &AppState, project: &str) -> Result<Outcome> {
-    ensure_enabled(state)?;
+    ensure_enabled(state).await?;
     let link = linked(state, project).await?;
     let _claim = Claim::take(state, project)?;
     sync::run(state, &link).await
@@ -298,7 +296,7 @@ pub(crate) async fn sync_now(state: &AppState, project: &str) -> Result<Outcome>
 
 /// A sync asked for by `person`: refused at once when busy, made in the background.
 pub(crate) async fn start_sync(state: &Arc<AppState>, person: &str, project: &str) -> Result<Link> {
-    ensure_enabled(state)?;
+    ensure_enabled(state).await?;
     state.admin.require_owner(project, person).await?;
     let link = linked(state, project).await?;
     let claim = Claim::take(state, project)?;

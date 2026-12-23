@@ -173,3 +173,48 @@ async fn e2e_0144_r2_012_disconnecting_removes_the_token_and_connecting_again_wa
     sk.connect(OWNER).await;
     assert_eq!(sk.store().link("proj").await.unwrap().unwrap().state, "ok", "connecting again");
 }
+
+/// Stores the `sharepoint` section as Settings would, with the server already running.
+async fn store_section(sk: &Sk, value: &str) {
+    let store = sk.state.admin.settings().unwrap();
+    let exists =
+        store.all_server_settings().await.unwrap().iter().any(|r| r.section == "sharepoint");
+    let mut tx = store.begin().await.unwrap();
+    let row = crate::settings::server_settings_store::ServerSettingRow {
+        section: "sharepoint".into(),
+        value: value.into(),
+        secret_enc: None,
+        updated_at: "2026-12-23T00:00:00Z".into(),
+        updated_by: "admin@example.com".into(),
+    };
+    crate::settings::store::SettingsStore::put_server_setting(&mut tx, &row, exists).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn e2e_0144_r2_013_a_stored_change_applies_to_a_running_server_both_ways() {
+    let off = Sk::with(|c| c.sharepoint.enabled = false).await;
+    store_section(&off, r#"{"enabled": true}"#).await;
+    assert!(service::begin_connect(&off.state, OWNER).await.is_ok(), "enabled with no restart");
+    let on = Sk::new().await;
+    store_section(&on, r#"{"enabled": false}"#).await;
+    let e = service::begin_connect(&on.state, OWNER).await.unwrap_err();
+    assert_eq!(e.code, "ERR_NOT_SUPPORTED", "disabled with no restart");
+}
+
+#[tokio::test]
+async fn e2e_0144_r2_014_a_stored_row_the_rules_refuse_leaves_the_running_settings_in_force() {
+    let sk = Sk::new().await;
+    store_section(&sk, r#"{"enabled": false, "max_file_mb": 0}"#).await;
+    assert!(sk.state.sharepoint_config().await.enabled, "the bad row is ignored");
+    store_section(&sk, "not json").await;
+    assert!(sk.state.sharepoint_config().await.enabled);
+}
+
+#[tokio::test]
+async fn e2e_0144_r2_015_the_stand_in_address_of_the_running_server_survives_a_stored_row() {
+    let sk = Sk::new().await;
+    store_section(&sk, r#"{"enabled": true}"#).await;
+    sk.connect(OWNER).await;
+    assert!(sk.store().account(OWNER).await.unwrap().is_some(), "still talks to the stand in");
+}

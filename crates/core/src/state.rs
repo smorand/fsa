@@ -53,6 +53,23 @@ impl AppState {
         self.config.auth.allow_project_creation
     }
 
+    /// The SharePoint settings in force: the stored section when there is one, else the running
+    /// configuration, so a change in Settings applies at once, with no restart (SPEC-0144). The
+    /// test only address of a stand in always comes from the running configuration.
+    pub async fn sharepoint_config(&self) -> crate::config::SharepointConfig {
+        let running = self.config.sharepoint.clone();
+        let Some(store) = self.admin.settings() else { return running };
+        let Ok(rows) = store.all_server_settings().await else { return running };
+        let Some(row) = rows.iter().find(|r| r.section == "sharepoint") else { return running };
+        match serde_json::from_str::<crate::config::SharepointConfig>(&row.value) {
+            Ok(mut stored) if stored.check().is_ok() => {
+                stored.keep_test_seams_of(&running);
+                stored
+            }
+            _ => running,
+        }
+    }
+
     /// `ERR_FORBIDDEN` unless `person` is a platform admin.
     pub fn require_admin(&self, person: &str) -> Result<()> {
         if self.is_admin(person) {

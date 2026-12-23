@@ -699,6 +699,12 @@ fn page(
             "search" => render_models_card(guide.defaults.as_ref()),
             _ => String::new(),
         };
+        // The SharePoint settings are read at each use; the others at the next start.
+        let when = if raw_name == "sharepoint" {
+            "it applies at once"
+        } else {
+            "it takes effect at the next start"
+        };
         let edit_id = format!("edit-{raw_name}");
         let patch_id = format!("patch-{raw_name}");
         let raw_patch = match (retry, typed) {
@@ -713,9 +719,10 @@ fn page(
                  <input type=\"hidden\" name=\"section\" value=\"{name}\">\n\
                  {fields_html}\
                  <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
-                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Save this section; it takes effect at the next start\">Save {title}</button></div></form>",
+                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Save this section; {when}\">Save {title}</button></div></form>",
                 alert = retry_alert(retry, typed, &banner, false),
                 title = escape_html(meta.title),
+                when = when,
             ),
         );
         let patch_modal = app_shell::modal_box(
@@ -726,9 +733,10 @@ fn page(
                  <input type=\"hidden\" name=\"section\" value=\"{name}\">\
                  <div class=\"field\"><label>JSON patch</label><textarea class=\"textarea\" name=\"value\" rows=\"6\">{}</textarea></div>\
                  <div class=\"modal-f\"><button type=\"button\" class=\"btn\" data-close>Cancel</button>\
-                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Apply this JSON patch to the section; it takes effect at the next start\">Apply JSON patch</button></div></form>",
+                 <button type=\"submit\" class=\"btn primary\" data-tip=\"Apply this JSON patch to the section; {when}\">Apply JSON patch</button></div></form>",
                 escape_html(&raw_patch),
                 alert = retry_alert(retry, typed, &banner, true),
+                when = when,
             ),
         );
         // The window that was in use stays open, so the refusal is read where it was typed.
@@ -761,7 +769,7 @@ fn page(
                 &edit_id,
                 "Edit",
                 "btn primary sm",
-                "Change the values of this section; it takes effect at the next start"
+                &format!("Change the values of this section; {when}")
             ),
             patch_trigger = app_shell::modal_trigger(
                 &patch_id,

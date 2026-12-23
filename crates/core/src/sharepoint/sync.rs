@@ -93,8 +93,8 @@ pub(crate) async fn run(state: &AppState, link: &Link) -> Result<Outcome> {
         .sharepoint()
         .ok_or_else(|| ToolError::not_supported("SharePoint is not supported by this store"))?;
     let mut summary = Summary::default();
-    let cfg = &state.config.sharepoint;
-    let graph = Microsoft::new(cfg).map_err(|f| ToolError::internal(f.text()))?;
+    let cfg = state.sharepoint_config().await;
+    let graph = Microsoft::new(&cfg).map_err(|f| ToolError::internal(f.text()))?;
 
     let Some(token) = store.refresh_token(&link.owner).await? else {
         let why = "the owner of the link has no Microsoft account connected".to_string();

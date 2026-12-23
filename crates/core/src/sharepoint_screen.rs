@@ -57,7 +57,7 @@ pub(crate) async fn status(app: &AppState, person: &str) -> Result<Value> {
         }));
     }
     Ok(json!({
-        "enabled": app.config.sharepoint.enabled,
+        "enabled": app.sharepoint_config().await.enabled,
         "connected": account.is_some(),
         "email": account.map(|a| a.email),
         "connection": match service::connection(app, person) {

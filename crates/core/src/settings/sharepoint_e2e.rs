@@ -36,14 +36,15 @@ async fn e2e_0144_r1_001_the_defaults_are_read_and_the_section_is_listed() {
 }
 
 #[tokio::test]
-async fn e2e_0144_r1_002_a_change_is_stored_and_applies_at_the_next_start() {
+async fn e2e_0144_r1_002_a_change_is_stored_and_applies_at_once() {
     let fx = Fx::new().await;
     let (st, out) = put(&fx, full()).await;
     assert_eq!(st, 200, "{out}");
-    assert_eq!(out["restart_required"], true);
+    assert_eq!(out["restart_required"], false, "no restart for SharePoint");
     assert_eq!(out["secrets"], json!({}));
     assert_eq!(get(&fx).await, out);
-    assert!(!fx.state.config.sharepoint.enabled, "the running server is not changed");
+    assert!(!fx.state.config.sharepoint.enabled, "the file configuration is not changed");
+    assert!(fx.state.sharepoint_config().await.enabled, "the stored section is in force now");
 }
 
 #[tokio::test]
@@ -108,4 +109,34 @@ async fn e2e_0144_r1_006_the_screen_has_the_section_and_no_secret_field() {
     let panel = &html[html.find("data-section=\"sharepoint\"").unwrap()..];
     assert!(!panel.contains("client_secret") && !panel.contains("Client secret"));
     assert!(html.contains("d3590ed6-52b3-4102-aeff-aad2292ab01c"), "the helper names the default");
+}
+
+#[tokio::test]
+async fn e2e_0144_r1_007_the_menu_and_the_screen_follow_the_change_with_no_restart() {
+    let fx = Fx::new().await;
+    let router = crate::settings_screen::router(fx.state.clone());
+    let (_, before) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
+    assert!(!before.contains("href=\"/app/sharepoint\""), "no menu entry while it is off");
+    assert_eq!(put(&fx, json!({"enabled": true})).await.0, 200);
+    let (_, after) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
+    assert!(after.contains("href=\"/app/sharepoint\""), "the menu entry appeared");
+    assert!(after.contains("it applies at once") && !after.contains("badge warning\">restart"));
+    assert_eq!(put(&fx, json!({"enabled": false})).await.0, 200);
+    let (_, off) = fx.page(&router, Via::Cookie(ALICE), "GET", "/app/settings", None).await;
+    assert!(!off.contains("href=\"/app/sharepoint\""), "and it went away again");
+}
+
+#[tokio::test]
+async fn e2e_0144_r1_008_other_sections_still_ask_for_a_restart() {
+    let fx = Fx::new().await;
+    let (st, out) = fx
+        .rest(
+            ALICE,
+            "PUT",
+            "/api/admin/settings/safety",
+            Some(json!({"value": {"max_read_lines": 77}})),
+        )
+        .await;
+    assert_eq!(st.as_u16(), 200, "{out}");
+    assert_eq!(out["restart_required"], true);
 }

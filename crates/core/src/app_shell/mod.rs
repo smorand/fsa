@@ -158,7 +158,7 @@ impl Viewer {
             is_admin: state.is_admin(person),
             git: state.config.git.enabled,
             drive: state.config.drive.enabled,
-            sharepoint: state.config.sharepoint.enabled,
+            sharepoint: state.sharepoint_config().await.enabled,
             member,
             sign_out: local.then(|| state.identity.local().logout_token(person)),
         }
