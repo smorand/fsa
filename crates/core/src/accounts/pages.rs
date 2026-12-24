@@ -49,7 +49,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(super::pages_users::router(s.clone()))
         .merge(super::pages_mfa::router(s.clone()))
         .merge(super::pages_pat::router(s.clone()))
-        .merge(super::google::router(s.clone()))
+        .merge(super::oidc::router(s.clone()))
         .with_state(s)
 }
 
@@ -283,7 +283,11 @@ pub(crate) fn internal(e: &ToolError) -> Response {
 
 // ── login and sign out ───────────────────────────────────────────────────────
 
-fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, google: bool) -> String {
+fn oidc_sso_enabled(app: &AppState) -> bool {
+    app.config.auth.oidc.enabled && !app.config.auth.oidc.client_id.trim().is_empty()
+}
+
+fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, sso: bool) -> String {
     let mut body = format!(
         "<form method=\"post\" action=\"/login\" class=\"col\">{}{}{}{}\
          <button type=\"submit\" class=\"btn primary block\">Sign in</button></form>",
@@ -292,7 +296,7 @@ fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, googl
         field("Email", "email", "email", email, "autocomplete=\"username\" required"),
         field("Password", "password", "password", "", "autocomplete=\"current-password\" required"),
     );
-    if google {
+    if sso {
         // A plain link: the start route needs no form, and `next` is judged again there.
         let query = if next.is_empty() {
             String::new()
@@ -302,8 +306,8 @@ fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, googl
         };
         body.push_str(&format!(
             "<p class=\"muted center\">or</p>\
-             <a class=\"btn block\" id=\"google-signin\" href=\"/auth/google/start{query}\">\
-             Sign in with Google</a>"
+             <a class=\"btn block\" id=\"oidc-signin\" href=\"/auth/oidc/start{query}\">\
+             Sign in with SSO</a>"
         ));
     }
     app_shell::bare("Sign in", body, alert)
@@ -328,7 +332,7 @@ async fn login_page(
     with_cookies(
         page_response(
             StatusCode::OK,
-            login_html(&token, "", &next, None, s.app.config.auth.google.enabled),
+            login_html(&token, "", &next, None, oidc_sso_enabled(&s.app)),
         ),
         cookie.as_slice(),
     )
@@ -368,7 +372,7 @@ async fn login_submit(
                 &f.email,
                 &next,
                 Some(app_shell::alert(text)),
-                s.app.config.auth.google.enabled,
+                oidc_sso_enabled(&s.app),
             ),
         )
     };

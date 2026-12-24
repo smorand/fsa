@@ -101,9 +101,102 @@ pub(super) fn doco_fields(
     })
 }
 
+/// Optional outbound OAuth 2.0 `client_credentials` fields on a doco converter (SPEC-0146).
+pub(super) struct DocoOAuthFields {
+    pub token_url: Option<String>,
+    pub client_id: Option<String>,
+    pub scope: Option<String>,
+    pub resource: Option<String>,
+}
+
+/// Validates optional `oauth_token_url`, `oauth_client_id`, `oauth_scope`, `oauth_resource`.
+/// Empty string clears a field on update; `None` keeps `current`.
+pub(super) fn doco_oauth_fields(
+    token_url: &Option<Value>,
+    client_id: &Option<Value>,
+    scope: &Option<Value>,
+    resource: &Option<Value>,
+    current: (&Option<String>, &Option<String>, &Option<String>, &Option<String>),
+    has_secret: bool,
+) -> Result<DocoOAuthFields> {
+    let pick = |field: &str, v: &Option<Value>, cur: &Option<String>| -> Result<Option<String>> {
+        match text(field, v)? {
+            None => Ok(cur.clone()),
+            Some(s) => {
+                let t = s.trim();
+                Ok((!t.is_empty()).then(|| t.to_string()))
+            }
+        }
+    };
+    let token_url = pick("oauth_token_url", token_url, current.0)?;
+    let client_id = pick("oauth_client_id", client_id, current.1)?;
+    let scope = pick("oauth_scope", scope, current.2)?;
+    let resource = pick("oauth_resource", resource, current.3)?;
+    check_oauth_client_fields(
+        token_url.as_deref(),
+        client_id.as_deref(),
+        scope.as_deref(),
+        resource.as_deref(),
+        has_secret,
+    )?;
+    Ok(DocoOAuthFields { token_url, client_id, scope, resource })
+}
+
+/// Shared OAuth 2.0 `client_credentials` field validation for both doco converters and model providers.
+pub(crate) fn check_oauth_client_fields(
+    token_url: Option<&str>,
+    client_id: Option<&str>,
+    scope: Option<&str>,
+    resource: Option<&str>,
+    has_secret: bool,
+) -> Result<()> {
+    match (token_url, client_id) {
+        (None, None) => {
+            if scope.is_some() || resource.is_some() {
+                return Err(invalid(
+                    "oauth_scope and oauth_resource require oauth_token_url and oauth_client_id",
+                ));
+            }
+            return Ok(());
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(invalid("oauth_token_url and oauth_client_id must be set together"));
+        }
+        (Some(url), Some(_)) => {
+            let refused = || invalid("oauth_token_url must be an http or https URL");
+            if url.chars().count() > URL_MAX {
+                return Err(refused());
+            }
+            let parsed = url::Url::parse(url).map_err(|_| refused())?;
+            let has_host = parsed.host_str().is_some_and(|h| !h.is_empty());
+            if !matches!(parsed.scheme(), "http" | "https")
+                || !has_host
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return Err(refused());
+            }
+            if !has_secret {
+                return Err(invalid(
+                    "secret is required when oauth_token_url and oauth_client_id are set",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a doco only field given to another form, in field order.
-pub(super) fn no_doco_field(values: [&Option<Value>; 3], form: &str) -> Result<()> {
-    const NAMES: [&str; 3] = ["mode", "poll_interval_seconds", "max_poll_errors"];
+pub(super) fn no_doco_field(values: [&Option<Value>; 7], form: &str) -> Result<()> {
+    const NAMES: [&str; 7] = [
+        "mode",
+        "poll_interval_seconds",
+        "max_poll_errors",
+        "oauth_token_url",
+        "oauth_client_id",
+        "oauth_scope",
+        "oauth_resource",
+    ];
     match NAMES.iter().zip(values).find_map(|(f, v)| given(v).map(|_| f)) {
         Some(field) => Err(invalid(format!("{field} is not valid for a {form} converter"))),
         None => Ok(()),

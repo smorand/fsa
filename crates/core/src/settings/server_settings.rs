@@ -47,11 +47,28 @@ const SECRET_MAX: usize = 4096;
 pub(crate) fn secret_paths(section: &str) -> &'static [&'static str] {
     match section {
         "doc_service" => &["api.auth_token"],
-        "auth" => &["google.client_secret"],
+        "auth" => &["oidc.client_secret"],
         "infra" => &["blob.access_key", "blob.secret_key", "meta.dsn", "git.dsn", "oauth.dsn"],
         "backup" => &["access_key", "secret_key"],
         "drive" => &["client_secret"],
         _ => &[],
+    }
+}
+
+/// Drops retired legacy keys from a stored section row (`auth.google` after SPEC-0146)
+/// so databases upgraded from earlier versions keep booting and updating cleanly.
+pub(crate) fn strip_retired_section_keys(
+    section: &str,
+    value: &mut Value,
+    secrets: Option<&mut BTreeMap<String, String>>,
+) {
+    if section == "auth" {
+        if let Some(o) = value.as_object_mut() {
+            o.remove("google");
+        }
+        if let Some(m) = secrets {
+            m.remove("google.client_secret");
+        }
     }
 }
 
@@ -408,9 +425,9 @@ impl ServerSettings {
         // The section as it stands, secrets in place.
         let (mut current, kept) = match &row {
             Some(r) => {
-                let value: Value = serde_json::from_str(&r.value)
+                let mut value: Value = serde_json::from_str(&r.value)
                     .map_err(|_| ToolError::internal("a stored setting is unreadable"))?;
-                let kept = match &r.secret_enc {
+                let mut kept = match &r.secret_enc {
                     None => BTreeMap::new(),
                     Some(blob) => match decrypt_all(key, blob) {
                         Some(m) => m,
@@ -427,6 +444,7 @@ impl ServerSettings {
                         }
                     },
                 };
+                strip_retired_section_keys(section, &mut value, Some(&mut kept));
                 (value, kept)
             }
             None => {
@@ -553,9 +571,15 @@ impl ServerSettings {
                 by = Value::Null;
             }
             Some(r) => {
-                let stored: Value = serde_json::from_str(&r.value)
+                let mut stored: Value = serde_json::from_str(&r.value)
                     .map_err(|_| ToolError::internal("a stored setting is unreadable"))?;
-                let secrets = r.secret_enc.as_ref().map(|blob| decrypt_all(self.store.key(), blob));
+                let mut secrets =
+                    r.secret_enc.as_ref().map(|blob| decrypt_all(self.store.key(), blob));
+                strip_retired_section_keys(
+                    section,
+                    &mut stored,
+                    secrets.as_mut().and_then(Option::as_mut),
+                );
                 for p in paths {
                     let (has, tail) = match &secrets {
                         None => (false, String::new()),

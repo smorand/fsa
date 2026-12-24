@@ -35,22 +35,27 @@ reference clock skew.
 |---|---|---|---|
 | `admins` | list of strings | `[]` | platform admins, matched caselessly. Grants project and membership management, **not** file access (see `.agent_docs/tools.md`) |
 
-## `auth.google` (SPEC-0135, 2026-12-08)
+## `auth.oidc` (SPEC-0146, 2026-12-24)
 
-Google OAuth2 sign in for the interface, Google ID tokens as API bearer tokens. Part of the `auth` settings section (platform admin only, database backed, applies at the next start).
+Generic OAuth 2.1 / OpenID Connect support (Rauthy ready) for browser SSO, inbound Bearer JWTs (`EdDSA` and `RS256`), and RFC 9728 Protected Resource Metadata. Part of the `auth` settings section (platform admin only, database backed, applies at the next start). Replaces `auth.google` (legacy `google` keys in YAML or stored DB rows are stripped cleanly on load).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | bool | `false` | shows "Sign in with Google" on `/login`, mounts the live behaviour of `/auth/google/start` and `/auth/google/callback` (404 when off) and lets `Authorization: Bearer <Google ID token>` through the session layer |
-| `client_id` | string | `""` | OAuth2 web client id |
-| `client_secret` | **secret** | unset | write only, encrypted under `FSA_TOKEN_KEY` (`secret_paths("auth") = ["google.client_secret"]`), read back as `has_value` and `last4`, `Debug` prints `Secret(unset|redacted)` |
-| `allowed_domains` | list | `["gmail.com"]` | email domains accepted, caseless, exact match (`a@evilgmail.com`, `a@sub.gmail.com` are refused) |
-| `allowed_emails` | list | `[]` | emails accepted whatever their domain |
+| `enabled` | bool | `false` | enables OIDC Bearer verification, mounts `/.well-known/oauth-protected-resource` (and `/mcp`), emits `WWW-Authenticate` on 401/403, enables `/auth/oidc/{start,callback}` and the `/login` SSO button when `client_id` is set |
+| `issuer_url` | string | `""` | OIDC issuer URL (for example `https://auth.scm-platform.org/auth/v1`); discovery fetches `/.well-known/openid-configuration` lazily |
+| `audience` | string | `""` | primary expected `aud` for inbound Bearer JWTs (for example `https://fsa.scm-platform.org/mcp`) |
+| `client_id` | string | `""` | OIDC client id for browser SSO (for example `fsa-web`); also fallback bearer audience when `audience` is empty |
+| `client_secret` | **secret** | unset | optional write only secret encrypted under `FSA_TOKEN_KEY` (`secret_paths("auth") = ["oidc.client_secret"]`); leave unset for public PKCE clients |
+| `required_scopes` | list | `[]` | scopes required on every inbound OIDC Bearer access token |
+| `username_claim` | string | `"email"` | identity claim: `email` (default, rejects `email_verified: false`), `preferred_username`, or `sub` |
+| `allowed_domains` | list | `[]` | optional email domain allowlist (caseless, exact match); empty with empty `allowed_emails` allows any account from the trusted issuer |
+| `allowed_emails` | list | `[]` | optional email allowlist (caseless) accepted whatever their domain |
+| `extra_audiences` | list | `[]` | extra `aud` values accepted for API bearer tokens only (for example a mobile client or alternate resource URI), never for browser SSO |
 
-- Validator (`config.rs::validate_google`, run by `ServerConfig::check`, so at a change and at the start): `enabled` needs a non blank `client_id` and a `client_secret`; a domain holds no `@`; an email holds exactly one. Messages name the key, never a value.
-- Redirect URI: `<server.public_base_url>/auth/google/callback`; with no base URL the request `Host` is used only when it is `localhost`, `127.0.0.1` or `[::1]` (a forged Host never picks where Google sends a code). Register `https://fsa.scm-platform.org/auth/google/callback` and `http://localhost:5002/auth/google/callback` on the Google client.
-- A stored `auth` row written before these keys existed lacks `google`: `ServerSettings::answer` compares it with the defaults filled in (`fill_missing`), so it never shows a false restart flag.
-- Flow, state, key cache and refusals: `accounts/google/` (`mod.rs` state store and `Refusal`, `oidc.rs` exchange and ID token checks, `pages.rs` the two routes, `account.rs` the account step, `bearer.rs` the API door). Gotchas and decisions: `.agent_docs/architecture.md`, "Google sign in".
+- Validator (`config.rs::validate_oidc`, run by `ServerConfig::check`): `enabled` needs a valid `http`/`https` `issuer_url` without embedded credentials and at least one of `audience` or `client_id`; `username_claim` must be `email`, `preferred_username`, or `sub`; scopes and extra audiences contain no spaces; domains hold no `@`; emails hold one `@`.
+- Redirect URI: `<server.public_base_url>/auth/oidc/callback`; with no base URL only loopback `Host` (`localhost`, `127.0.0.1`, `[::1]`) is accepted.
+- A server with `auth.oidc.enabled: true` may start without static PEM keys in `auth.jwt`.
+- Flow, state, transport and outbound `client_credentials` details: `.agent_docs/architecture.md`, "OAuth 2.1 / OIDC authentication".
 
 ## Relational stores: `infra.meta`, `infra.admin`, `infra.git`, `infra.oauth`
 
@@ -686,5 +691,5 @@ Tables `storage_backend` (id, name, kind local or s3, config json without secret
 ## MCP route and the Host header (2026-12-16)
 `rmcp` refuses any `Host` it does not know ("Forbidden: Host header is not allowed"). `app::mcp_allowed_hosts` gives it the loopback names plus the host (and host:port) of `server.public_base_url`, so a server behind its public address answers MCP calls; set `server.public_base_url` or MCP over the public name is refused. Test: `e2e_0140_`.
 
-### `auth.google.extra_client_ids` (SPEC-0145)
-List of text, default empty. OAuth client ids (for example an Android app) accepted as the audience of a Google ID token sent as API bearer only; the browser sign in keeps `client_id` and its nonce. An empty entry or one with a space is refused by `ServerConfig::check()`. Applies at the next start.
+### Outbound OAuth 2.0 `client_credentials` on `doco` converters and model providers (SPEC-0146)
+Both `converter` (form `doco` only) and `provider` accept four optional fields: `oauth_token_url`, `oauth_client_id`, `oauth_scope`, and `oauth_resource`. They reuse the existing encrypted `secret_enc` column for `client_secret` (on providers, `auth_scheme` must be `bearer`). When `oauth_token_url` and `oauth_client_id` are set, `DocoClient`, `search::embedding`, `search::rerank`, and `settings::probe` acquire and cache Bearer JWTs via `scm_auth::TokenProvider<FsaHttpTransport>` and retry once on HTTP 401 after `force_refresh`. When unset, static header or bearer secret behavior is unchanged.

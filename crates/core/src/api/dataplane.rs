@@ -420,9 +420,9 @@ async fn roots(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respon
     }
 }
 
-/// `POST /api/access-tokens` (SPEC-0145): a native app signed in with a Google ID token
-/// mints its own personal access token. Only a Google bearer may call it, so a token cannot
-/// reproduce itself. Same engine as the browser screen.
+/// `POST /api/access-tokens` (SPEC-0145, updated SPEC-0146): a native app signed in with an
+/// OIDC token mints its own personal access token. Only an OIDC user bearer may call it, so
+/// a token cannot reproduce itself. Same engine as the browser screen.
 async fn mint_token(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -434,9 +434,9 @@ async fn mint_token(
     };
     let kind =
         headers.get(crate::accounts::layer::LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok());
-    if kind != Some("google") {
+    if kind != Some("oidc") {
         return error_response(&ToolError::forbidden(
-            "a personal access token is created with a Google sign in only",
+            "a personal access token is created with an OIDC sign in only",
         ));
     }
     let made = async {

@@ -73,6 +73,10 @@ fn input_of(body: &Bytes) -> Result<ConverterInput> {
         mode: field("mode"),
         poll_interval_seconds: field("poll_interval_seconds"),
         max_poll_errors: field("max_poll_errors"),
+        oauth_token_url: field("oauth_token_url"),
+        oauth_client_id: field("oauth_client_id"),
+        oauth_scope: field("oauth_scope"),
+        oauth_resource: field("oauth_resource"),
         converter_id: field("converter_id"),
         clear_secret: field("clear_secret"),
     })

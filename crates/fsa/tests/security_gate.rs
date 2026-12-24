@@ -54,16 +54,16 @@ fn lock_packages(name: &str) -> Vec<String> {
     found
 }
 
-/// SPEC-0035/DT-010: the advisory fix is read from the lockfile text.
+/// SPEC-0035/DT-010, BL-0192: the advisory fix is read from the lockfile text.
 #[test]
-fn lockfile_pins_git2_0_21_and_libgit2_sys_unchanged() {
+fn lockfile_pins_git2_0_22_and_libgit2_sys_unchanged() {
     let git2 = lock_packages("git2");
     assert_eq!(git2.len(), 1, "exactly one git2 package: {git2:?}");
-    assert!(git2[0].starts_with("0.21."), "git2 must be 0.21.x, got {}", git2[0]);
-    assert_eq!(lock_packages("libgit2-sys"), vec!["0.18.8+1.9.7".to_string()]);
+    assert!(git2[0].starts_with("0.22."), "git2 must be 0.22.x, got {}", git2[0]);
+    assert_eq!(lock_packages("libgit2-sys"), vec!["0.19.0+2.0.0".to_string()]);
 }
 
-/// SPEC-0035/DT-013: the resolved graph agrees with the lockfile, second channel.
+/// SPEC-0035/DT-013, BL-0192: the resolved graph agrees with the lockfile, second channel.
 #[test]
 fn resolved_graph_has_no_vulnerable_git2_and_no_yanked_yoke_derive() {
     let tree = |spec: &str| {
@@ -73,7 +73,7 @@ fn resolved_graph_has_no_vulnerable_git2_and_no_yanked_yoke_derive() {
             .output()
             .expect("run cargo tree")
     };
-    for old in ["git2@0.20.4", "yoke-derive@0.8.3"] {
+    for old in ["git2@0.20.4", "git2@0.21.0", "yoke-derive@0.8.3"] {
         let out = tree(old);
         assert!(!out.status.success(), "{old} must no longer resolve");
         assert!(
@@ -82,10 +82,10 @@ fn resolved_graph_has_no_vulnerable_git2_and_no_yanked_yoke_derive() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let new = tree("git2@0.21.0");
+    let new = tree("git2@0.22.0");
     assert!(
         new.status.success(),
-        "git2@0.21.0 must resolve: {}",
+        "git2@0.22.0 must resolve: {}",
         String::from_utf8_lossy(&new.stderr)
     );
 }
@@ -356,10 +356,10 @@ fn lockfile_holds_no_zstd_below_the_fixed_releases() {
     }
 }
 
-/// SPEC-0055/DT-022: exactly one git source is allowed, the datafusion
-/// repository, so the pinned revision is the only exception to `unknown-git`.
+/// SPEC-0055/DT-022, SPEC-0146: only the two pinned git sources (datafusion
+/// and scm-auth) are allowed as exceptions to `unknown-git`.
 #[test]
-fn deny_toml_allows_only_the_datafusion_git_source() {
+fn deny_toml_allows_only_the_pinned_git_sources() {
     let raw = fs::read_to_string(repo_root().join("deny.toml")).expect("deny.toml");
     let lines: Vec<&str> =
         raw.lines().filter(|l| l.trim_start().starts_with("allow-git")).collect();
@@ -373,7 +373,10 @@ fn deny_toml_allows_only_the_datafusion_git_source() {
         .map(|e| e.trim().trim_matches('"'))
         .filter(|e| !e.is_empty())
         .collect();
-    assert_eq!(entries, vec!["https://github.com/apache/datafusion"]);
+    assert_eq!(
+        entries,
+        vec!["https://github.com/apache/datafusion", "https://github.com/smorand/scm-auth.git"]
+    );
     assert!(raw.contains("unknown-git = \"deny\""), "unknown-git must stay deny");
 }
 

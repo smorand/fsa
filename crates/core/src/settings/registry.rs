@@ -230,7 +230,21 @@ impl Registry {
             return Err(duplicate(&name));
         }
         let new_secret = (!input.secret.is_empty()).then_some(&input.secret);
+        let opt_trim = |v: &Option<String>| {
+            v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+        };
+        let oauth_token_url = opt_trim(&input.oauth_token_url);
+        let oauth_client_id = opt_trim(&input.oauth_client_id);
+        let oauth_scope = opt_trim(&input.oauth_scope);
+        let oauth_resource = opt_trim(&input.oauth_resource);
         check_fields(&endpoint, &auth_scheme, new_secret.is_some(), new_secret, self.key)?;
+        super::converter_rules::check_oauth_client_fields(
+            oauth_token_url.as_deref(),
+            oauth_client_id.as_deref(),
+            oauth_scope.as_deref(),
+            oauth_resource.as_deref(),
+            new_secret.is_some(),
+        )?;
         let secret_enc = match (new_secret, self.key) {
             (Some(s), Some(k)) => Some(secrets::encrypt(&k, s)?),
             _ => None,
@@ -244,6 +258,10 @@ impl Registry {
                 endpoint,
                 auth_scheme,
                 has_secret: secret_enc.is_some(),
+                oauth_token_url,
+                oauth_client_id,
+                oauth_scope,
+                oauth_resource,
                 created_at: at.clone(),
                 updated_at: at.clone(),
             },
@@ -301,6 +319,18 @@ impl Registry {
         let clears = u.clear_secret && cur.has_secret;
         let has_secret = new_secret.is_some() || (cur.has_secret && !u.clear_secret);
 
+        let pick_opt = |given: &Option<String>, existing: &Option<String>| match given {
+            None => existing.clone(),
+            Some(s) => {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            }
+        };
+        let oauth_token_url = pick_opt(&u.oauth_token_url, &cur.oauth_token_url);
+        let oauth_client_id = pick_opt(&u.oauth_client_id, &cur.oauth_client_id);
+        let oauth_scope = pick_opt(&u.oauth_scope, &cur.oauth_scope);
+        let oauth_resource = pick_opt(&u.oauth_resource, &cur.oauth_resource);
+
         check_name(&name)?;
         if let Some(owner) = SettingsStore::provider_id_of_key(&mut tx, &name_key(&name)).await?
             && owner != cur.provider_id
@@ -308,6 +338,13 @@ impl Registry {
             return Err(duplicate(&name));
         }
         check_fields(&endpoint, &auth_scheme, has_secret, new_secret, self.key)?;
+        super::converter_rules::check_oauth_client_fields(
+            oauth_token_url.as_deref(),
+            oauth_client_id.as_deref(),
+            oauth_scope.as_deref(),
+            oauth_resource.as_deref(),
+            has_secret,
+        )?;
 
         let mut fields = Vec::new();
         if name != cur.name {
@@ -321,6 +358,18 @@ impl Registry {
         }
         if new_secret.is_some() || clears {
             fields.push("secret".to_string());
+        }
+        if oauth_token_url != cur.oauth_token_url {
+            fields.push("oauth_token_url".to_string());
+        }
+        if oauth_client_id != cur.oauth_client_id {
+            fields.push("oauth_client_id".to_string());
+        }
+        if oauth_scope != cur.oauth_scope {
+            fields.push("oauth_scope".to_string());
+        }
+        if oauth_resource != cur.oauth_resource {
+            fields.push("oauth_resource".to_string());
         }
         if fields.is_empty() {
             return Ok(current.provider);
@@ -338,6 +387,10 @@ impl Registry {
                 endpoint,
                 auth_scheme,
                 has_secret: secret_enc.is_some(),
+                oauth_token_url,
+                oauth_client_id,
+                oauth_scope,
+                oauth_resource,
                 created_at: cur.created_at.clone(),
                 updated_at: at.clone(),
             },
@@ -407,10 +460,13 @@ impl Registry {
         let Some(row) = row else { return Err(provider_not_found(provider_id)) };
         let secret =
             row.secret_enc.as_ref().and_then(|b| super::secrets::decrypt(self.store.key(), b));
+        let oauth = provider_oauth_creds(&row.provider, secret.as_ref());
+        let bearer = if oauth.is_some() { None } else { secret.as_ref().map(|s| s.expose()) };
         super::probe::measure_embedding_dimension(
             &row.provider.endpoint,
             name.trim(),
-            secret.as_ref().map(|s| s.expose()),
+            bearer,
+            oauth.as_ref(),
         )
         .await
     }
@@ -734,15 +790,40 @@ pub struct RegistryTargets {
     pub fallback: crate::config::EmbeddingConfig,
 }
 
+/// Extracts outbound OAuth 2.0 `client_credentials` when both `oauth_token_url`
+/// and `oauth_client_id` are set on a provider alongside its decrypted secret.
+pub(crate) fn provider_oauth_creds(
+    provider: &Provider,
+    secret: Option<&SecretText>,
+) -> Option<crate::accounts::oidc::transport::OAuthClientCredentials> {
+    let token_url = provider.oauth_token_url.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    let client_id = provider.oauth_client_id.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    let client_secret = secret.filter(|s| !s.is_empty())?.clone();
+    Some(crate::accounts::oidc::transport::OAuthClientCredentials {
+        token_url: token_url.to_string(),
+        client_id: client_id.to_string(),
+        client_secret,
+        scope: provider.oauth_scope.clone(),
+        resource: provider.oauth_resource.clone(),
+    })
+}
+
 impl RegistryTargets {
-    /// The `url` (endpoint plus `suffix`) and decrypted bearer of a model's provider.
+    /// The `url` (endpoint plus `suffix`), decrypted static bearer, and optional
+    /// OAuth 2.0 `client_credentials` of a model's provider.
+    #[allow(clippy::type_complexity)]
     fn target_of(
         store: &SettingsStore,
         model: &Model,
         row: &super::store::ProviderRow,
         suffix: &str,
-    ) -> Result<(String, String, Option<SecretText>)> {
-        let bearer = match (row.provider.auth_scheme.as_str(), &row.secret_enc) {
+    ) -> Result<(
+        String,
+        String,
+        Option<SecretText>,
+        Option<crate::accounts::oidc::transport::OAuthClientCredentials>,
+    )> {
+        let decrypted = match (row.provider.auth_scheme.as_str(), &row.secret_enc) {
             (AUTH_BEARER, Some(blob)) => {
                 Some(secrets::decrypt(store.key(), blob).ok_or_else(|| {
                     ToolError::internal(format!(
@@ -753,17 +834,27 @@ impl RegistryTargets {
             }
             _ => None,
         };
+        let oauth = provider_oauth_creds(&row.provider, decrypted.as_ref());
+        let bearer = if oauth.is_some() { None } else { decrypted };
         let url = format!("{}{suffix}", row.provider.endpoint.trim_end_matches('/'));
-        Ok((url, model.name.clone(), bearer))
+        Ok((url, model.name.clone(), bearer, oauth))
     }
 
     /// The default model of `kind` with its provider's `url` (endpoint plus
-    /// `suffix`) and decrypted bearer, or `None` when the kind has no default.
+    /// `suffix`), decrypted bearer, and optional OAuth2 credentials.
+    #[allow(clippy::type_complexity)]
     async fn default_of(
         &self,
         kind: &str,
         suffix: &str,
-    ) -> Result<Option<(String, String, Option<SecretText>)>> {
+    ) -> Result<
+        Option<(
+            String,
+            String,
+            Option<SecretText>,
+            Option<crate::accounts::oidc::transport::OAuthClientCredentials>,
+        )>,
+    > {
         let found = match self.admin.settings() {
             Some(store) => store.default_with_provider(kind).await?.map(|d| (store, d)),
             None => None,
@@ -774,17 +865,26 @@ impl RegistryTargets {
         Self::target_of(&store, &model, &row, suffix).map(Some)
     }
 
-    /// The default model of `kind` with its provider's `/embeddings` url, bearer and measured width.
+    /// The default model of `kind` with its provider's `/embeddings` url, auth and measured width.
+    #[allow(clippy::type_complexity)]
     async fn default_with_width(
         &self,
         kind: &str,
-    ) -> Result<Option<(String, String, Option<SecretText>, Option<u32>)>> {
+    ) -> Result<
+        Option<(
+            String,
+            String,
+            Option<SecretText>,
+            Option<crate::accounts::oidc::transport::OAuthClientCredentials>,
+            Option<u32>,
+        )>,
+    > {
         let Some(store) = self.admin.settings() else { return Ok(None) };
         let Some((model, row)) = store.default_with_provider(kind).await? else {
             return Ok(None);
         };
-        let (url, name, bearer) = Self::target_of(&store, &model, &row, "/embeddings")?;
-        Ok(Some((url, name, bearer, model.dimension.and_then(|d| u32::try_from(d).ok()))))
+        let (url, name, bearer, oauth) = Self::target_of(&store, &model, &row, "/embeddings")?;
+        Ok(Some((url, name, bearer, oauth, model.dimension.and_then(|d| u32::try_from(d).ok()))))
     }
 
     /// The model a project's profile names for `kind`, as a target of its
@@ -802,9 +902,9 @@ impl RegistryTargets {
         };
         let Some(id) = id else { return Ok(None) };
         let Some((model, row)) = store.model_with_provider(&id).await? else { return Ok(None) };
-        let (url, name, bearer) = Self::target_of(&store, &model, &row, "/embeddings")?;
+        let (url, name, bearer, oauth) = Self::target_of(&store, &model, &row, "/embeddings")?;
         Ok(Some(crate::search::embedding::ProjectTarget {
-            target: crate::search::embedding::EmbedTarget { url, model: name, bearer },
+            target: crate::search::embedding::EmbedTarget { url, model: name, bearer, oauth },
             dimension: model.dimension.and_then(|d| u32::try_from(d).ok()),
         }))
     }
@@ -814,8 +914,8 @@ impl RegistryTargets {
 impl crate::search::embedding::EmbedTargets for RegistryTargets {
     async fn target(&self) -> Result<crate::search::embedding::EmbedTarget> {
         Ok(match self.default_of("text_embedding", "/embeddings").await? {
-            Some((url, model, bearer)) => {
-                crate::search::embedding::EmbedTarget { url, model, bearer }
+            Some((url, model, bearer, oauth)) => {
+                crate::search::embedding::EmbedTarget { url, model, bearer, oauth }
             }
             None => crate::search::embedding::StaticTargets::target_of(&self.fallback)?,
         })
@@ -851,13 +951,13 @@ impl crate::search::embedding::EmbedTargets for RegistryTargets {
             return Ok(Some(found));
         }
         // No image model in the profile: the server default one, at its own measured width.
-        let Some((url, name, bearer, dimension)) =
+        let Some((url, name, bearer, oauth, dimension)) =
             self.default_with_width("image_embedding").await?
         else {
             return Ok(None);
         };
         Ok(Some(crate::search::embedding::ProjectTarget {
-            target: crate::search::embedding::EmbedTarget { url, model: name, bearer },
+            target: crate::search::embedding::EmbedTarget { url, model: name, bearer, oauth },
             dimension,
         }))
     }
@@ -868,10 +968,9 @@ impl crate::search::embedding::EmbedTargets for RegistryTargets {
 #[async_trait::async_trait]
 impl crate::search::rerank::RerankTargets for RegistryTargets {
     async fn target(&self) -> Result<Option<crate::search::rerank::RerankTarget>> {
-        Ok(self
-            .default_of("reranker", "/rerank")
-            .await?
-            .map(|(url, model, bearer)| crate::search::rerank::RerankTarget { url, model, bearer }))
+        Ok(self.default_of("reranker", "/rerank").await?.map(|(url, model, bearer, oauth)| {
+            crate::search::rerank::RerankTarget { url, model, bearer, oauth }
+        }))
     }
 }
 

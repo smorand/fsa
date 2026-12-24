@@ -52,8 +52,16 @@ impl Registry {
             return Err(rules::duplicate(&name));
         }
         let form = rules::form(&i.form)?;
-        let doco_only = [&i.mode, &i.poll_interval_seconds, &i.max_poll_errors];
-        let (http, doco) = if form == FORM_HTTP || form == FORM_DOCO {
+        let doco_only = [
+            &i.mode,
+            &i.poll_interval_seconds,
+            &i.max_poll_errors,
+            &i.oauth_token_url,
+            &i.oauth_client_id,
+            &i.oauth_scope,
+            &i.oauth_resource,
+        ];
+        let (http, doco, oauth) = if form == FORM_HTTP || form == FORM_DOCO {
             if form == FORM_DOCO {
                 rules::no_http_only_field(&i.file_field, &i.response_field)?;
             } else {
@@ -78,9 +86,21 @@ impl Registry {
             } else {
                 None
             };
-            (Some(h), d)
+            let oa = if form == FORM_DOCO {
+                Some(rules::doco_oauth_fields(
+                    &i.oauth_token_url,
+                    &i.oauth_client_id,
+                    &i.oauth_scope,
+                    &i.oauth_resource,
+                    (&None, &None, &None, &None),
+                    h.secret.is_some(),
+                )?)
+            } else {
+                None
+            };
+            (Some(h), d, oa)
         } else {
-            (None, None)
+            (None, None, None)
         };
         let command = match http {
             Some(_) => None,
@@ -122,6 +142,10 @@ impl Registry {
                 mode: doco.as_ref().map(|d| d.mode.clone()),
                 poll_interval_seconds: doco.as_ref().map(|d| d.poll_interval_seconds),
                 max_poll_errors: doco.as_ref().map(|d| d.max_poll_errors),
+                oauth_token_url: oauth.as_ref().and_then(|o| o.token_url.clone()),
+                oauth_client_id: oauth.as_ref().and_then(|o| o.client_id.clone()),
+                oauth_scope: oauth.as_ref().and_then(|o| o.scope.clone()),
+                oauth_resource: oauth.as_ref().and_then(|o| o.resource.clone()),
                 created_at: at.clone(),
                 updated_at: at.clone(),
             },
@@ -198,10 +222,19 @@ impl Registry {
         let keeps_secret = cur.has_secret && !clear;
         let mut next = cur.clone();
         next.name = name;
+        let doco_only = [
+            &i.mode,
+            &i.poll_interval_seconds,
+            &i.max_poll_errors,
+            &i.oauth_token_url,
+            &i.oauth_client_id,
+            &i.oauth_scope,
+            &i.oauth_resource,
+        ];
         if is_doco {
             rules::no_http_only_field(&i.file_field, &i.response_field)?;
         } else if is_http {
-            rules::no_doco_field([&i.mode, &i.poll_interval_seconds, &i.max_poll_errors], "http")?;
+            rules::no_doco_field(doco_only, "http")?;
         }
         if is_http {
             let h = rules::http_fields(
@@ -229,15 +262,30 @@ impl Registry {
                 next.mode = Some(d.mode);
                 next.poll_interval_seconds = Some(d.poll_interval_seconds);
                 next.max_poll_errors = Some(d.max_poll_errors);
+                let has_secret_after = h.secret.is_some() || keeps_secret;
+                let oa = rules::doco_oauth_fields(
+                    &i.oauth_token_url,
+                    &i.oauth_client_id,
+                    &i.oauth_scope,
+                    &i.oauth_resource,
+                    (
+                        &cur.oauth_token_url,
+                        &cur.oauth_client_id,
+                        &cur.oauth_scope,
+                        &cur.oauth_resource,
+                    ),
+                    has_secret_after,
+                )?;
+                next.oauth_token_url = oa.token_url;
+                next.oauth_client_id = oa.client_id;
+                next.oauth_scope = oa.scope;
+                next.oauth_resource = oa.resource;
             } else {
                 next.file_field = Some(h.file_field);
                 next.response_field = Some(h.response_field);
             }
         } else {
-            rules::no_doco_field(
-                [&i.mode, &i.poll_interval_seconds, &i.max_poll_errors],
-                "program",
-            )?;
+            rules::no_doco_field(doco_only, "program")?;
             next.command =
                 Some(rules::program_command(&rules::or_current(&i.command, &cur.command))?);
             rules::no_http_field([
@@ -269,6 +317,10 @@ impl Registry {
             ("mode", next.mode != cur.mode),
             ("poll_interval_seconds", next.poll_interval_seconds != cur.poll_interval_seconds),
             ("max_poll_errors", next.max_poll_errors != cur.max_poll_errors),
+            ("oauth_token_url", next.oauth_token_url != cur.oauth_token_url),
+            ("oauth_client_id", next.oauth_client_id != cur.oauth_client_id),
+            ("oauth_scope", next.oauth_scope != cur.oauth_scope),
+            ("oauth_resource", next.oauth_resource != cur.oauth_resource),
         ]
         .into_iter()
         .filter(|(_, changed)| *changed)

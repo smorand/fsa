@@ -288,6 +288,12 @@ choices and the latest 20 converter changes.
 
 The same operations are the six `admin.drive_*` MCP tools (`tools/drive.rs`). A connection begun by `admin.drive_connect` may finish in a browser with no session of this server (the one use `state` is the proof); one begun in the browser needs that browser's session.
 
-## Mint a personal access token (SPEC-0145, BL-0191)
+## Mint a personal access token (SPEC-0145, updated SPEC-0146)
 
-`POST /api/access-tokens`, body `{name, days?}` (days 1 to 365, default 90). The bearer MUST be a Google ID token (`auth.google.enabled`); the answer is 201 `{token_id, token, prefix, expires_at}` and `token` is shown once. Same engine as `/app/access-tokens` (`Accounts::create_pat`). Refusals: 401 no, invalid, expired or foreign audience token, Google off, domain not allowed; 403 a PAT, JWT or cookie caller, or a disabled account; 409 an active token of that name; 400 bad name, days or body. One activity line `access_token.create`, never the token. A parallel pair with one name gives one 201 and one 409 (`CREATE` mutex in `accounts/pat.rs`). Tests: `cargo test -p fsa-core --lib -- e2e_0191_`.
+`POST /api/access-tokens`, body `{name, days?}` (days 1 to 365, default 90). The bearer MUST be an OIDC user token (`auth.oidc.enabled`, `x-fsa-local-kind: oidc`, audience matching `auth.oidc.audience` or `auth.oidc.extra_audiences`); the answer is 201 `{token_id, token, prefix, expires_at}` and `token` is shown once. Same engine as `/app/access-tokens` (`Accounts::create_pat`). Refusals: 401 no, invalid, expired or foreign audience token, OIDC off, domain not allowed; 403 a PAT, static JWT, service token or cookie caller, or a disabled account; 409 an active token of that name; 400 bad name, days or body. One activity line `access_token.create`, never the token.
+
+## RFC 9728 Protected Resource Metadata and OAuth2 admin fields (SPEC-0146)
+
+- When `auth.oidc.enabled` is true, public `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` advertise `resource`, `authorization_servers`, `scopes_supported`, and `bearer_methods_supported`.
+- HTTP 401 on `/mcp` and `/api/*` carries `WWW-Authenticate: Bearer resource_metadata="..."` (plus `error="invalid_token"` when a token was presented, and `scope="..."` when `required_scopes` is set); missing required scope returns HTTP 403 with `error="insufficient_scope"`.
+- `POST/PATCH /api/admin/providers` and `POST/PATCH /api/admin/converters` (form `doco`) accept optional `oauth_token_url`, `oauth_client_id`, `oauth_scope`, and `oauth_resource` fields alongside the write only encrypted `secret`. Tests: `cargo test -p fsa-core --lib -- e2e_0146_`.

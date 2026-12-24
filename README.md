@@ -889,30 +889,27 @@ A YAML start imports the section once (the keys encrypted; with no master key a 
 stays in force). `fsa migrate` copies the row with the admin tables. Tests: `cargo test -p fsa-core --lib -- e2e_0117_`
 (PostgreSQL ones need `MCPFS_TEST_PG_DSN` and `--features postgres`).
 
-## Google sign in (SPEC-0135)
+## OAuth 2.1 / OIDC authentication (SPEC-0146)
 
-Off by default. When on, `/login` shows a "Sign in with Google" button next to the password form, and an API call may carry a Google ID token as `Authorization: Bearer <token>` (MCP, REST plane and git smart HTTP). API keys (`fsa_pat_...`) keep working whatever the Google setting.
+Off by default. Backed by `scm-auth` (`v0.1.1`) for Rauthy or any standard OIDC provider. When on:
 
-- A Google person is a normal account identified by the lower cased email. A local account of that email is used as it is (password, MFA, roles unchanged). Otherwise an account is created with no password and role user; administrators stay decided by `auth.admins` and the existing promotion. A password can be set later from `/app/account` (no current password is asked for a Google only account).
-- Allowed: an email whose domain is in `auth.google.allowed_domains` (default `gmail.com`) or that is listed in `auth.google.allowed_emails`. The ID token is checked for signature (Google keys, cached with their `Cache-Control`), issuer, audience, expiry, issue time (60 s skew), nonce and `email_verified`. Anything doubtful is refused and creates nothing.
-- `auth.require_mfa` does not ask a Google session for the local TOTP (decision: Google already authenticated the person), unless the account has its own second factor on: then the code step still applies. A disabled account is refused like on the password form.
-- Every attempt writes an activity row (`login.google`, `login.google.refused` with the reason, never a token, code or secret); see the Change logs screen.
+- `/login` shows a "Sign in with SSO" button (`/auth/oidc/start`) when `auth.oidc.client_id` is set, using Authorization Code + PKCE S256 + state + nonce and opening the standard session cookie.
+- Inbound Bearer JWTs (`EdDSA` and `RS256`) are verified lazily against `{issuer_url}/.well-known/openid-configuration` and its JWKS on `/mcp`, `/api/fs/*`, `/api/admin/*`, and `POST /api/access-tokens`. Personal access tokens (`fsa_pat_...`), local accounts with MFA, and static PEM `auth.jwt` keep working alongside OIDC.
+- Public RFC 9728 Protected Resource Metadata is served at `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp`, and HTTP 401/403 responses on `/mcp` and `/api/*` include `WWW-Authenticate: Bearer resource_metadata="..."` so MCP OAuth clients discover the IdP automatically.
+- User identity resolves from `auth.oidc.username_claim` (default `email`, rejecting `email_verified: false`). Empty `allowed_domains` and `allowed_emails` allow any account from the trusted issuer; when either list is populated, filtering is enforced. Existing local accounts are reused (keeping local MFA); new users get a passwordless account and may set a password later in `/app/account`. `auth.require_mfa` exempts OIDC SSO sessions unless local MFA is enrolled on the account. Platform admins remain controlled by `auth.admins` and local admin promotion.
+- Outbound OAuth 2.0 `client_credentials` is optionally available on `doco` converters (`oauth_token_url`, `oauth_client_id`, `oauth_scope`, `oauth_resource`) and model providers (embeddings and rerankers), reusing the encrypted secret column for `client_secret`, with token caching and single 401 refresh retry.
+- Every SSO login or refusal writes an activity row (`login.oidc`, `login.oidc.refused`, never a token or secret).
 
-### Create the Google client
+### Configure OIDC (Rauthy example)
 
-In the Google Cloud console create an OAuth client of type "Web application" and add these Authorized redirect URIs:
-
-- `https://fsa.scm-platform.org/auth/google/callback`
-- `http://localhost:5002/auth/google/callback`
-
-Then paste the client id and the client secret in `/app/settings` (tab `auth`, keys `google.client_id` and `google.client_secret`, set `google.enabled`) or send them once through `PUT /api/admin/settings/auth` as a platform administrator; the secret is write only (encrypted under the key file, never returned, never logged) and the change applies at the next start. The secret is never put in git or in the YAML. Set `server.public_base_url` to the public origin so the redirect URI matches; with no base URL only a `localhost` Host is accepted.
+Register a client in your OIDC provider with redirect URI `<public_base_url>/auth/oidc/callback` (for example `https://fsa.scm-platform.org/auth/oidc/callback`), then configure `auth.oidc` in `/app/settings` (tab `auth`) or via `PUT /api/admin/settings/auth` (change applies at next start; `client_secret` is optional for public PKCE clients and encrypted under `FSA_TOKEN_KEY` when provided):
 
 ```
 curl -X PUT $FSA/api/admin/settings/auth -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"value":{"google":{"enabled":true,"client_id":"...apps.googleusercontent.com","client_secret":"..."}}}'
+  -d '{"value":{"oidc":{"enabled":true,"issuer_url":"https://auth.scm-platform.org/auth/v1","audience":"https://fsa.scm-platform.org/mcp","client_id":"fsa-web","client_secret":"..."}}}'
 ```
 
-Tests: `cargo test -p fsa-core --lib -- e2e_0135_` (a fake Google, no network).
+Tests: `cargo test -p fsa-core --lib -- e2e_0146_` (in process `FakeIdp`, no network).
 
 ## Project quota enforcement
 
@@ -1115,7 +1112,7 @@ stored in the relational database.
 
 ## Documentation
 
-Browser screens include local accounts (`/setup`, `/login` with optional Google sign in, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, select and bulk actions (delete, info, download all, move, reconvert, recalculate search), a folder picker for move and copy, a new folder window, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
+Browser screens include local accounts (`/setup`, `/login` with optional OIDC SSO, `/app/account` with password and TOTP MFA, `/app/users`), personal access tokens (`/app/access-tokens`, usable as `Authorization: Bearer` on `/mcp`, `/api/fs` and `/git/{mount_id}/`), the home and projects dashboard (`/app/home` and `/app/projects/{mount_id}` with self service project creation, member management, ownership transfer, quota and an embedded browser file explorer with upload, download, select and bulk actions (delete, info, download all, move, reconvert, recalculate search), a folder picker for move and copy, a new folder window, safe preview and search), and administration screens (`/app/settings` with typed forms across all 14 sections, `(i)` helpers, section reset and first run setup guide; `/app/models`; `/app/converters`).
 
 `AGENTS.md` is the compact index. Details live in [`.agent_docs/`](.agent_docs/):
 architecture, tools, api, git, config, backends, testing, lineage, agent.
@@ -1164,5 +1161,5 @@ A third backend kind, `gdrive`, keeps the blobs of its projects in a Google Driv
 
 A `.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp` or `.tif` file is converted by the document converter like a Word or PDF file (doco 0.28.0 or later; it needs an image OCR or caption role). Write it with `trigger_documentation_service` or run `fs.documentize` on it: its description and the text read inside it are stored with it (see `fs.list_images`, `fs.extract_text`), it is found by keyword search through that text, and it is vectorized with the image embedding model when one applies (the project profile, else the server default in Models). Copying or moving it carries its metadata without calling the converter again. A picture already in a project is not reconverted by itself. `extract.ocr` (the old multimodal reader) is ignored; the start says so if it is set.
 
-### Mobile apps: mint a token after a Google sign in
-Set `auth.google.extra_client_ids` to the Android OAuth client id, then the app calls `POST /api/access-tokens` with its Google ID token as `Authorization: Bearer` and `{"name":"phone","days":365}`. The answer holds the token once. Revoke it in `/app/access-tokens`.
+### Mobile apps: mint a token after an OIDC sign in
+Add the mobile OAuth audience or client id to `auth.oidc.extra_audiences`, then the app calls `POST /api/access-tokens` with its OIDC token as `Authorization: Bearer` and `{"name":"phone","days":365}`. The answer holds the token once. Revoke it in `/app/access-tokens`.

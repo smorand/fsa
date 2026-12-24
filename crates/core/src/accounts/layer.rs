@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 /// The header the layer sets for a valid session or personal access token.
 pub const LOCAL_PERSON_HEADER: &str = "x-fsa-local-person";
-/// The authentication kind resolved by the layer: `"session"`, `"pat"` or `"google"`.
+/// The authentication kind resolved by the layer: `"session"`, `"pat"`, `"oidc"`, or `"oidc_service"`.
 pub const LOCAL_AUTH_KIND_HEADER: &str = "x-fsa-local-kind";
 
 /// The person a valid session or personal access token stands for.
@@ -27,12 +27,12 @@ pub fn local_person(headers: &HeaderMap) -> Option<String> {
     headers.get(LOCAL_PERSON_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string)
 }
 
-/// True when `local_person` came from a bearer token (a personal access token or a Google ID
+/// True when `local_person` came from a bearer token (a personal access token or an OIDC
 /// token) rather than a cookie.
 pub fn is_local_pat(headers: &HeaderMap) -> bool {
     matches!(
         headers.get(LOCAL_AUTH_KIND_HEADER).and_then(|v| v.to_str().ok()),
-        Some("pat" | "google")
+        Some("pat" | "oidc" | "oidc_service")
     )
 }
 
@@ -53,9 +53,31 @@ pub fn cookie_values(headers: &HeaderMap, name: &str) -> Vec<String> {
 
 /// A path a person who must change the password may still use.
 fn exempt(path: &str) -> bool {
-    ["/app/account", "/app/assets", "/logout", "/login", "/health"]
+    ["/app/account", "/app/assets", "/logout", "/login", "/health", "/.well-known"]
         .iter()
         .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
+
+/// RFC 9728 Protected Resource Metadata URL advertised in `WWW-Authenticate`.
+pub(crate) fn resource_metadata_url(state: &AppState, headers: &HeaderMap) -> String {
+    let base = state.config.server.public_base_url.trim().trim_end_matches('/');
+    if !base.is_empty() {
+        return format!("{base}{}", scm_auth::PROTECTED_RESOURCE_WELL_KNOWN_PATH);
+    }
+    if let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()).map(str::trim)
+        && !host.is_empty()
+    {
+        return format!("http://{host}{}", scm_auth::PROTECTED_RESOURCE_WELL_KNOWN_PATH);
+    }
+    scm_auth::PROTECTED_RESOURCE_WELL_KNOWN_PATH.to_string()
+}
+
+fn is_bearer_resource_path(state: &AppState, path: &str) -> bool {
+    let mcp = state.config.server.mcp_path.trim_end_matches('/');
+    path == mcp
+        || path.starts_with(&format!("{mcp}/"))
+        || path == "/api"
+        || path.starts_with("/api/")
 }
 
 /// Scheme, host and effective port of an origin or base URL; `None` when it is not a plain
@@ -145,18 +167,55 @@ pub async fn session_layer(
             Err(e) => tracing::warn!(error = %e.message, "personal access token check failed"),
         }
     }
-    // SPEC-0135 FR-5: a token that is not an API key and looks like a Google ID token. An
-    // invalid API key never falls back to this (the branch above only sets `resolved`).
+    // SPEC-0146 FR-2: a token that is not an API key and looks like a compact JWT. An
+    // invalid API key never falls back to OIDC.
     if let Some(ref raw) = bearer
         && !resolved
         && !is_pat(raw)
         && let Some(accounts) = Accounts::for_state(&state)
-        && let Some(email) = super::google::bearer::resolve(&state, &accounts, raw).await
-        && let Ok(v) = HeaderValue::from_str(&email)
     {
-        req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
-        req.headers_mut().insert(LOCAL_AUTH_KIND_HEADER, HeaderValue::from_static("google"));
-        resolved = true;
+        match super::oidc::bearer::resolve(&state, &accounts, raw).await {
+            super::oidc::bearer::BearerOutcome::Authenticated { person, kind } => {
+                if let Ok(v) = HeaderValue::from_str(&person) {
+                    req.headers_mut().insert(LOCAL_PERSON_HEADER, v);
+                    req.headers_mut()
+                        .insert(LOCAL_AUTH_KIND_HEADER, HeaderValue::from_static(kind));
+                    resolved = true;
+                }
+            }
+            super::oidc::bearer::BearerOutcome::MissingScope(required) => {
+                let meta_url = resource_metadata_url(&state, &headers);
+                let challenge = scm_auth::www_authenticate_bearer(
+                    &meta_url,
+                    Some("insufficient_scope"),
+                    Some(&required),
+                );
+                let mut resp = (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({
+                        "error": crate::errors::code::FORBIDDEN,
+                        "detail": format!("missing required scope: {required}")
+                    })),
+                )
+                    .into_response();
+                if let Ok(val) = HeaderValue::from_str(&challenge) {
+                    resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
+                }
+                return resp;
+            }
+            super::oidc::bearer::BearerOutcome::Disabled => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({
+                        "error": crate::errors::code::FORBIDDEN,
+                        "detail": "account is disabled"
+                    })),
+                )
+                    .into_response();
+            }
+            super::oidc::bearer::BearerOutcome::Ignored
+            | super::oidc::bearer::BearerOutcome::Rejected => {}
+        }
     }
     // The verified token wins: with one present the cookie is not looked at (FR-NEW-011).
     if !token_present
@@ -179,7 +238,7 @@ pub async fn session_layer(
         }
         match found {
             Some(Ok(user)) => {
-                if user.must_change && !user.via_google && !exempt(&path) {
+                if user.must_change && !user.via_sso && !exempt(&path) {
                     return if path.starts_with("/app/") {
                         redirect("/app/account")
                     } else {
@@ -190,10 +249,10 @@ pub async fn session_layer(
                             .into_response()
                     };
                 }
-                // A Google session is exempt: Google already authenticated the person, unless the
+                // An SSO session is exempt: the IdP already authenticated the person, unless the
                 // account has its own second factor, which the sign in then asked for.
                 if state.identity.local().require_mfa()
-                    && !user.via_google
+                    && !user.via_sso
                     && !exempt(&path)
                     && !accounts.mfa_on(&user.email).await
                 {
@@ -220,7 +279,7 @@ pub async fn session_layer(
         }
     }
     let browser = crate::app_shell::wants_html(&headers);
-    let response = next.run(req).await;
+    let mut response = next.run(req).await;
     if !resolved
         && !token_present
         && browser
@@ -233,6 +292,21 @@ pub async fn session_layer(
         }
         let next_q: String = url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
         return redirect(&format!("/login?next={next_q}"));
+    }
+    // SPEC-0146 FR-3: advertise RFC 9728 Protected Resource Metadata on 401 for MCP and REST.
+    if state.config.auth.oidc.enabled
+        && response.status() == StatusCode::UNAUTHORIZED
+        && is_bearer_resource_path(&state, &path)
+        && !response.headers().contains_key(header::WWW_AUTHENTICATE)
+    {
+        let meta_url = resource_metadata_url(&state, &headers);
+        let err = token_present.then_some("invalid_token");
+        let scopes = state.config.auth.oidc.required_scopes.join(" ");
+        let scope = (!scopes.is_empty()).then_some(scopes.as_str());
+        let challenge = scm_auth::www_authenticate_bearer(&meta_url, err, scope);
+        if let Ok(val) = HeaderValue::from_str(&challenge) {
+            response.headers_mut().insert(header::WWW_AUTHENTICATE, val);
+        }
     }
     response
 }

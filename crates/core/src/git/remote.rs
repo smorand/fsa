@@ -480,7 +480,9 @@ pub fn clone_to_temp(
     let mut builder = git2::build::RepoBuilder::new();
     builder.fetch_options(fetch);
     if let Some(b) = branch {
-        builder.branch(b);
+        builder
+            .branch(b)
+            .map_err(|e| ToolError::invalid_argument(format!("invalid branch name: {e}")))?;
     }
     builder.clone(url, into).map_err(|e| {
         // The message may name the URL but never the token: git2 does not echo

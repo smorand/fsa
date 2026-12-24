@@ -1,8 +1,10 @@
-//! The account step of a Google sign in (SPEC-0135 FR-3): the Google person is a normal
-//! account identified by the lower cased email. A local account of that email is reused
-//! as it is; otherwise one is created with no password.
+//! Account provisioning and browser session opening for OIDC SSO (SPEC-0146).
+//!
+//! An OIDC user maps to a normal local account identified by their normalized
+//! identity claim (default lowercased email). An existing local account is reused;
+//! otherwise a passwordless account (`password_hash == ""`) is created.
 
-use super::super::engine::{Accounts, GOOGLE_VIA, Signed};
+use super::super::engine::{Accounts, OIDC_VIA, Signed};
 use super::super::password;
 use super::super::store::{AccountStore, UserRow};
 use super::Refusal;
@@ -10,28 +12,25 @@ use crate::errors::Result;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Landed {
-    /// A session is open.
     Session { signed: Signed, created: bool },
-    /// The account has the second factor on: the email key for `issue_proof`.
     NeedCode(String),
 }
 
 impl Accounts {
-    /// The active account of `email`, created when there is none. `Refusal::Disabled` for a
-    /// disabled one. The bool says whether this call created it.
-    pub(crate) async fn google_account(
+    /// Returns the active account for `identity`, creating a passwordless row
+    /// when absent. Returns `Refusal::Disabled` for a disabled account.
+    pub(crate) async fn oidc_account(
         &self,
-        email: &str,
+        identity: &str,
     ) -> Result<std::result::Result<(UserRow, bool), Refusal>> {
-        let key = password::normalize_email(email);
-        if !password::valid_email(&key) {
+        let key = password::normalize_email(identity);
+        if key.is_empty() {
             return Ok(Err(Refusal::NoEmail));
         }
         if let Some(u) = self.store.user(&key).await? {
             return Ok(if u.disabled { Err(Refusal::Disabled) } else { Ok((u, false)) });
         }
         let now = self.local.now();
-        // An empty hash means no password: `check_password` never accepts it.
         let row = UserRow {
             email_key: key.clone(),
             user_id: uuid::Uuid::new_v4().to_string(),
@@ -47,10 +46,9 @@ impl Accounts {
         let wrote = AccountStore::insert_user_in(&mut tx, &row).await?;
         tx.commit().await?;
         if wrote {
-            tracing::info!(user_id = %row.user_id, "account created by Google sign in");
+            tracing::info!(user_id = %row.user_id, "account created by OIDC sign in");
             return Ok(Ok((row, true)));
         }
-        // Another request created it first: use that one.
         match self.store.user(&key).await? {
             Some(u) if !u.disabled => Ok(Ok((u, false))),
             Some(_) => Ok(Err(Refusal::Disabled)),
@@ -58,23 +56,22 @@ impl Accounts {
         }
     }
 
-    /// The interface sign in: reuse or create the account, then a session (or the code step
-    /// when the account has its own second factor on).
-    pub(crate) async fn google_sign_in(
+    /// Reuses or creates the account and opens an OIDC session (or routes to the
+    /// local MFA step when the account has its own second factor enrolled).
+    pub(crate) async fn oidc_sign_in(
         &self,
-        email: &str,
+        identity: &str,
         presented: Option<&str>,
     ) -> Result<std::result::Result<Landed, Refusal>> {
-        let (user, created) = match self.google_account(email).await? {
+        let (user, created) = match self.oidc_account(identity).await? {
             Ok(found) => found,
             Err(r) => return Ok(Err(r)),
         };
         if self.mfa_on(&user.email).await {
             return Ok(Ok(Landed::NeedCode(user.email_key)));
         }
-        let session_id = self.new_session(&user.email_key, presented, Some(GOOGLE_VIA)).await?;
-        tracing::info!(user_id = %user.user_id, "signed in with Google");
-        // A Google session is not sent to change a one time password it never used.
+        let session_id = self.new_session(&user.email_key, presented, Some(OIDC_VIA)).await?;
+        tracing::info!(user_id = %user.user_id, "signed in with OIDC");
         let signed = Signed { session_id, email: user.email, must_change: false };
         Ok(Ok(Landed::Session { signed, created }))
     }

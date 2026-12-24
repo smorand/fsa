@@ -48,6 +48,7 @@ impl Pg {
                     endpoint: "http://localhost:9010/v1".into(),
                     auth_scheme: "none".into(),
                     secret: SecretText::new(String::new()),
+                    ..Default::default()
                 },
             )
             .await

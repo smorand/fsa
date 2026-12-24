@@ -81,13 +81,45 @@ pub(crate) fn doco_client(
 ) -> Result<DocoClient> {
     let max_input_bytes = u64::try_from(converter.max_input_bytes).unwrap_or(0);
     let timeout = Duration::from_secs(u64::try_from(converter.timeout_seconds).unwrap_or(0).max(1));
-    DocoClient::new(
+    let oauth_creds = converter_oauth_creds(converter, secret);
+    let static_token = if oauth_creds.is_some() {
+        Secret::default()
+    } else {
+        Secret::new(secret.map(|s| s.expose().to_string()).unwrap_or_default())
+    };
+    let mut client = DocoClient::new(
         converter.url.as_deref().unwrap_or_default(),
         converter.auth_header.as_deref().unwrap_or("Authorization"),
-        Secret::new(secret.map(|s| s.expose().to_string()).unwrap_or_default()),
+        static_token,
         max_input_bytes,
         timeout,
-    )
+    )?;
+    if let Some(creds) = oauth_creds {
+        let provider = crate::accounts::oidc::transport::token_provider(&creds).map_err(|e| {
+            ToolError::internal(format!("document service oauth2 setup failed: {e}"))
+        })?;
+        client = client.with_oauth(provider);
+    }
+    Ok(client)
+}
+
+/// Extracts outbound OAuth 2.0 `client_credentials` when configured on a `doco` converter.
+pub(crate) fn converter_oauth_creds(
+    converter: &Converter,
+    secret: Option<&SecretText>,
+) -> Option<crate::accounts::oidc::transport::OAuthClientCredentials> {
+    let token_url =
+        converter.oauth_token_url.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    let client_id =
+        converter.oauth_client_id.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    let client_secret = secret.filter(|s| !s.is_empty())?.clone();
+    Some(crate::accounts::oidc::transport::OAuthClientCredentials {
+        token_url: token_url.to_string(),
+        client_id: client_id.to_string(),
+        client_secret,
+        scope: converter.oauth_scope.clone(),
+        resource: converter.oauth_resource.clone(),
+    })
 }
 
 /// A converter whose secret cannot be read: the eligibility and size checks run

@@ -74,17 +74,17 @@ async fn create_provider(
 ) -> Response {
     run(state, headers, |state, person| async move {
         let a = body_args(&body)?;
-        let secret = SecretText::new(a.str_or("secret", ""));
-        let (name, endpoint) = (a.str("name")?, a.str("endpoint")?);
-        models::create_provider(
-            &state,
-            &person,
-            name,
-            endpoint,
-            a.str_or("auth_scheme", "none"),
-            secret,
-        )
-        .await
+        let input = crate::settings::ProviderInput {
+            name: a.str("name")?,
+            endpoint: a.str("endpoint")?,
+            auth_scheme: a.str_or("auth_scheme", "none"),
+            secret: SecretText::new(a.str_or("secret", "")),
+            oauth_token_url: a.opt_str("oauth_token_url"),
+            oauth_client_id: a.opt_str("oauth_client_id"),
+            oauth_scope: a.opt_str("oauth_scope"),
+            oauth_resource: a.opt_str("oauth_resource"),
+        };
+        models::create_provider_input(&state, &person, input).await
     })
     .await
 }
@@ -103,6 +103,10 @@ async fn update_provider(
             auth_scheme: a.opt_str("auth_scheme"),
             secret: a.opt_str("secret").map(SecretText::new),
             clear_secret: a.bool_or("clear_secret", false),
+            oauth_token_url: a.opt_str("oauth_token_url"),
+            oauth_client_id: a.opt_str("oauth_client_id"),
+            oauth_scope: a.opt_str("oauth_scope"),
+            oauth_resource: a.opt_str("oauth_resource"),
         };
         models::update_provider(&state, &person, &provider_id, update).await
     })

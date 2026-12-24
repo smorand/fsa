@@ -14,13 +14,14 @@ use crate::settings::SecretText;
 use reqwest::Client;
 use serde_json::Value;
 
-/// Where one rerank call goes: the full URL, the model name and the bearer
-/// token, if any.
+/// Where one rerank call goes: the full URL, the model name, an optional
+/// static bearer token, and optional OAuth 2.0 `client_credentials`.
 #[derive(Debug, Clone)]
 pub struct RerankTarget {
     pub url: String,
     pub model: String,
     pub bearer: Option<SecretText>,
+    pub oauth: Option<crate::accounts::oidc::transport::OAuthClientCredentials>,
 }
 
 /// The source of the rerank target, asked once per query call so a registry
@@ -49,12 +50,6 @@ pub async fn rerank(
     let n = top_n;
     let documents: Vec<&str> = results.iter().map(|r| r.chunk.as_str()).collect();
 
-    let mut req = client.post(&target.url).header("Content-Type", "application/json");
-
-    if let Some(key) = &target.bearer {
-        req = req.header("Authorization", format!("Bearer {}", key.expose()));
-    }
-
     let body = serde_json::json!({
         "model": target.model,
         "query": query,
@@ -62,10 +57,50 @@ pub async fn rerank(
         "top_n": n,
     });
 
-    let resp =
+    let resp = if let Some(creds) = &target.oauth {
+        let provider = crate::accounts::oidc::transport::token_provider(creds)
+            .map_err(|e| ToolError::internal(format!("rerank oauth2 setup failed: {e}")))?;
+        let tok = provider
+            .token()
+            .await
+            .map_err(|e| ToolError::internal(format!("rerank oauth2 token failed: {e}")))?;
+        let first = client
+            .post(&target.url)
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", tok.expose()))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                ToolError::internal(format!("rerank request failed: {}", e.without_url()))
+            })?;
+        if first.status().as_u16() == 401 {
+            let fresh = provider
+                .force_refresh(tok.expose())
+                .await
+                .map_err(|e| ToolError::internal(format!("rerank oauth2 refresh failed: {e}")))?;
+            client
+                .post(&target.url)
+                .header("Content-Type", "application/json")
+                .header("Authorization", format!("Bearer {}", fresh.expose()))
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| {
+                    ToolError::internal(format!("rerank request failed: {}", e.without_url()))
+                })?
+        } else {
+            first
+        }
+    } else {
+        let mut req = client.post(&target.url).header("Content-Type", "application/json");
+        if let Some(key) = &target.bearer {
+            req = req.header("Authorization", format!("Bearer {}", key.expose()));
+        }
         req.json(&body).send().await.map_err(|e| {
             ToolError::internal(format!("rerank request failed: {}", e.without_url()))
-        })?;
+        })?
+    };
 
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
@@ -121,6 +156,7 @@ mod tests {
             url: format!("http://127.0.0.1:{port}/v1?token=abc123"),
             model: "m".into(),
             bearer: None,
+            oauth: None,
         };
         let one = SearchResult {
             path: "/a".into(),

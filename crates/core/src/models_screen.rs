@@ -203,14 +203,21 @@ fn number(f: &Fields, name: &str) -> Result<Option<i64>> {
 }
 
 async fn provider_create(app: &AppState, person: &str, f: &Fields) -> Result<Value> {
-    models::create_provider(
+    models::create_provider_input(
         app,
         person,
-        field(f, "name"),
-        field(f, "endpoint"),
-        // Only an absent field defaults to none; the form always sends one.
-        f.get("auth_scheme").map_or_else(|| "none".to_string(), |v| v.trim().to_string()),
-        SecretText::new(f.get("secret").cloned().unwrap_or_default()),
+        crate::settings::ProviderInput {
+            name: field(f, "name"),
+            endpoint: field(f, "endpoint"),
+            auth_scheme: f
+                .get("auth_scheme")
+                .map_or_else(|| "none".to_string(), |v| v.trim().to_string()),
+            secret: SecretText::new(f.get("secret").cloned().unwrap_or_default()),
+            oauth_token_url: given(f, "oauth_token_url"),
+            oauth_client_id: given(f, "oauth_client_id"),
+            oauth_scope: given(f, "oauth_scope"),
+            oauth_resource: given(f, "oauth_resource"),
+        },
     )
     .await
 }
@@ -223,6 +230,10 @@ async fn provider_update(app: &AppState, person: &str, f: &Fields) -> Result<Val
         // Empty keeps the stored secret, so only a typed value is a new one.
         secret: f.get("secret").filter(|v| !v.is_empty()).cloned().map(SecretText::new),
         clear_secret: f.get("clear_secret").is_some_and(|v| !v.is_empty() && v != "false"),
+        oauth_token_url: f.get("oauth_token_url").cloned(),
+        oauth_client_id: f.get("oauth_client_id").cloned(),
+        oauth_scope: f.get("oauth_scope").cloned(),
+        oauth_resource: f.get("oauth_resource").cloned(),
     };
     models::update_provider(app, person, &field(f, "provider_id"), update).await
 }
@@ -380,8 +391,17 @@ fn provider_form(csrf: &str, p: Option<&Value>) -> String {
     } else {
         ""
     };
+    let (oauth_token_url, oauth_client_id, oauth_scope, oauth_resource) = match p {
+        Some(p) => (
+            text(p, "oauth_token_url"),
+            text(p, "oauth_client_id"),
+            text(p, "oauth_scope"),
+            text(p, "oauth_resource"),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new()),
+    };
     format!(
-        "<form method=\"post\" action=\"{action}\" class=\"col\">{csrf}{id_field}{}{}{}{}{clear}\
+        "<form method=\"post\" action=\"{action}\" class=\"col\">{csrf}{id_field}{}{}{}{}{clear}{}{}{}{}\
          <div><button type=\"submit\" class=\"btn primary\">{submit}</button></div></form>",
         labelled(
             "Name",
@@ -396,8 +416,32 @@ fn provider_form(csrf: &str, p: Option<&Value>) -> String {
             &format!("<select class=\"select\" name=\"auth_scheme\">{scheme_opts}</select>")
         ),
         labelled(
-            "Secret (write only, left empty keeps the stored one)",
+            "Secret (static bearer or OAuth2 client_secret; write only, left empty keeps the stored one)",
             "<input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">"
+        ),
+        labelled(
+            "OAuth2 token URL (optional, for client_credentials; requires bearer + secret)",
+            &format!(
+                "<input class=\"input\" name=\"oauth_token_url\" value=\"{oauth_token_url}\" placeholder=\"https://auth.example.com/auth/v1/oidc/token\">"
+            )
+        ),
+        labelled(
+            "OAuth2 client id (optional)",
+            &format!(
+                "<input class=\"input\" name=\"oauth_client_id\" value=\"{oauth_client_id}\" placeholder=\"fsa-embed\">"
+            )
+        ),
+        labelled(
+            "OAuth2 scope (optional)",
+            &format!(
+                "<input class=\"input\" name=\"oauth_scope\" value=\"{oauth_scope}\" placeholder=\"inference:embed\">"
+            )
+        ),
+        labelled(
+            "OAuth2 resource (optional)",
+            &format!(
+                "<input class=\"input\" name=\"oauth_resource\" value=\"{oauth_resource}\" placeholder=\"https://inference.example.com\">"
+            )
         ),
     )
 }

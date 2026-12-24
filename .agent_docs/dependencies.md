@@ -18,3 +18,11 @@
 
 ## tiktoken-rs 0.12.1 (2026-11-22, SPEC-0101 DEC-001)
 - The `cl100k_base` ruler of the chunk sets (`chunking/tokens.rs`): `cl100k_base_singleton()`, `CoreBPE::encode_ordinary` (special token spellings stay plain text), `CoreBPE::decode_bytes` then a lossy UTF-8 read. The ranks are `include_str!` in the crate, so no file or network at runtime; MIT. Adds `fancy-regex`, `bit-set` and `bit-vec` to `Cargo.lock`.
+
+## scm-auth v0.1.1 from git tag (SPEC-0146, 2026-12-24)
+- `Cargo.toml` pulls `scm-auth` from `https://github.com/smorand/scm-auth.git` at tag `v0.1.1` with `default-features = false, features = ["axum"]` (`crates/core/Cargo.toml` dev dependency adds `features = ["testutil"]` for `FakeIdp`).
+- Why: shared platform OAuth 2.1 / OIDC library (internal crate, not published to crates.io); `reqwest` feature is left off because `fsa` uses `reqwest 0.12` and supplies `FsaHttpTransport`.
+- Gate: `deny.toml` `[sources]` allows `https://github.com/smorand/scm-auth.git` alongside `datafusion`; `unknown-git` stays `deny`.
+
+## git2 0.22.0 (BL-0192, 2026-12-24)
+- Upgraded `git2` from `0.21` to `0.22` (`libgit2-sys 0.19.0+2.0.0`) to clear `RUSTSEC-2026-0706` (`DiffBinaryFile::data()`). `builder.branch(b)` and `opts.pathspec(...)` now propagate `Result`.

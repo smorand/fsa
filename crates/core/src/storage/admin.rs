@@ -682,6 +682,63 @@ pub fn schema() -> SchemaSet {
         not_null: false,
         default: "NULL",
     })
+    // SPEC-0146: optional outbound OAuth2 client_credentials on doco converters and model providers.
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "oauth_token_url",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "oauth_client_id",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "oauth_scope",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "converter",
+        column: "oauth_resource",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "provider",
+        column: "oauth_token_url",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "provider",
+        column: "oauth_client_id",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "provider",
+        column: "oauth_scope",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
+    .column_migration(ColumnMigration {
+        table: "provider",
+        column: "oauth_resource",
+        ty: ColumnType::Text,
+        not_null: false,
+        default: "NULL",
+    })
 }
 
 pub struct RelationalAdminStore {

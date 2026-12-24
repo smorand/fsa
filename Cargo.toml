@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fsa", "crates/core", "crates/agent"]
 
 [workspace.package]
-version = "0.56.0"
+version = "0.57.0"
 edition = "2024"
 rust-version = "1.99.1"
 license = "MIT"
@@ -54,6 +54,7 @@ hex = "0.4"
 rust-embed = { version = "8.14", features = ["debug-embed"] }
 
 # ── identity ───────────────────────────────────────────────────────────────────
+scm-auth = { git = "https://github.com/smorand/scm-auth.git", tag = "v0.1.1", default-features = false, features = ["axum"] }
 jsonwebtoken = "9"
 rsa = { version = "0.9", features = ["pem"] }
 rand = "0.8"
@@ -67,7 +68,7 @@ rmcp = { version = "3.5.0", default-features = false, features = ["server", "mac
 # git2 0.21 changed its default features from ["ssh", "https"] to []. Without them
 # libgit2 has no HTTPS and no SSH transport and every remote clone, push, fetch and
 # pull fails at runtime, so the 0.20 defaults are listed explicitly (SPEC-0035/DR-008).
-git2 = { version = "0.21", features = ["https", "ssh"] }
+git2 = { version = "0.22", features = ["https", "ssh"] }
 # Host key validation and, later, remote URL parsing (git::remote). Was already
 # a transitive dependency of several other crates; promoted to direct because
 # the crate reads it by name (DRIFT-003).

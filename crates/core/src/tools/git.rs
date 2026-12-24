@@ -7946,7 +7946,7 @@ fn generate_diff(
     let mut opts = DiffOptions::new();
     opts.context_lines(DIFF_CONTEXT_LINES);
     if let Some(p) = path {
-        opts.pathspec(p.trim_start_matches('/'));
+        opts.pathspec(p.trim_start_matches('/')).map_err(|e| git_err("diff", e))?;
     }
     let diff = repo
         .diff_tree_to_tree(old_tree, new_tree, Some(&mut opts))

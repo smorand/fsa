@@ -82,7 +82,7 @@ fn yaml_importable(section: &str, config: &ServerConfig) -> anyhow::Result<bool>
         }
         "auth" => {
             config.check_auth_keys().map_err(bare)?;
-            if !config.auth.holds_key() {
+            if !config.auth.holds_key() && !config.auth.oidc.enabled {
                 tracing::warn!("the YAML section 'auth' is not imported: it holds no key");
                 return Ok(false);
             }
@@ -140,13 +140,20 @@ pub async fn apply(
                     .map_err(|_| anyhow::anyhow!("the stored setting '{section}' is unreadable"))?;
                 drop_retired_keys(section, &mut full);
                 if let Some(blob) = &row.secret_enc {
-                    let secrets = decrypt_all(key, blob).ok_or_else(|| {
+                    let mut secrets = decrypt_all(key, blob).ok_or_else(|| {
                         anyhow::anyhow!(
                             "the stored setting '{section}' holds a secret that cannot be read: \
                              set FSA_TOKEN_KEY to the key it was stored with"
                         )
                     })?;
+                    super::server_settings::strip_retired_section_keys(
+                        section,
+                        &mut full,
+                        Some(&mut secrets),
+                    );
                     join_secrets(&mut full, &secrets);
+                } else {
+                    super::server_settings::strip_retired_section_keys(section, &mut full, None);
                 }
                 let before = section_json(&config, section);
                 // The names the configuration held before the stored section replaces it:

@@ -311,6 +311,37 @@ pub(crate) async fn build_with_install(
         // downloadable on an MCP only deployment (SPEC-0012 FR-NEW-009b).
         .merge(crate::exports::router(state.clone()));
 
+    // SPEC-0146 FR-3: RFC 9728 Protected Resource Metadata when OIDC is enabled.
+    if state.config.auth.oidc.enabled {
+        let meta = protected_resource_metadata(&state.config);
+        router = router.merge(scm_auth::protected_resource_router(meta.clone()));
+        let shared = Arc::new(meta);
+        let serve_scoped = {
+            let shared = Arc::clone(&shared);
+            move || {
+                let shared = Arc::clone(&shared);
+                async move {
+                    let mut headers = HeaderMap::new();
+                    headers.insert(
+                        header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("public, max-age=300"),
+                    );
+                    (StatusCode::OK, headers, Json((*shared).clone()))
+                }
+            }
+        };
+        let mcp_scoped = format!(
+            "{}{}",
+            scm_auth::PROTECTED_RESOURCE_WELL_KNOWN_PATH,
+            state.config.server.mcp_path
+        );
+        router = router.route(&mcp_scoped, get(serve_scoped.clone()));
+        let default_scoped = format!("{}/mcp", scm_auth::PROTECTED_RESOURCE_WELL_KNOWN_PATH);
+        if mcp_scoped != default_scoped {
+            router = router.route(&default_scoped, get(serve_scoped));
+        }
+    }
+
     // The REST data plane and its OpenAPI surface are opt-out via config, matching
     // the C#: with `api.enabled: false` the server is MCP only and both 404.
     if state.config.api.enabled {
@@ -403,7 +434,7 @@ pub async fn serve_with_install(
             None => eprintln!("key file: none (FSA_TOKEN_KEY is used)"),
         }
     }
-    if !state.config.auth.holds_key() {
+    if !state.config.auth.holds_key() && !state.config.auth.oidc.enabled {
         if install.is_none() {
             anyhow::bail!(NO_AUTH_KEY);
         }
@@ -526,6 +557,31 @@ async fn shutdown_signal() {
         () = terminate => {}
     }
     tracing::info!("shutdown signal received, draining");
+}
+
+/// RFC 9728 Protected Resource Metadata advertised when `auth.oidc.enabled` is true.
+fn protected_resource_metadata(config: &ServerConfig) -> scm_auth::ProtectedResourceMetadata {
+    let base = config.server.public_base_url.trim().trim_end_matches('/');
+    let mcp = config.server.mcp_path.trim();
+    let resource = if !base.is_empty() {
+        format!("{base}{mcp}")
+    } else if !config.auth.oidc.audience.trim().is_empty() {
+        config.auth.oidc.audience.trim().to_string()
+    } else {
+        mcp.to_string()
+    };
+    let issuer = config.auth.oidc.issuer_url.trim().trim_end_matches('/').to_string();
+    let mut scopes: Vec<String> = ["openid", "email", "fsa:read", "fsa:write", "fsa:admin"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for s in &config.auth.oidc.required_scopes {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() && !scopes.iter().any(|x| x == trimmed) {
+            scopes.push(trimmed.to_string());
+        }
+    }
+    scm_auth::ProtectedResourceMetadata::new(resource, vec![issuer]).with_scopes(scopes)
 }
 
 /// Unauthenticated liveness probe. Shape matches the C# `/health` exactly.

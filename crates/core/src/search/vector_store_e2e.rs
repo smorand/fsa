@@ -22,7 +22,7 @@ impl PerProject {
         self.text.lock().unwrap().insert(project.into(), (model.into(), dim));
     }
     fn target(&self, model: &str) -> EmbedTarget {
-        EmbedTarget { url: self.url.clone(), model: model.into(), bearer: None }
+        EmbedTarget { url: self.url.clone(), model: model.into(), bearer: None, oauth: None }
     }
 }
 

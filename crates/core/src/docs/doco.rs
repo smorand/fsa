@@ -165,6 +165,7 @@ pub struct DocoClient {
     base: String,
     auth_header: String,
     token: Secret,
+    oauth: Option<scm_auth::TokenProvider<crate::accounts::oidc::transport::FsaHttpTransport>>,
     max_bytes: u64,
 }
 
@@ -193,8 +194,21 @@ impl DocoClient {
             base: base.trim().trim_end_matches('/').to_string(),
             auth_header: auth_header.trim().to_string(),
             token,
+            oauth: None,
             max_bytes,
         })
+    }
+
+    /// Attaches an OAuth 2.0 `client_credentials` [`scm_auth::TokenProvider`].
+    /// When set, every request carries `Authorization: Bearer <jwt>` and retries
+    /// once on HTTP 401 after `force_refresh` (SPEC-0146 FR-5).
+    #[must_use]
+    pub fn with_oauth(
+        mut self,
+        provider: scm_auth::TokenProvider<crate::accounts::oidc::transport::FsaHttpTransport>,
+    ) -> Self {
+        self.oauth = Some(provider);
+        self
     }
 
     fn url(&self, tail: &str) -> String {
@@ -210,9 +224,12 @@ impl DocoClient {
         }
     }
 
-    /// Sends and reads the whole answer under `cap`; the status and the bytes.
-    async fn send(&self, request: reqwest::RequestBuilder, cap: u64) -> Outcome<(u16, Vec<u8>)> {
-        let mut response = self.with_auth(request).send().await.map_err(|e| {
+    async fn exec_once(
+        &self,
+        request: reqwest::RequestBuilder,
+        cap: u64,
+    ) -> Outcome<(u16, Vec<u8>)> {
+        let mut response = request.send().await.map_err(|e| {
             DocoError::Failed(format!("document service request failed: {}", transport_kind(&e)))
         })?;
         let status = response.status().as_u16();
@@ -225,9 +242,44 @@ impl DocoClient {
         Ok((status, body))
     }
 
-    fn quote(&self, status: u16, body: &[u8]) -> DocoError {
+    /// Sends and reads the whole answer under `cap`; retries once on HTTP 401
+    /// after `force_refresh` when OAuth 2.0 `client_credentials` is active.
+    async fn send_with<F>(
+        &self,
+        mut make_req: F,
+        cap: u64,
+    ) -> Outcome<(u16, Vec<u8>, Option<String>)>
+    where
+        F: FnMut() -> reqwest::RequestBuilder,
+    {
+        if let Some(provider) = &self.oauth {
+            let tok = provider.token().await.map_err(|e| {
+                DocoError::Failed(format!("document service oauth2 token failed: {e}"))
+            })?;
+            let req = make_req().header("Authorization", format!("Bearer {}", tok.expose()));
+            let (status, body) = self.exec_once(req, cap).await?;
+            if status == 401 {
+                let fresh = provider.force_refresh(tok.expose()).await.map_err(|e| {
+                    DocoError::Failed(format!("document service oauth2 refresh failed: {e}"))
+                })?;
+                let retry_req =
+                    make_req().header("Authorization", format!("Bearer {}", fresh.expose()));
+                let (retry_status, retry_body) = self.exec_once(retry_req, cap).await?;
+                return Ok((retry_status, retry_body, Some(fresh.expose().to_string())));
+            }
+            return Ok((status, body, Some(tok.expose().to_string())));
+        }
+        let (status, body) = self.exec_once(self.with_auth(make_req()), cap).await?;
+        Ok((status, body, None))
+    }
+
+    fn quote(&self, status: u16, body: &[u8], bearer: Option<&str>) -> DocoError {
         let text = String::from_utf8_lossy(body);
-        let safe = head_of(&redact(&text, self.token.expose()), BODY_CAP);
+        let mut safe = redact(&text, self.token.expose());
+        if let Some(b) = bearer {
+            safe = redact(&safe, b);
+        }
+        let safe = head_of(&safe, BODY_CAP);
         DocoError::Failed(format!("document service returned HTTP {status}: {safe}"))
     }
 
@@ -239,19 +291,30 @@ impl DocoClient {
         wait: Option<u64>,
     ) -> Outcome<Enqueued> {
         let mime = crate::docs::mime::guess(file_name).unwrap_or("application/octet-stream");
-        let part = reqwest::multipart::Part::bytes(bytes.to_vec())
-            .file_name(file_name.to_string())
+        // Validate content type once before entering the retryable builder closure.
+        reqwest::multipart::Part::bytes(Vec::new())
             .mime_str(mime)
             .map_err(|_| DocoError::Failed("document service: invalid content type".into()))?;
-        let mut form = reqwest::multipart::Form::new();
-        if let Some(w) = wait {
-            form = form.text("wait", w.clamp(1, 60).to_string());
-        }
-        form = form.part("file", part);
-        let (status, body) =
-            self.send(self.http.post(self.url("/jobs")).multipart(form), FRAMING).await?;
+        let url = self.url("/jobs");
+        let (status, body, bearer) = self
+            .send_with(
+                || {
+                    let part = reqwest::multipart::Part::bytes(bytes.to_vec())
+                        .file_name(file_name.to_string())
+                        .mime_str(mime)
+                        .expect("validated mime");
+                    let mut form = reqwest::multipart::Form::new();
+                    if let Some(w) = wait {
+                        form = form.text("wait", w.clamp(1, 60).to_string());
+                    }
+                    form = form.part("file", part);
+                    self.http.post(&url).multipart(form)
+                },
+                FRAMING,
+            )
+            .await?;
         if status != 200 && status != 202 {
-            return Err(self.quote(status, &body));
+            return Err(self.quote(status, &body, bearer.as_deref()));
         }
         let report = serde_json::from_slice::<Value>(&body)
             .ok()
@@ -271,9 +334,11 @@ impl DocoClient {
             query.push(("marker", m.to_string()));
         }
         let cap = self.max_bytes + FRAMING;
-        let (status, body) = self.send(self.http.get(self.url("/jobs")).query(&query), cap).await?;
+        let url = self.url("/jobs");
+        let (status, body, bearer) =
+            self.send_with(|| self.http.get(&url).query(&query), cap).await?;
         if status != 200 {
-            return Err(self.quote(status, &body));
+            return Err(self.quote(status, &body, bearer.as_deref()));
         }
         let malformed =
             || DocoError::Failed("document service answered a malformed job list".into());
@@ -329,8 +394,8 @@ impl DocoClient {
     /// Failed one with the reason "job not found" (FR-2).
     pub async fn status(&self, id: &str) -> Outcome<JobReport> {
         let cap = self.max_bytes + FRAMING;
-        let (status, body) =
-            self.send(self.http.get(self.url(&format!("/jobs/{id}"))), cap).await?;
+        let url = self.url(&format!("/jobs/{id}"));
+        let (status, body, bearer) = self.send_with(|| self.http.get(&url), cap).await?;
         if status == 404 {
             return Ok(JobReport {
                 id: id.to_string(),
@@ -340,7 +405,7 @@ impl DocoClient {
             });
         }
         if status != 200 {
-            return Err(self.quote(status, &body));
+            return Err(self.quote(status, &body, bearer.as_deref()));
         }
         serde_json::from_slice::<Value>(&body)
             .ok()
@@ -353,13 +418,13 @@ impl DocoClient {
     /// calls it once per job.
     pub async fn result(&self, id: &str) -> Outcome<Conversion> {
         let cap = self.max_bytes.saturating_add(FRAMING);
-        let (status, body) =
-            self.send(self.http.get(self.url(&format!("/jobs/{id}/result"))), cap).await?;
+        let url = self.url(&format!("/jobs/{id}/result"));
+        let (status, body, bearer) = self.send_with(|| self.http.get(&url), cap).await?;
         match status {
             200 => {}
             404 => return Err(DocoError::NotFound),
             410 => return Err(DocoError::Gone),
-            s => return Err(self.quote(s, &body)),
+            s => return Err(self.quote(s, &body, bearer.as_deref())),
         }
         let malformed = || DocoError::Failed("document service answered a malformed result".into());
         let v: Value = serde_json::from_slice(&body).map_err(|_| malformed())?;
@@ -394,12 +459,12 @@ impl DocoClient {
     async fn file(&self, id: &str, path: &str, cap: u64) -> Outcome<Vec<u8>> {
         let encoded: Vec<String> = path.split('/').map(encode_segment).collect();
         let url = self.url(&format!("/jobs/{id}/files/{}", encoded.join("/")));
-        let (status, body) = self.send(self.http.get(url), cap).await?;
+        let (status, body, bearer) = self.send_with(|| self.http.get(&url), cap).await?;
         match status {
             200 => Ok(body),
             404 => Err(DocoError::NotFound),
             410 => Err(DocoError::Gone),
-            s => Err(self.quote(s, &body)),
+            s => Err(self.quote(s, &body, bearer.as_deref())),
         }
     }
 }

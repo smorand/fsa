@@ -9,7 +9,8 @@ use crate::storage::rel::{Query, RelationalTx, RowValues, SqlValue};
 
 const CONVERTER_COLS: &str = "name_key, converter_id, name, form, command, url, auth_header, \
      secret_enc, file_field, response_field, extensions, max_input_bytes, timeout_seconds, \
-     created_at, updated_at, mode, poll_interval_seconds, max_poll_errors";
+     created_at, updated_at, mode, poll_interval_seconds, max_poll_errors, \
+     oauth_token_url, oauth_client_id, oauth_scope, oauth_resource";
 
 /// A converter as stored: the answer plus its encrypted secret.
 #[derive(Clone)]
@@ -52,6 +53,10 @@ impl SettingsStore {
                 mode: r.opt_text(15)?,
                 poll_interval_seconds: r.opt_i64(16)?,
                 max_poll_errors: r.opt_i64(17)?,
+                oauth_token_url: r.opt_text(18)?,
+                oauth_client_id: r.opt_text(19)?,
+                oauth_scope: r.opt_text(20)?,
+                oauth_resource: r.opt_text(21)?,
             },
             secret_enc,
         })
@@ -87,7 +92,8 @@ impl SettingsStore {
                 "UPDATE converter SET name_key=?1, name=?2, command=?3, url=?4, auth_header=?5, \
                  secret_enc=?6, file_field=?7, response_field=?8, extensions=?9, \
                  max_input_bytes=?10, timeout_seconds=?11, updated_at=?12, mode=?13, \
-                 poll_interval_seconds=?14, max_poll_errors=?15 WHERE converter_id=?16",
+                 poll_interval_seconds=?14, max_poll_errors=?15, oauth_token_url=?16, \
+                 oauth_client_id=?17, oauth_scope=?18, oauth_resource=?19 WHERE converter_id=?20",
             )
             .bind(name_key(&c.name))
             .bind(&c.name)
@@ -104,6 +110,10 @@ impl SettingsStore {
             .bind(c.mode.clone())
             .bind(c.poll_interval_seconds)
             .bind(c.max_poll_errors)
+            .bind(c.oauth_token_url.clone())
+            .bind(c.oauth_client_id.clone())
+            .bind(c.oauth_scope.clone())
+            .bind(c.oauth_resource.clone())
             .bind(&c.converter_id),
         )
         .await?;
@@ -118,7 +128,7 @@ impl SettingsStore {
         tx.execute(
             &Query::new(format!(
                 "INSERT INTO converter ({CONVERTER_COLS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)"
             ))
             .bind(name_key(&c.name))
             .bind(&c.converter_id)
@@ -137,7 +147,11 @@ impl SettingsStore {
             .bind(&c.updated_at)
             .bind(c.mode.clone())
             .bind(c.poll_interval_seconds)
-            .bind(c.max_poll_errors),
+            .bind(c.max_poll_errors)
+            .bind(c.oauth_token_url.clone())
+            .bind(c.oauth_client_id.clone())
+            .bind(c.oauth_scope.clone())
+            .bind(c.oauth_resource.clone()),
         )
         .await?;
         Ok(())

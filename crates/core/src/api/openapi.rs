@@ -739,7 +739,7 @@ const OPERATIONS: &[Op] = &[
         params: NO_PARAMS,
         body: "",
     },
-    // SPEC-0145: a mobile app mints its token after a Google sign in.
+    // SPEC-0145 / SPEC-0146: a mobile app mints its token after an OIDC sign in.
     Op {
         method: "POST",
         sub: "access-tokens",

@@ -191,6 +191,10 @@ fn input(f: &Fields) -> ConverterInput {
         mode: text_input(f, "mode"),
         poll_interval_seconds: number_input(f, "poll_interval_seconds"),
         max_poll_errors: number_input(f, "max_poll_errors"),
+        oauth_token_url: f.get("oauth_token_url").map(|v| json!(v.trim())),
+        oauth_client_id: f.get("oauth_client_id").map(|v| json!(v.trim())),
+        oauth_scope: f.get("oauth_scope").map(|v| json!(v.trim())),
+        oauth_resource: f.get("oauth_resource").map(|v| json!(v.trim())),
         converter_id: None,
         clear_secret: f
             .get("clear_secret")
@@ -579,8 +583,9 @@ fn http_fields(
     )
 }
 
-/// The doco fields: the address and secret of an http service, the mode and the
-/// polling of the job service (SPEC-0127 FR-1).
+/// The doco fields: the address and secret of an http service, the mode,
+/// polling, and optional OAuth 2.0 `client_credentials` (SPEC-0127, SPEC-0146).
+#[allow(clippy::too_many_arguments)]
 fn doco_fields(
     name: &str,
     url: &str,
@@ -588,6 +593,10 @@ fn doco_fields(
     mode: &str,
     poll: &str,
     errors: &str,
+    oauth_token_url: &str,
+    oauth_client_id: &str,
+    oauth_scope: &str,
+    oauth_resource: &str,
     create: bool,
 ) -> String {
     let sel = |m: &str| if mode == m { " selected" } else { "" };
@@ -597,7 +606,7 @@ fn doco_fields(
         "<label class=\"check\"><input type=\"checkbox\" name=\"clear_secret\"> Clear the stored secret</label>".to_string()
     };
     format!(
-        "{}{}{}{}{}{}{}",
+        "{}{}{}{}{}{}{}{}{}{}{}",
         lab(
             "Name",
             "How the converter is called in lists.",
@@ -616,15 +625,15 @@ fn doco_fields(
         ),
         lab(
             "Authentication header",
-            "Header that carries the token, usually Authorization. Leave the token empty when doco asks for none.",
+            "Header that carries the static token, usually Authorization. Ignored when OAuth2 client_credentials is set.",
             &format!(
                 "<input class=\"input\" name=\"auth_header\" value=\"{}\" placeholder=\"Authorization\">",
                 escape_html(header)
             ),
         ),
         lab(
-            "Token",
-            "Stored encrypted and never shown again. Leave empty to keep the stored one.",
+            "Token / OAuth2 client secret",
+            "Static header value or OAuth2 client_secret, stored encrypted and never shown again. Leave empty to keep the stored one.",
             "<input class=\"input\" name=\"secret\" type=\"password\" autocomplete=\"new-password\">",
         ) + &clear,
         lab(
@@ -653,6 +662,38 @@ fn doco_fields(
                 escape_html(errors)
             ),
         ),
+        lab(
+            "OAuth2 token URL (optional)",
+            "OAuth2 token endpoint for client_credentials. Requires OAuth2 client id and secret.",
+            &format!(
+                "<input class=\"input\" name=\"oauth_token_url\" value=\"{}\" placeholder=\"https://auth.example.com/auth/v1/oidc/token\">",
+                escape_html(oauth_token_url)
+            ),
+        ),
+        lab(
+            "OAuth2 client id (optional)",
+            "OAuth2 client identifier sent to the token endpoint.",
+            &format!(
+                "<input class=\"input\" name=\"oauth_client_id\" value=\"{}\" placeholder=\"fsa-doco\">",
+                escape_html(oauth_client_id)
+            ),
+        ),
+        lab(
+            "OAuth2 scope (optional)",
+            "Optional space separated scopes requested for doco tokens.",
+            &format!(
+                "<input class=\"input\" name=\"oauth_scope\" value=\"{}\" placeholder=\"doco:convert\">",
+                escape_html(oauth_scope)
+            ),
+        ),
+        lab(
+            "OAuth2 resource (optional)",
+            "Optional RFC 8707 resource / audience indicator for doco tokens.",
+            &format!(
+                "<input class=\"input\" name=\"oauth_resource\" value=\"{}\" placeholder=\"https://doco.example.com\">",
+                escape_html(oauth_resource)
+            ),
+        ),
     )
 }
 
@@ -677,7 +718,7 @@ fn new_form(csrf: &str) -> String {
         common_fields("", "", ""),
         http_fields("", "", "", "", "", false),
         common_fields("", "", ""),
-        doco_fields("", "", "", "async", "", "", true),
+        doco_fields("", "", "", "async", "", "", "", "", "", "", true),
         common_fields("", "", ""),
     )
 }
@@ -694,6 +735,10 @@ fn edit_form(csrf: &str, c: &Value) -> String {
             c["mode"].as_str().unwrap_or("async"),
             &c["poll_interval_seconds"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
             &c["max_poll_errors"].as_i64().map(|n| n.to_string()).unwrap_or_default(),
+            c["oauth_token_url"].as_str().unwrap_or_default(),
+            c["oauth_client_id"].as_str().unwrap_or_default(),
+            c["oauth_scope"].as_str().unwrap_or_default(),
+            c["oauth_resource"].as_str().unwrap_or_default(),
             false,
         )
     } else if http {

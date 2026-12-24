@@ -4202,6 +4202,7 @@ impl McpServer {
             auth_scheme: a.auth_scheme,
             secret: a.secret.map(crate::settings::SecretText::new),
             clear_secret: a.clear_secret,
+            ..Default::default()
         };
         let out = crate::tools::models::update_provider(
             &self.state,
@@ -4293,6 +4294,7 @@ impl McpServer {
             max_poll_errors: a.max_poll_errors,
             clear_secret: a.clear_secret,
             converter_id: None,
+            ..Default::default()
         };
         let out = crate::tools::converters::update_converter(
             &self.state,

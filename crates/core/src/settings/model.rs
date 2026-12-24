@@ -18,6 +18,15 @@ pub struct Provider {
     pub endpoint: String,
     pub auth_scheme: String,
     pub has_secret: bool,
+    /// Optional outbound OAuth 2.0 `client_credentials` (SPEC-0146); omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_token_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_resource: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -90,9 +99,14 @@ pub struct ProviderInput {
     pub endpoint: String,
     pub auth_scheme: String,
     pub secret: SecretText,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_scope: Option<String>,
+    pub oauth_resource: Option<String>,
 }
 
-/// `admin.update_provider`'s input: `None` keeps the current value.
+/// `admin.update_provider`'s input: `None` keeps the current value; `Some("")`
+/// on an `oauth_*` field clears it.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderUpdate {
     pub name: Option<String>,
@@ -100,6 +114,10 @@ pub struct ProviderUpdate {
     pub auth_scheme: Option<String>,
     pub secret: Option<SecretText>,
     pub clear_secret: bool,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_scope: Option<String>,
+    pub oauth_resource: Option<String>,
 }
 
 /// One page of a listing, with the marker of the next one when more follow.

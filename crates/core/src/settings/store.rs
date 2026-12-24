@@ -7,8 +7,8 @@ use crate::errors::{Result, ToolError};
 use crate::storage::rel::{Query, RelationalDb, RelationalTx, RowValues, SqlValue};
 use std::sync::Arc;
 
-const PROVIDER_COLS: &str =
-    "name_key, provider_id, name, endpoint, auth_scheme, secret_enc, created_at, updated_at";
+const PROVIDER_COLS: &str = "name_key, provider_id, name, endpoint, auth_scheme, secret_enc, \
+     created_at, updated_at, oauth_token_url, oauth_client_id, oauth_scope, oauth_resource";
 const MODEL_COLS: &str = "model_id, provider_id, name, kind, dimension, max_input_tokens, \
      created_at, updated_at";
 const CHANGE_COLS: &str =
@@ -75,6 +75,10 @@ impl SettingsStore {
                 has_secret: secret_enc.is_some(),
                 created_at: r.text(6)?,
                 updated_at: r.text(7)?,
+                oauth_token_url: r.opt_text(8)?,
+                oauth_client_id: r.opt_text(9)?,
+                oauth_scope: r.opt_text(10)?,
+                oauth_resource: r.opt_text(11)?,
             },
             secret_enc,
         })
@@ -312,7 +316,8 @@ impl SettingsStore {
         let p = &row.provider;
         tx.execute(
             &Query::new(format!(
-                "INSERT INTO provider ({PROVIDER_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+                "INSERT INTO provider ({PROVIDER_COLS}) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ))
             .bind(name_key(&p.name))
             .bind(&p.provider_id)
@@ -321,7 +326,11 @@ impl SettingsStore {
             .bind(&p.auth_scheme)
             .bind(row.secret_enc.clone())
             .bind(&p.created_at)
-            .bind(&p.updated_at),
+            .bind(&p.updated_at)
+            .bind(p.oauth_token_url.clone())
+            .bind(p.oauth_client_id.clone())
+            .bind(p.oauth_scope.clone())
+            .bind(p.oauth_resource.clone()),
         )
         .await?;
         Ok(())
@@ -337,7 +346,8 @@ impl SettingsStore {
         tx.execute(
             &Query::new(
                 "UPDATE provider SET name_key=?1, name=?2, endpoint=?3, auth_scheme=?4, \
-                 secret_enc=?5, updated_at=?6 WHERE provider_id=?7",
+                 secret_enc=?5, updated_at=?6, oauth_token_url=?7, oauth_client_id=?8, \
+                 oauth_scope=?9, oauth_resource=?10 WHERE provider_id=?11",
             )
             .bind(name_key(&p.name))
             .bind(&p.name)
@@ -345,6 +355,10 @@ impl SettingsStore {
             .bind(&p.auth_scheme)
             .bind(row.secret_enc.clone())
             .bind(&p.updated_at)
+            .bind(p.oauth_token_url.clone())
+            .bind(p.oauth_client_id.clone())
+            .bind(p.oauth_scope.clone())
+            .bind(p.oauth_resource.clone())
             .bind(&p.provider_id),
         )
         .await?;

@@ -169,6 +169,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 max_poll_errors: v("max_poll_errors"),
                 clear_secret: v("clear_secret"),
                 converter_id: None,
+                ..Default::default()
             };
             update_converter(&ctx.state, &ctx.person, &a.str("converter_id")?, input).await
         }),

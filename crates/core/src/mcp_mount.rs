@@ -13,6 +13,8 @@
 /// variable part, a `{*name}` segment takes the rest of the path.
 pub(crate) const ROUTES: &[&str] = &[
     "/health",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
     "/exports/{token}",
     "/git/{mount_id}/git-receive-pack",
     "/git/{mount_id}/git-upload-pack",

@@ -53,13 +53,32 @@ fn join_url(base: &str, suffix: &str) -> String {
     if trimmed.ends_with(suffix) { trimmed.to_string() } else { format!("{trimmed}{suffix}") }
 }
 
+async fn resolve_probe_bearer(
+    static_bearer: Option<&str>,
+    oauth: Option<&crate::accounts::oidc::transport::OAuthClientCredentials>,
+) -> Result<Option<String>> {
+    if let Some(creds) = oauth {
+        let provider = crate::accounts::oidc::transport::token_provider(creds)
+            .map_err(|e| ToolError::internal(format!("oauth2 setup failed: {e}")))?;
+        let tok = provider
+            .token()
+            .await
+            .map_err(|e| ToolError::internal(format!("oauth2 token acquisition failed: {e}")))?;
+        return Ok(Some(tok.expose().to_string()));
+    }
+    Ok(static_bearer.filter(|s| !s.is_empty()).map(String::from))
+}
+
 /// The width of the vectors `model` returns, measured with one real request. The dimension of a model
 /// is a fact of the model, so registering it never asks the administrator to declare one.
 pub(crate) async fn measure_embedding_dimension(
     url: &str,
     model: &str,
     bearer: Option<&str>,
+    oauth: Option<&crate::accounts::oidc::transport::OAuthClientCredentials>,
 ) -> Result<i64> {
+    let resolved = resolve_probe_bearer(bearer, oauth).await?;
+    let bearer = resolved.as_deref();
     let client = http_client()?;
     let full_url = join_url(url, "/embeddings");
     let mut req = client.post(&full_url).json(&json!({"model": model, "input": ["ping"]}));
@@ -307,7 +326,17 @@ pub async fn probe_model(state: &AppState, person: &str, model_id: &str) -> Resu
         Some(blob) => secrets::decrypt(store.key(), blob),
         None => None,
     };
-    let bearer = secret.as_ref().map(|s| s.expose());
+    let oauth = super::registry::provider_oauth_creds(&provider.provider, secret.as_ref());
+    let resolved_bearer = match resolve_probe_bearer(
+        if oauth.is_some() { None } else { secret.as_ref().map(|s| s.expose()) },
+        oauth.as_ref(),
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(e) => return Ok(ProbeResult::fail(e.message)),
+    };
+    let bearer = resolved_bearer.as_deref();
     let endpoint = &provider.provider.endpoint;
     let dim = model.dimension.and_then(|d| u32::try_from(d).ok());
     let out = match model.kind.as_str() {
@@ -353,7 +382,22 @@ pub async fn probe_converter(
             Some(blob) => secrets::decrypt(store.key(), blob),
             None => None,
         };
-        let auth_hdr = row.converter.auth_header.as_deref().unwrap_or("Authorization");
+        let oauth = if row.converter.form == crate::settings::converter::FORM_DOCO {
+            crate::docs::resolve::converter_oauth_creds(&row.converter, secret.as_ref())
+        } else {
+            None
+        };
+        let (auth_hdr, resolved_secret) = if let Some(creds) = oauth.as_ref() {
+            match resolve_probe_bearer(None, Some(creds)).await {
+                Ok(tok) => ("Authorization", tok),
+                Err(e) => return Ok(ProbeResult::fail(e.message)),
+            }
+        } else {
+            (
+                row.converter.auth_header.as_deref().unwrap_or("Authorization"),
+                secret.as_ref().map(|s| s.expose().to_string()),
+            )
+        };
         let base = row.converter.url.as_deref().unwrap_or("");
         // A doco service answers on its job list, not on its base address.
         let target = if row.converter.form == crate::settings::converter::FORM_DOCO {
@@ -365,7 +409,7 @@ pub async fn probe_converter(
             &format!("Converter '{}'", row.converter.name),
             &target,
             Some(auth_hdr),
-            secret.as_ref().map(|s| s.expose()),
+            resolved_secret.as_deref(),
         )
         .await
     };
@@ -420,17 +464,26 @@ pub async fn probe_setting(state: &AppState, person: &str, section: &str) -> Res
                 && (t.url.starts_with("http://") || t.url.starts_with("https://"))
             {
                 let ep_url = t.url.trim_end_matches("/embeddings");
-                let r = probe_embedding_url(
-                    ep_url,
-                    &t.model,
+                let resolved = match resolve_probe_bearer(
                     t.bearer.as_ref().map(|s| s.expose()),
-                    None,
+                    t.oauth.as_ref(),
                 )
-                .await;
-                if !r.ok {
-                    all_ok = false;
+                .await
+                {
+                    Ok(b) => b,
+                    Err(e) => {
+                        all_ok = false;
+                        notes.push(e.message);
+                        None
+                    }
+                };
+                if all_ok {
+                    let r = probe_embedding_url(ep_url, &t.model, resolved.as_deref(), None).await;
+                    if !r.ok {
+                        all_ok = false;
+                    }
+                    notes.push(r.message);
                 }
-                notes.push(r.message);
             } else {
                 let ep = v.pointer("/embedding/endpoint").and_then(Value::as_str).unwrap_or("");
                 let model = v.pointer("/embedding/model").and_then(Value::as_str).unwrap_or("");

@@ -6,10 +6,10 @@
 //! it. [`engine::Accounts`] is the one implementation the pages and the tools call.
 
 pub mod engine;
-pub(crate) mod google;
 pub mod layer;
 pub mod lock;
 pub mod mfa;
+pub(crate) mod oidc;
 pub mod pages;
 mod pages_mfa;
 mod pages_pat;
@@ -40,8 +40,8 @@ pub struct LocalAuth {
     pub(crate) refresh_gate: tokio::sync::Mutex<()>,
     /// Random per process: keys the sign out token.
     secret: std::sync::OnceLock<[u8; 32]>,
-    /// SPEC-0135: pending Google sign ins, the Google key cache and its HTTP client.
-    google: google::GoogleAuth,
+    /// SPEC-0146: pending OIDC SSO sign ins, lazy discovery cache and JWT verifier.
+    oidc: oidc::OidcAuth,
 }
 
 impl LocalAuth {
@@ -55,8 +55,8 @@ impl LocalAuth {
         self.offset.fetch_add(seconds, Ordering::SeqCst);
     }
 
-    pub(crate) fn google(&self) -> &google::GoogleAuth {
-        &self.google
+    pub(crate) fn oidc(&self) -> &oidc::OidcAuth {
+        &self.oidc
     }
 
     pub fn require_mfa(&self) -> bool {
@@ -177,8 +177,6 @@ mod engine_pg_e2e;
 #[cfg(test)]
 mod git_key_e2e;
 #[cfg(test)]
-mod google_e2e;
-#[cfg(test)]
 mod mfa_e2e;
 #[cfg(test)]
 mod mfa_login_e2e;
@@ -188,6 +186,8 @@ mod mfa_pages_e2e;
 mod mfa_require_e2e;
 #[cfg(test)]
 mod mfa_unit_e2e;
+#[cfg(test)]
+mod oidc_e2e;
 #[cfg(test)]
 mod pages_e2e;
 #[cfg(test)]

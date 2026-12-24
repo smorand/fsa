@@ -18,13 +18,14 @@ use crate::settings::SecretText;
 use reqwest::Client;
 use serde_json::Value;
 
-/// Where one embedding call goes: the full URL, the model name and the bearer
-/// token, if any.
+/// Where one embedding call goes: the full URL, the model name, an optional
+/// static bearer token, and optional OAuth 2.0 `client_credentials`.
 #[derive(Debug, Clone)]
 pub struct EmbedTarget {
     pub url: String,
     pub model: String,
     pub bearer: Option<SecretText>,
+    pub oauth: Option<crate::accounts::oidc::transport::OAuthClientCredentials>,
 }
 
 /// Where one project embeds and at which width (SPEC-0108 FR-NEW-001).
@@ -70,7 +71,12 @@ impl StaticTargets {
         }
         let bearer =
             if name.is_empty() { None } else { std::env::var(name).ok().map(SecretText::new) };
-        Ok(EmbedTarget { url: config.endpoint.clone(), model: config.model.clone(), bearer })
+        Ok(EmbedTarget {
+            url: config.endpoint.clone(),
+            model: config.model.clone(),
+            bearer,
+            oauth: None,
+        })
     }
 }
 
@@ -116,20 +122,54 @@ pub(crate) fn request_input(input: &str) -> Value {
 }
 
 pub async fn embed(client: &Client, target: &EmbedTarget, text: &str) -> Result<Vec<f32>> {
-    let mut req = client.post(&target.url).header("Content-Type", "application/json");
-
-    if let Some(key) = &target.bearer {
-        req = req.header("Authorization", format!("Bearer {}", key.expose()));
-    }
-
     let body = serde_json::json!({
         "model": target.model,
         "input": request_input(text),
     });
 
-    let resp = req.json(&body).send().await.map_err(|e| {
-        ToolError::internal(format!("embedding request failed: {}", e.without_url()))
-    })?;
+    let resp = if let Some(creds) = &target.oauth {
+        let provider = crate::accounts::oidc::transport::token_provider(creds)
+            .map_err(|e| ToolError::internal(format!("embedding oauth2 setup failed: {e}")))?;
+        let tok = provider
+            .token()
+            .await
+            .map_err(|e| ToolError::internal(format!("embedding oauth2 token failed: {e}")))?;
+        let first = client
+            .post(&target.url)
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", tok.expose()))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                ToolError::internal(format!("embedding request failed: {}", e.without_url()))
+            })?;
+        if first.status().as_u16() == 401 {
+            let fresh = provider.force_refresh(tok.expose()).await.map_err(|e| {
+                ToolError::internal(format!("embedding oauth2 refresh failed: {e}"))
+            })?;
+            client
+                .post(&target.url)
+                .header("Content-Type", "application/json")
+                .header("Authorization", format!("Bearer {}", fresh.expose()))
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| {
+                    ToolError::internal(format!("embedding request failed: {}", e.without_url()))
+                })?
+        } else {
+            first
+        }
+    } else {
+        let mut req = client.post(&target.url).header("Content-Type", "application/json");
+        if let Some(key) = &target.bearer {
+            req = req.header("Authorization", format!("Bearer {}", key.expose()));
+        }
+        req.json(&body).send().await.map_err(|e| {
+            ToolError::internal(format!("embedding request failed: {}", e.without_url()))
+        })?
+    };
 
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
@@ -229,7 +269,7 @@ mod tests {
             eprintln!("skipped: FSA_TEST_EMBED_URL, _MODEL and _KEY are not set");
             return;
         };
-        let target = EmbedTarget { url, model, bearer: Some(SecretText::new(key)) };
+        let target = EmbedTarget { url, model, bearer: Some(SecretText::new(key)), oauth: None };
         let client = Client::new();
         // A 2x2 red PNG.
         let red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGO4IycHRAwQCgAhpgRhTxp8CQAAAABJRU5ErkJggg==";
@@ -273,6 +313,7 @@ mod tests {
             url: format!("http://127.0.0.1:{port}/v1?token=abc123"),
             model: "m".into(),
             bearer: None,
+            oauth: None,
         };
         let err = embed(&Client::new(), &target, "x").await.unwrap_err();
         assert!(!err.to_string().contains("abc123"), "{err}");

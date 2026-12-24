@@ -54,6 +54,7 @@ sha1 = { workspace = true }
 hex = { workspace = true }
 rust-embed = { workspace = true }
 
+scm-auth = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }
 rand = { workspace = true }
@@ -124,6 +125,7 @@ sqlite-vec = { workspace = true, optional = true }
 zerocopy = { workspace = true, optional = true }
 
 [dev-dependencies]
+scm-auth = { git = "https://github.com/smorand/scm-auth.git", tag = "v0.1.1", features = ["testutil"] }
 tempfile = { workspace = true }
 # Test only: `tokio::time::pause` for the SPEC-0100 settle delay tests, which
 # step a virtual clock instead of sleeping. A feature of a crate already here.

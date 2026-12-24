@@ -41,6 +41,15 @@ pub struct Converter {
     pub poll_interval_seconds: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_poll_errors: Option<i64>,
+    /// Doco form only (SPEC-0146): optional outbound OAuth 2.0 `client_credentials`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_token_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_resource: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -65,6 +74,11 @@ pub struct ConverterInput {
     pub mode: Option<Value>,
     pub poll_interval_seconds: Option<Value>,
     pub max_poll_errors: Option<Value>,
+    /// Doco form only (SPEC-0146): optional outbound OAuth 2.0 `client_credentials`.
+    pub oauth_token_url: Option<Value>,
+    pub oauth_client_id: Option<Value>,
+    pub oauth_scope: Option<Value>,
+    pub oauth_resource: Option<Value>,
     /// Update only: the `converter_id` of a body, which must equal the target.
     pub converter_id: Option<Value>,
     /// Update only: true removes the secret.

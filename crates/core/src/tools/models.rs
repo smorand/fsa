@@ -91,6 +91,7 @@ pub(crate) fn register(reg: &mut ToolRegistry) {
                 auth_scheme: a.opt_str("auth_scheme"),
                 secret: a.opt_str("secret").map(SecretText::new),
                 clear_secret: a.bool_or("clear_secret", false),
+                ..Default::default()
             };
             update_provider(&ctx.state, &ctx.person, &a.str("provider_id")?, update).await
         }),
@@ -256,8 +257,20 @@ pub(crate) async fn create_provider(
     auth_scheme: String,
     secret: SecretText,
 ) -> Result<Value> {
+    create_provider_input(
+        state,
+        person,
+        ProviderInput { name, endpoint, auth_scheme, secret, ..Default::default() },
+    )
+    .await
+}
+
+pub(crate) async fn create_provider_input(
+    state: &AppState,
+    person: &str,
+    input: ProviderInput,
+) -> Result<Value> {
     let reg = registry(state, person)?;
-    let input = ProviderInput { name, endpoint, auth_scheme, secret };
     Ok(to_json(&reg.create_provider(person, input).await?))
 }
 

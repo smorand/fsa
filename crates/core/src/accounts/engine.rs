@@ -56,8 +56,8 @@ pub struct SessionUser {
     pub user_id: String,
     pub must_change: bool,
     pub session_hash: String,
-    /// SPEC-0135: the session was opened by Google, which already authenticated the person.
-    pub via_google: bool,
+    /// SPEC-0146: the session was opened by OIDC SSO (or legacy Google), which already authenticated the person.
+    pub via_sso: bool,
 }
 
 pub struct ChangeRequest<'a> {
@@ -153,8 +153,10 @@ pub struct Accounts {
     pub(crate) setup_allowed: bool,
 }
 
-/// The `local_session.via` value of a session opened by Google (SPEC-0135).
-pub(crate) const GOOGLE_VIA: &str = "google";
+/// The `local_session.via` value of a session opened by OIDC SSO (SPEC-0146).
+pub(crate) const OIDC_VIA: &str = "oidc";
+/// Legacy `local_session.via` value kept readable for existing sessions during upgrade.
+const LEGACY_GOOGLE_VIA: &str = "google";
 const SETUP_KEY: &str = "s:setup";
 /// A session is touched in the store at most once a minute (the idle limit is hours).
 const TOUCH_AFTER: i64 = 60;
@@ -647,7 +649,7 @@ impl Accounts {
             user_id: user.user_id,
             must_change: user.must_change,
             session_hash: hash,
-            via_google: via.as_deref() == Some(GOOGLE_VIA),
+            via_sso: matches!(via.as_deref(), Some(OIDC_VIA | LEGACY_GOOGLE_VIA)),
         }))
     }
 
@@ -670,8 +672,8 @@ impl Accounts {
         if let Some(n) = self.reserve(&keys).await? {
             return Ok(ChangeOutcome::Locked(n));
         }
-        // A Google only account has no current password to give: its Google session is the proof.
-        let no_password = user.password_hash.is_empty() && req.user.via_google;
+        // An SSO only account has no current password to give: its SSO session is the proof.
+        let no_password = user.password_hash.is_empty() && req.user.via_sso;
         if !no_password && !self.check_password(req.current, Some(&user.password_hash)).await {
             return Ok(ChangeOutcome::WrongCurrent);
         }

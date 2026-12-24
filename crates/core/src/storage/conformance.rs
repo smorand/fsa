@@ -1354,6 +1354,7 @@ async fn settings_registry_round_trip(engine: &Engine, tag: &str) -> Result<()> 
         endpoint: "https://api.example.com/v1".into(),
         auth_scheme: "bearer".into(),
         secret: SecretText::new("sk-conformance"),
+        ..Default::default()
     };
     let p = reg.create_provider("Alice@Test.COM", input.clone()).await?;
     assert!(p.has_secret, "{who}: the secret is stored");

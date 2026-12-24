@@ -236,8 +236,8 @@ pub struct AuthConfig {
     /// SPEC-0123: any signed in person can create a project and become its owner.
     #[serde(default = "default_true")]
     pub allow_project_creation: bool,
-    /// SPEC-0135: sign in with a Google account.
-    pub google: GoogleConfig,
+    /// SPEC-0146: generic OAuth 2.1 / OIDC authentication (browser SSO and Bearer JWT).
+    pub oidc: OidcConfig,
 }
 
 impl Default for AuthConfig {
@@ -247,36 +247,47 @@ impl Default for AuthConfig {
             admins: Vec::new(),
             require_mfa: false,
             allow_project_creation: true,
-            google: GoogleConfig::default(),
+            oidc: OidcConfig::default(),
         }
     }
 }
 
-/// SPEC-0135: Google OAuth2 sign in. The client secret is a write only secret of the
-/// settings store, so `Debug` shows only whether it is set.
+/// SPEC-0146: generic OAuth 2.1 / OpenID Connect configuration (Rauthy ready).
+/// The client secret is a write only secret of the settings store, so `Debug`
+/// shows only whether it is set.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GoogleConfig {
+pub struct OidcConfig {
     pub enabled: bool,
+    pub issuer_url: String,
+    pub audience: String,
     pub client_id: String,
     pub client_secret: Secret,
-    /// Email domains whose accounts may sign in (caseless).
+    /// Scopes required on every inbound OIDC Bearer access token.
+    pub required_scopes: Vec<String>,
+    /// Claim providing the user identity: `"email"` (default), `"preferred_username"`, or `"sub"`.
+    pub username_claim: String,
+    /// Email domains whose accounts may sign in (caseless). Empty permits any email from the trusted issuer.
     pub allowed_domains: Vec<String>,
     /// Emails accepted whatever their domain (caseless).
     pub allowed_emails: Vec<String>,
-    /// SPEC-0145: more OAuth client ids (an Android app) accepted as the audience of a Google ID token used as API bearer only.
-    pub extra_client_ids: Vec<String>,
+    /// Extra audiences accepted for API bearer tokens (for example a mobile client), never for browser sign in.
+    pub extra_audiences: Vec<String>,
 }
 
-impl Default for GoogleConfig {
+impl Default for OidcConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            issuer_url: String::new(),
+            audience: String::new(),
             client_id: String::new(),
             client_secret: Secret::default(),
-            allowed_domains: vec!["gmail.com".to_string()],
+            required_scopes: Vec::new(),
+            username_claim: "email".to_string(),
+            allowed_domains: Vec::new(),
             allowed_emails: Vec::new(),
-            extra_client_ids: Vec::new(),
+            extra_audiences: Vec::new(),
         }
     }
 }
@@ -289,33 +300,57 @@ impl AuthConfig {
     }
 }
 
-/// SPEC-0135 FR-1: Google sign in needs its client, and the allow lists hold real entries.
-/// Messages name the key and never a value.
-fn validate_google(g: &GoogleConfig) -> Result<()> {
-    if g.enabled && g.client_id.trim().is_empty() {
+/// SPEC-0146 FR-1: OIDC settings validation. Messages name the key and never a secret value.
+fn validate_oidc(o: &OidcConfig) -> Result<()> {
+    if o.enabled {
+        let issuer = o.issuer_url.trim();
+        if issuer.is_empty() {
+            return Err(ToolError::invalid_argument(
+                "auth.oidc.issuer_url is required when auth.oidc.enabled is true",
+            ));
+        }
+        let parsed = url::Url::parse(issuer).ok();
+        let valid_issuer = parsed.as_ref().is_some_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.host_str().is_some_and(|h| !h.is_empty())
+                && u.username().is_empty()
+                && u.password().is_none()
+        });
+        if !valid_issuer {
+            return Err(ToolError::invalid_argument(
+                "auth.oidc.issuer_url must be an http or https URL without credentials",
+            ));
+        }
+        if o.audience.trim().is_empty() && o.client_id.trim().is_empty() {
+            return Err(ToolError::invalid_argument(
+                "auth.oidc.audience or auth.oidc.client_id is required when auth.oidc.enabled is true",
+            ));
+        }
+    }
+    let claim = o.username_claim.trim();
+    if !matches!(claim, "email" | "preferred_username" | "sub") {
         return Err(ToolError::invalid_argument(
-            "auth.google.client_id is required when auth.google.enabled is true",
+            "auth.oidc.username_claim must be 'email', 'preferred_username' or 'sub'",
         ));
     }
-    if g.enabled && g.client_secret.is_empty() {
+    if o.required_scopes.iter().any(|s| s.trim().is_empty() || s.chars().any(char::is_whitespace)) {
         return Err(ToolError::invalid_argument(
-            "auth.google.client_secret is required when auth.google.enabled is true",
+            "auth.oidc.required_scopes must hold scope names without spaces",
         ));
     }
-    if g.allowed_domains.iter().any(|d| d.trim().is_empty() || d.contains('@')) {
+    if o.allowed_domains.iter().any(|d| d.trim().is_empty() || d.contains('@')) {
         return Err(ToolError::invalid_argument(
-            "auth.google.allowed_domains must hold domain names such as gmail.com",
+            "auth.oidc.allowed_domains must hold domain names such as example.com",
         ));
     }
-    if g.allowed_emails.iter().any(|e| e.trim().is_empty() || e.matches('@').count() != 1) {
+    if o.allowed_emails.iter().any(|e| e.trim().is_empty() || e.matches('@').count() != 1) {
         return Err(ToolError::invalid_argument(
-            "auth.google.allowed_emails must hold email addresses",
+            "auth.oidc.allowed_emails must hold email addresses",
         ));
     }
-    if g.extra_client_ids.iter().any(|c| c.trim().is_empty() || c.chars().any(char::is_whitespace))
-    {
+    if o.extra_audiences.iter().any(|a| a.trim().is_empty() || a.chars().any(char::is_whitespace)) {
         return Err(ToolError::invalid_argument(
-            "auth.google.extra_client_ids must hold client ids without spaces",
+            "auth.oidc.extra_audiences must hold audience identifiers without spaces",
         ));
     }
     Ok(())
@@ -1687,7 +1722,7 @@ impl ServerConfig {
         self.drive.check()?;
         self.sharepoint.check()?;
         validate_search(&self.search)?;
-        validate_google(&self.auth.google)?;
+        validate_oidc(&self.auth.oidc)?;
         crate::git::remote::check_hosts(&self.git)?;
         Ok(())
     }
@@ -2482,8 +2517,8 @@ infra:
         assert_eq!(format!("{parsed:?}"), MINIO_TEMPLATE_SNAPSHOT);
     }
 
-    const LOCAL_TEMPLATE_SNAPSHOT: &str = r#"ServerConfig { server: HttpConfig { host: "0.0.0.0", port: 5002, mcp_path: "/mcp", public_base_url: "" }, auth: AuthConfig { jwt: JwtConfig { public_key_path: ".keys/jwt.pub", header: "X-Forwarded-Authorization", algorithms: ["RS256"], audience: None, issuer: Some("web-a2a"), username_claim: "email" }, admins: ["admin@example.com"], require_mfa: false, allow_project_creation: true, google: GoogleConfig { enabled: false, client_id: "", client_secret: Secret(unset), allowed_domains: ["gmail.com"], allowed_emails: [], extra_client_ids: [] } }, infra: InfraConfig { meta: MetaConfig { backend: "sqlite", dir: "state/volumes", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, blob: BlobConfig { backend: "local", dir: "state/blobs", endpoint: "", access_key: unset, secret_key: unset, bucket_prefix: "mcpfs-", region: "us-east-1" }, admin: AdminConfig { backend: "sqlite", path: "state/admin.db", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, git: GitStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, oauth: OauthStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } } }, safety: SafetyConfig { write_quota_bytes: 52428800, trash_dir: ".mcp_trash", read_guard: true, allow_hard_delete: false, max_read_lines: 2000, purge_interval_secs: 3600, project_purge_grace_days: 30, max_diff_file_bytes: DiffLimit(Some(5242880)), activity_retention_days: 180 }, api: ApiConfig { enabled: true }, git: GitConfig { enabled: false, object_format: "sha1", anonymous_read: false, max_pack_size_mb: 512, github_client_id: "", github_client_secret_env: None, gitlab_client_id: "", gitlab_client_secret_env: "GITLAB_CLIENT_SECRET", gitlab_instance_url: "https://gitlab.com", hosts: HostMap([]), remote_timeout_secs: 120, max_stash_entries: 100, max_rebase_todo: 200, github_scope: "repo", gitlab_scope: "api read_repository write_repository", provider_api_timeout_secs: 30, max_pr_diff_mb: 12 }, web: WebConfig { enabled: false, max_results: 10, request_timeout_secs: 10, safe_search: "moderate" }, context7: Context7Config { enabled: false, api_url: "https://context7.com/api", request_timeout_secs: 30 }, sqlite: SqliteConfig { enabled: false, max_result_rows: 1000, statement_timeout_secs: 30 }, db: DbConfig { enabled: false, max_result_rows: 1000, max_file_bytes: 104857600 }, doc: DocConfig { enabled: false, pandoc_bin: "", pandoc_timeout_secs: 30 }, doc_service: DocServiceConfig { enabled: false, mode: "cli", extensions: [], max_input_bytes: 536870912, cli: DocServiceCliConfig { command: ["doc-convert", "--quiet", "-o", "{outdir}", "{document}"], timeout_secs: 900 }, api: DocServiceApiConfig { url: "", auth_header: "Authorization", auth_token: Secret(unset), file_field: "file", response_field: "", timeout_secs: 900 } }, search: SearchConfig { enabled: false, mode: "bm25", tantivy_dir: "state/search", embedding: EmbeddingConfig { endpoint: "", model: "", api_key_env: "", dimensions: 1536 }, reranking: RerankConfig { top_n: 10 }, settle_delay_seconds: "", default_index_mode: "", chunking: ChunkingConfig { fixed_size_tokens: "", fixed_overlap_tokens: "", heading_cut_depth: "", max_tokens: "", list_max_items: "" } } }"#;
-    const MINIO_TEMPLATE_SNAPSHOT: &str = r#"ServerConfig { server: HttpConfig { host: "0.0.0.0", port: 5002, mcp_path: "/mcp", public_base_url: "" }, auth: AuthConfig { jwt: JwtConfig { public_key_path: ".keys/jwt.pub", header: "X-Forwarded-Authorization", algorithms: ["RS256"], audience: None, issuer: Some("web-a2a"), username_claim: "email" }, admins: ["admin@example.com"], require_mfa: false, allow_project_creation: true, google: GoogleConfig { enabled: false, client_id: "", client_secret: Secret(unset), allowed_domains: ["gmail.com"], allowed_emails: [], extra_client_ids: [] } }, infra: InfraConfig { meta: MetaConfig { backend: "sqlite", dir: "state/volumes", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, blob: BlobConfig { backend: "minio", dir: "state/blobs", endpoint: "http://minio.test:9000", access_key: set, secret_key: set, bucket_prefix: "mcpfs-", region: "us-east-1" }, admin: AdminConfig { backend: "sqlite", path: "state/admin.db", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, git: GitStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, oauth: OauthStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } } }, safety: SafetyConfig { write_quota_bytes: 52428800, trash_dir: ".mcp_trash", read_guard: true, allow_hard_delete: false, max_read_lines: 2000, purge_interval_secs: 3600, project_purge_grace_days: 30, max_diff_file_bytes: DiffLimit(Some(5242880)), activity_retention_days: 180 }, api: ApiConfig { enabled: true }, git: GitConfig { enabled: false, object_format: "sha1", anonymous_read: false, max_pack_size_mb: 512, github_client_id: "", github_client_secret_env: None, gitlab_client_id: "", gitlab_client_secret_env: "GITLAB_CLIENT_SECRET", gitlab_instance_url: "https://gitlab.com", hosts: HostMap([]), remote_timeout_secs: 120, max_stash_entries: 100, max_rebase_todo: 200, github_scope: "repo", gitlab_scope: "api read_repository write_repository", provider_api_timeout_secs: 30, max_pr_diff_mb: 12 }, web: WebConfig { enabled: false, max_results: 10, request_timeout_secs: 10, safe_search: "moderate" }, context7: Context7Config { enabled: false, api_url: "https://context7.com/api", request_timeout_secs: 30 }, sqlite: SqliteConfig { enabled: false, max_result_rows: 1000, statement_timeout_secs: 30 }, db: DbConfig { enabled: false, max_result_rows: 1000, max_file_bytes: 104857600 }, doc: DocConfig { enabled: false, pandoc_bin: "", pandoc_timeout_secs: 30 }, doc_service: DocServiceConfig { enabled: false, mode: "cli", extensions: [], max_input_bytes: 536870912, cli: DocServiceCliConfig { command: ["doc-convert", "--quiet", "-o", "{outdir}", "{document}"], timeout_secs: 900 }, api: DocServiceApiConfig { url: "", auth_header: "Authorization", auth_token: Secret(unset), file_field: "file", response_field: "", timeout_secs: 900 } }, search: SearchConfig { enabled: false, mode: "bm25", tantivy_dir: "state/search", embedding: EmbeddingConfig { endpoint: "", model: "", api_key_env: "", dimensions: 1536 }, reranking: RerankConfig { top_n: 10 }, settle_delay_seconds: "", default_index_mode: "", chunking: ChunkingConfig { fixed_size_tokens: "", fixed_overlap_tokens: "", heading_cut_depth: "", max_tokens: "", list_max_items: "" } } }"#;
+    const LOCAL_TEMPLATE_SNAPSHOT: &str = r#"ServerConfig { server: HttpConfig { host: "0.0.0.0", port: 5002, mcp_path: "/mcp", public_base_url: "" }, auth: AuthConfig { jwt: JwtConfig { public_key_path: ".keys/jwt.pub", header: "X-Forwarded-Authorization", algorithms: ["RS256"], audience: None, issuer: Some("web-a2a"), username_claim: "email" }, admins: ["admin@example.com"], require_mfa: false, allow_project_creation: true, oidc: OidcConfig { enabled: false, issuer_url: "", audience: "", client_id: "", client_secret: Secret(unset), required_scopes: [], username_claim: "email", allowed_domains: [], allowed_emails: [], extra_audiences: [] } }, infra: InfraConfig { meta: MetaConfig { backend: "sqlite", dir: "state/volumes", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, blob: BlobConfig { backend: "local", dir: "state/blobs", endpoint: "", access_key: unset, secret_key: unset, bucket_prefix: "mcpfs-", region: "us-east-1" }, admin: AdminConfig { backend: "sqlite", path: "state/admin.db", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, git: GitStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, oauth: OauthStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } } }, safety: SafetyConfig { write_quota_bytes: 52428800, trash_dir: ".mcp_trash", read_guard: true, allow_hard_delete: false, max_read_lines: 2000, purge_interval_secs: 3600, project_purge_grace_days: 30, max_diff_file_bytes: DiffLimit(Some(5242880)), activity_retention_days: 180 }, api: ApiConfig { enabled: true }, git: GitConfig { enabled: false, object_format: "sha1", anonymous_read: false, max_pack_size_mb: 512, github_client_id: "", github_client_secret_env: None, gitlab_client_id: "", gitlab_client_secret_env: "GITLAB_CLIENT_SECRET", gitlab_instance_url: "https://gitlab.com", hosts: HostMap([]), remote_timeout_secs: 120, max_stash_entries: 100, max_rebase_todo: 200, github_scope: "repo", gitlab_scope: "api read_repository write_repository", provider_api_timeout_secs: 30, max_pr_diff_mb: 12 }, web: WebConfig { enabled: false, max_results: 10, request_timeout_secs: 10, safe_search: "moderate" }, context7: Context7Config { enabled: false, api_url: "https://context7.com/api", request_timeout_secs: 30 }, sqlite: SqliteConfig { enabled: false, max_result_rows: 1000, statement_timeout_secs: 30 }, db: DbConfig { enabled: false, max_result_rows: 1000, max_file_bytes: 104857600 }, doc: DocConfig { enabled: false, pandoc_bin: "", pandoc_timeout_secs: 30 }, doc_service: DocServiceConfig { enabled: false, mode: "cli", extensions: [], max_input_bytes: 536870912, cli: DocServiceCliConfig { command: ["doc-convert", "--quiet", "-o", "{outdir}", "{document}"], timeout_secs: 900 }, api: DocServiceApiConfig { url: "", auth_header: "Authorization", auth_token: Secret(unset), file_field: "file", response_field: "", timeout_secs: 900 } }, search: SearchConfig { enabled: false, mode: "bm25", tantivy_dir: "state/search", embedding: EmbeddingConfig { endpoint: "", model: "", api_key_env: "", dimensions: 1536 }, reranking: RerankConfig { top_n: 10 }, settle_delay_seconds: "", default_index_mode: "", chunking: ChunkingConfig { fixed_size_tokens: "", fixed_overlap_tokens: "", heading_cut_depth: "", max_tokens: "", list_max_items: "" } } }"#;
+    const MINIO_TEMPLATE_SNAPSHOT: &str = r#"ServerConfig { server: HttpConfig { host: "0.0.0.0", port: 5002, mcp_path: "/mcp", public_base_url: "" }, auth: AuthConfig { jwt: JwtConfig { public_key_path: ".keys/jwt.pub", header: "X-Forwarded-Authorization", algorithms: ["RS256"], audience: None, issuer: Some("web-a2a"), username_claim: "email" }, admins: ["admin@example.com"], require_mfa: false, allow_project_creation: true, oidc: OidcConfig { enabled: false, issuer_url: "", audience: "", client_id: "", client_secret: Secret(unset), required_scopes: [], username_claim: "email", allowed_domains: [], allowed_emails: [], extra_audiences: [] } }, infra: InfraConfig { meta: MetaConfig { backend: "sqlite", dir: "state/volumes", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, blob: BlobConfig { backend: "minio", dir: "state/blobs", endpoint: "http://minio.test:9000", access_key: set, secret_key: set, bucket_prefix: "mcpfs-", region: "us-east-1" }, admin: AdminConfig { backend: "sqlite", path: "state/admin.db", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, git: GitStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } }, oauth: OauthStoreConfig { backend: "sqlite", dsn: Dsn(unset), schema: "public", pool: PoolConfig { max_connections: 10, acquire_timeout_secs: 30 } } }, safety: SafetyConfig { write_quota_bytes: 52428800, trash_dir: ".mcp_trash", read_guard: true, allow_hard_delete: false, max_read_lines: 2000, purge_interval_secs: 3600, project_purge_grace_days: 30, max_diff_file_bytes: DiffLimit(Some(5242880)), activity_retention_days: 180 }, api: ApiConfig { enabled: true }, git: GitConfig { enabled: false, object_format: "sha1", anonymous_read: false, max_pack_size_mb: 512, github_client_id: "", github_client_secret_env: None, gitlab_client_id: "", gitlab_client_secret_env: "GITLAB_CLIENT_SECRET", gitlab_instance_url: "https://gitlab.com", hosts: HostMap([]), remote_timeout_secs: 120, max_stash_entries: 100, max_rebase_todo: 200, github_scope: "repo", gitlab_scope: "api read_repository write_repository", provider_api_timeout_secs: 30, max_pr_diff_mb: 12 }, web: WebConfig { enabled: false, max_results: 10, request_timeout_secs: 10, safe_search: "moderate" }, context7: Context7Config { enabled: false, api_url: "https://context7.com/api", request_timeout_secs: 30 }, sqlite: SqliteConfig { enabled: false, max_result_rows: 1000, statement_timeout_secs: 30 }, db: DbConfig { enabled: false, max_result_rows: 1000, max_file_bytes: 104857600 }, doc: DocConfig { enabled: false, pandoc_bin: "", pandoc_timeout_secs: 30 }, doc_service: DocServiceConfig { enabled: false, mode: "cli", extensions: [], max_input_bytes: 536870912, cli: DocServiceCliConfig { command: ["doc-convert", "--quiet", "-o", "{outdir}", "{document}"], timeout_secs: 900 }, api: DocServiceApiConfig { url: "", auth_header: "Authorization", auth_token: Secret(unset), file_field: "file", response_field: "", timeout_secs: 900 } }, search: SearchConfig { enabled: false, mode: "bm25", tantivy_dir: "state/search", embedding: EmbeddingConfig { endpoint: "", model: "", api_key_env: "", dimensions: 1536 }, reranking: RerankConfig { top_n: 10 }, settle_delay_seconds: "", default_index_mode: "", chunking: ChunkingConfig { fixed_size_tokens: "", fixed_overlap_tokens: "", heading_cut_depth: "", max_tokens: "", list_max_items: "" } } }"#;
 
     // ── doc service ─────────────────────────────────────────────────────────────
 

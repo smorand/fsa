@@ -279,20 +279,24 @@ def setup_and_seed(base, code):
     return cookies
 
 
-def enable_google_and_restart(tmp, port, proc, cookie):
-    """SPEC-0135: the login page carries a second button when Google sign in is on. Turn it on
+def enable_oidc_and_restart(tmp, port, proc, cookie):
+    """SPEC-0146: the login page carries an SSO button when OIDC sign in is on. Turn it on
     through the admin settings, restart on the same database and port, and return the new
     process, so the login page is measured with the button."""
     import json
-    body = json.dumps({"value": {"google": {"enabled": True, "client_id": "mobile.apps.googleusercontent.com",
-                                            "client_secret": "mobile-check-secret-0123456789"}}})
+    body = json.dumps({"value": {"oidc": {
+        "enabled": True,
+        "issuer_url": "https://auth.example.com/auth/v1",
+        "audience": "https://fsa.example.com",
+        "client_id": "fsa-web",
+    }}})
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     conn.request("PUT", "/api/admin/settings/auth", body=body,
                  headers={"Cookie": cookie, "Content-Type": "application/json", "Host": f"127.0.0.1:{port}"})
     resp = conn.getresponse()
     resp.read()
     if resp.status != 200:
-        sys.exit(f"error: enabling Google sign in answered {resp.status}")
+        sys.exit(f"error: enabling OIDC sign in answered {resp.status}")
     os.killpg(proc.pid, 15)
     proc.wait(timeout=10)
     env = dict(os.environ, FSA_DATABASE_URL=f"sqlite://{tmp}/a.db", FSA_KEY_FILE=f"{tmp}/key", HOME=f"{tmp}/home")
@@ -361,13 +365,13 @@ def main():
         for label, path in SCREENS:
             for w in WIDTHS:
                 rows.append((label, w, measure(authed.server_address[1], path, w)))
-        proc = enable_google_and_restart(tmp, port, proc, cookie)
+        proc = enable_oidc_and_restart(tmp, port, proc, cookie)
         for w in WIDTHS:
             res = measure(anon.server_address[1], "/login", w)
             # The button must really be there: a 404 free page without it would pass for nothing.
-            if "Sign in with Google" not in urllib.request.urlopen(base + "/login", timeout=30).read().decode():
-                res = "ERROR the Google button is missing"
-            rows.append(("login+google", w, res))
+            if "Sign in with SSO" not in urllib.request.urlopen(base + "/login", timeout=30).read().decode():
+                res = "ERROR the SSO button is missing"
+            rows.append(("login+sso", w, res))
     finally:
         for p in proxies:
             p.shutdown()
