@@ -513,9 +513,11 @@ async fn e2e_0146_020_browser_oidc_pkce_sso_confidential_and_public_clients() {
     })
     .await;
 
-    // Login page shows SSO button only when enabled + client_id set.
+    // Login page shows local form with no SSO button when OIDC is disabled.
     let off = Kit::with_config(&[], |_| {}).await;
     let off_login = off.get("/login", &[HOST]).await;
+    assert_eq!(off_login.status, StatusCode::OK);
+    assert!(off_login.body.contains("action=\"/login\""), "{}", off_login.body);
     assert!(!off_login.body.contains("Sign in with SSO"));
     assert_eq!(off.get("/auth/oidc/start", &[HOST]).await.status, StatusCode::NOT_FOUND);
 
@@ -531,12 +533,24 @@ async fn e2e_0146_020_browser_oidc_pkce_sso_confidential_and_public_clients() {
         })
         .await;
 
+        // Visiting /login redirects straight to /auth/oidc/start, preserving safe ?next=.
         let login = kit.get("/login?next=/app/home", &[("Host", "fsa.test")]).await;
-        assert!(login.body.contains("Sign in with SSO"), "{}", login.body);
-        assert!(login.body.contains("/auth/oidc/start?next=%2Fapp%2Fhome"), "{}", login.body);
+        assert_eq!(login.status, StatusCode::SEE_OTHER);
+        assert_eq!(login.location(), "/auth/oidc/start?next=%2Fapp%2Fhome");
+
+        // Break glass local form stays reachable via /login?local=1 and still offers SSO.
+        let local_login = kit.get("/login?local=1&next=/app/home", &[("Host", "fsa.test")]).await;
+        assert_eq!(local_login.status, StatusCode::OK);
+        assert!(local_login.body.contains("action=\"/login\""), "{}", local_login.body);
+        assert!(local_login.body.contains("Sign in with SSO"), "{}", local_login.body);
+        assert!(
+            local_login.body.contains("/auth/oidc/start?next=%2Fapp%2Fhome"),
+            "{}",
+            local_login.body
+        );
 
         // Start redirects to FakeIdp /authorize with PKCE S256 + state + nonce + state cookie.
-        let start = kit.get("/auth/oidc/start?next=/app/home", &[("Host", "fsa.test")]).await;
+        let start = kit.get(&login.location(), &[("Host", "fsa.test")]).await;
         assert_eq!(start.status, StatusCode::SEE_OTHER);
         assert_eq!(start.header("referrer-policy"), "no-referrer");
         let loc = start.location();
@@ -601,7 +615,7 @@ async fn e2e_0146_021_browser_sso_rejects_bad_cookie_and_expired_state_and_exemp
     })
     .await;
 
-    // Missing binding cookie -> 400.
+    // Missing binding cookie -> 400 with link to /login?local=1 (no redirect loop).
     let start = kit.get("/auth/oidc/start", &[("Host", "fsa.test")]).await;
     let q = query_map(&start.location());
     let bad_cb = kit
@@ -611,6 +625,8 @@ async fn e2e_0146_021_browser_sso_rejects_bad_cookie_and_expired_state_and_exemp
         )
         .await;
     assert_eq!(bad_cb.status, StatusCode::BAD_REQUEST);
+    assert!(bad_cb.body.contains("href=\"/login?local=1\""), "{}", bad_cb.body);
+    assert!(!bad_cb.body.contains("href=\"/login\""), "{}", bad_cb.body);
 
     // State expired (>600s) -> 400.
     let start2 = kit.get("/auth/oidc/start", &[("Host", "fsa.test")]).await;
@@ -653,6 +669,104 @@ async fn e2e_0146_021_browser_sso_rejects_bad_cookie_and_expired_state_and_exemp
     let sess = cb3.cookie_pair(COOKIE).unwrap();
     let roots = kit.get("/api/fs/roots", &[("Host", "fsa.test"), ("Cookie", &sess)]).await;
     assert_eq!(roots.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn e2e_0146_022_login_seamless_sso_redirect_and_local_break_glass() {
+    let idp = FakeIdp::start().await;
+    idp.register_client(
+        FakeClient::public(WEB_CLIENT_ID)
+            .with_redirect_uris(vec!["https://fsa.test/auth/oidc/callback".into()]),
+    )
+    .await;
+
+    // 1. OIDC disabled: GET /login renders local form without SSO button (unchanged).
+    let disabled = Kit::with_config(&[], |_| {}).await;
+    let r_off = disabled.get("/login", &[HOST]).await;
+    assert_eq!(r_off.status, StatusCode::OK);
+    assert!(r_off.body.contains("action=\"/login\""), "{}", r_off.body);
+    assert!(r_off.body.contains("name=\"email\""), "{}", r_off.body);
+    assert!(r_off.body.contains("name=\"password\""), "{}", r_off.body);
+    assert!(!r_off.body.contains("Sign in with SSO"), "{}", r_off.body);
+
+    // 2. OIDC enabled: GET /login redirects straight to /auth/oidc/start.
+    let kit = stand_with_idp(&idp, |c| {
+        c.auth.oidc.client_secret = Secret::default();
+    })
+    .await;
+
+    let bare = kit.get("/login", &[("Host", "fsa.test")]).await;
+    assert_eq!(bare.status, StatusCode::SEE_OTHER);
+    assert_eq!(bare.location(), "/auth/oidc/start");
+    assert_eq!(bare.header("cache-control"), "no-store");
+
+    // Preserves safe ?next=/app/settings across /login -> /auth/oidc/start -> callback.
+    let with_next = kit.get("/login?next=/app/settings", &[("Host", "fsa.test")]).await;
+    assert_eq!(with_next.status, StatusCode::SEE_OTHER);
+    assert_eq!(with_next.location(), "/auth/oidc/start?next=%2Fapp%2Fsettings");
+
+    let start = kit.get(&with_next.location(), &[("Host", "fsa.test")]).await;
+    assert_eq!(start.status, StatusCode::SEE_OTHER);
+    let binding = start.cookie_pair(STATE_COOKIE).unwrap();
+    let http =
+        reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let cb_loc = http
+        .get(start.location())
+        .send()
+        .await
+        .unwrap()
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let cb_url = url::Url::parse(&cb_loc).unwrap();
+    let cb = kit
+        .get(
+            &format!("{}?{}", cb_url.path(), cb_url.query().unwrap()),
+            &[("Host", "fsa.test"), ("Cookie", &binding)],
+        )
+        .await;
+    assert_eq!(cb.status, StatusCode::SEE_OTHER);
+    assert_eq!(cb.location(), "/app/settings");
+    let sess = cb.cookie_pair(COOKIE).unwrap();
+
+    // Already signed in: GET /login still redirects to /app/home.
+    let signed = kit.get("/login", &[("Host", "fsa.test"), ("Cookie", &sess)]).await;
+    assert_eq!(signed.status, StatusCode::SEE_OTHER);
+    assert_eq!(signed.location(), "/app/home");
+
+    // Unsafe ?next= is stripped before redirecting to /auth/oidc/start.
+    for evil in ["https://evil.example", "//evil.example", "/\\evil.example"] {
+        let enc: String = url::form_urlencoded::byte_serialize(evil.as_bytes()).collect();
+        let r = kit.get(&format!("/login?next={enc}"), &[("Host", "fsa.test")]).await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER);
+        assert_eq!(r.location(), "/auth/oidc/start", "{evil}");
+    }
+
+    // local=0 still redirects; local=1 and local=true render the local form + SSO button.
+    let not_local = kit.get("/login?local=0", &[("Host", "fsa.test")]).await;
+    assert_eq!(not_local.status, StatusCode::SEE_OTHER);
+    assert_eq!(not_local.location(), "/auth/oidc/start");
+
+    for flag in ["local=1", "local=true"] {
+        let r =
+            kit.get(&format!("/login?{flag}&next=/app/settings"), &[("Host", "fsa.test")]).await;
+        assert_eq!(r.status, StatusCode::OK, "{flag}");
+        assert!(r.body.contains("action=\"/login\""), "{flag}: {}", r.body);
+        assert!(r.body.contains("name=\"email\""), "{flag}: {}", r.body);
+        assert!(r.body.contains("name=\"password\""), "{flag}: {}", r.body);
+        assert!(r.body.contains("Sign in with SSO"), "{flag}: {}", r.body);
+        assert!(r.body.contains("/auth/oidc/start?next=%2Fapp%2Fsettings"), "{flag}: {}", r.body);
+    }
+
+    // SSO refusal page links to /login?local=1 so it never loops back to /auth/oidc/start.
+    let refused =
+        kit.get("/auth/oidc/callback?state=unknown&code=x", &[("Host", "fsa.test")]).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.body.contains("href=\"/login?local=1\""), "{}", refused.body);
+    assert!(!refused.body.contains("href=\"/login\""), "{}", refused.body);
 }
 
 // ── 5. POST /api/access-tokens with OIDC Bearer Token ────────────────────────

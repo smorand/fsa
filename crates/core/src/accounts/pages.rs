@@ -287,6 +287,22 @@ fn oidc_sso_enabled(app: &AppState) -> bool {
     app.config.auth.oidc.enabled && !app.config.auth.oidc.client_id.trim().is_empty()
 }
 
+fn oidc_start_url(next: &str) -> String {
+    if next.is_empty() {
+        "/auth/oidc/start".to_string()
+    } else {
+        let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+        format!("/auth/oidc/start?next={enc}")
+    }
+}
+
+fn wants_local(q: &LoginQuery) -> bool {
+    q.local.as_deref().is_some_and(|v| {
+        let trimmed = v.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    })
+}
+
 fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, sso: bool) -> String {
     let mut body = format!(
         "<form method=\"post\" action=\"/login\" class=\"col\">{}{}{}{}\
@@ -298,15 +314,10 @@ fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, sso: 
     );
     if sso {
         // A plain link: the start route needs no form, and `next` is judged again there.
-        let query = if next.is_empty() {
-            String::new()
-        } else {
-            let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
-            format!("?next={enc}")
-        };
+        let start = oidc_start_url(next);
         body.push_str(&format!(
             "<p class=\"muted center\">or</p>\
-             <a class=\"btn block\" id=\"oidc-signin\" href=\"/auth/oidc/start{query}\">\
+             <a class=\"btn block\" id=\"oidc-signin\" href=\"{start}\">\
              Sign in with SSO</a>"
         ));
     }
@@ -317,6 +328,8 @@ fn login_html(token: &str, email: &str, next: &str, alert: Option<String>, sso: 
 struct LoginQuery {
     #[serde(default)]
     next: String,
+    #[serde(default)]
+    local: Option<String>,
 }
 
 async fn login_page(
@@ -327,8 +340,11 @@ async fn login_page(
     if local_person(&headers).is_some() {
         return redirect("/app/home", &[]);
     }
-    let (token, cookie) = pre_session(&s.app, &headers);
     let next = next_url::safe_next(&q.next).unwrap_or_default();
+    if oidc_sso_enabled(&s.app) && !wants_local(&q) {
+        return redirect(&oidc_start_url(&next), &[]);
+    }
+    let (token, cookie) = pre_session(&s.app, &headers);
     with_cookies(
         page_response(
             StatusCode::OK,

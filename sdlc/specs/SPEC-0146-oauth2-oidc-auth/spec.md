@@ -59,3 +59,10 @@
 - **FR-6 (Tests, Documentation and Release)**:
   - E2E tests against `scm_auth::testutil::FakeIdp` SHALL cover RFC 9728 metadata, 401 `WWW-Authenticate`, EdDSA and RS256 bearer access on `/mcp` and `/api/fs/roots` with project ACLs, negative cases (wrong audience, expired, missing scope, disabled user), browser PKCE + nonce SSO flow, `POST /api/access-tokens`, and outbound `client_credentials` for `DocoClient` and `search::embedding` (caching, 401 retry, zero secret leak).
   - `README.md`, `AGENTS.md`, and `.agent_docs/{config,architecture,api,dependencies}.md` SHALL be updated; version bumped to `0.57.0`; `make check` green.
+
+## 4. Amendments
+- **2026-12-26 (v0.57.1, seamless SSO redirect on `/login`)**:
+  - When `auth.oidc.enabled` is true and `client_id` is non empty, unauthenticated `GET /login` SHALL redirect (`303 See Other`, `Cache-Control: no-store`) directly to `/auth/oidc/start` (appending percent encoded `?next=...` when `safe_next` accepts the requested `next`), instead of showing the legacy email and password form.
+  - Visiting `/login?local=1` or `/login?local=true` SHALL remain the break glass local login door, rendering the local email and password form along with the "Sign in with SSO" link.
+  - Deployments with `auth.oidc.enabled = false` SHALL remain unchanged (`GET /login` returns `200` with the local form and no SSO link).
+  - The OIDC refusal page (`accounts/oidc/pages.rs::refusal_page`) SHALL link to `/login?local=1` so an SSO failure never loops back into `/auth/oidc/start`.

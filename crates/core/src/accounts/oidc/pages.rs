@@ -77,7 +77,8 @@ fn callback_uri(app: &AppState, headers: &HeaderMap) -> Option<String> {
 }
 
 fn refusal_page(app: &AppState, r: &Refusal) -> Response {
-    let body = "<p><a class=\"btn block\" href=\"/login\">Back to sign in</a></p>".to_string();
+    let body =
+        "<p><a class=\"btn block\" href=\"/login?local=1\">Back to sign in</a></p>".to_string();
     let page = app_shell::bare("SSO sign in", body, Some(app_shell::alert(r.text())));
     with_cookies(page_response(r.status(), page), &[clear_state_cookie(app)])
 }
